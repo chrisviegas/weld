@@ -1,216 +1,179 @@
-local ui = require("weld.picker.ui")
-local sources = require("weld.picker.sources")
-
+-- `require("weld.picker").<source>(opts)` opens any source of weld.picker.sources.
 local M = {}
 
-local function open_source(name, opts)
-  local builder = sources[name]
-  if type(builder) ~= "function" then
-    vim.notify("weld picker: unknown source '" .. tostring(name) .. "'", vim.log.levels.ERROR)
-    return nil
+local function root()
+  return require("weld.root").get()
+end
+
+-- Files and grep start at the project root, or at the working directory with `root = false`.
+local rooted = { files = true, grep = true, grep_word = true }
+
+function M.open(source, opts)
+  opts = vim.tbl_extend("force", {}, opts or {}, { source = source })
+  if rooted[source] and opts.root ~= false and not opts.cwd then
+    opts.cwd = root()
   end
-  local spec = builder(opts)
-  return ui.open(spec, { name = name, opts = vim.deepcopy(opts or {}) })
+  return require("weld.picker.ui").wrap(require("weld.picker.session").open(opts))
 end
 
-function M.files(opts)
-  return open_source("files", opts)
+setmetatable(M, {
+  __index = function(_, source)
+    if type(source) == "string" and require("weld.picker.sources")[source] then
+      return function(opts)
+        return M.open(source, opts)
+      end
+    end
+  end,
+})
+
+function M.resume(source)
+  return require("weld.picker.ui").wrap(require("weld.picker.session").resume(source))
 end
 
-function M.grep(opts)
-  return open_source("grep", opts)
+function M.lsp_calls(direction)
+  return M.open("lsp_" .. direction .. "_calls")
 end
 
-local function get_visual_selection()
-  local mode = vim.fn.mode()
-  if mode ~= "v" and mode ~= "V" and mode ~= "\22" then
-    return nil
-  end
-  local ok, lines = pcall(vim.fn.getregion, vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
-  if ok and type(lines) == "table" and #lines > 0 then
-    local text = table.concat(lines, " "):gsub("^%s+", ""):gsub("%s+$", "")
-    if text ~= "" then
-      return text
+-- items: { time, level, title, msg }, in either order
+function M.notifications(items)
+  return M.open("notifications", { notifications = items })
+end
+
+-- A `vim.ui.select` with fuzzy matching. The list is as high as it needs to be. `opts.picker`: more picker options.
+function M.select(items, opts, on_choice)
+  opts = opts or {}
+  local done = false
+  local function finish(item, idx)
+    if not done then
+      done = true
+      vim.schedule(function()
+        on_choice(item, idx)
+      end)
     end
   end
-  return nil
+  local config = {
+    title = (opts.prompt or "Select"):gsub("^%s*", ""):gsub("[%s:]*$", ""),
+    items = vim.tbl_map(function(idx)
+      return { text = idx .. " " .. (opts.format_item or tostring)(items[idx]), item = items[idx] }
+    end, vim.fn.range(1, #items)),
+    format = require("weld.picker.format").ui_select(opts),
+    layout = {
+      config = function(layout)
+        for _, box in ipairs(layout.layout) do
+          if box.win == "list" and not box.height then
+            box.height = math.max(math.min(#items, vim.o.lines * 0.8 - 10), 2)
+          end
+        end
+      end,
+    },
+    confirm = function(picker, item)
+      finish(item and item.item, item and item.idx)
+      picker:close()
+    end,
+    on_close = function()
+      finish()
+    end,
+  }
+  return M.open("select", vim.tbl_deep_extend("force", config, opts.picker or {}))
 end
 
-function M.grep_word(opts)
-  opts = vim.tbl_extend("force", {}, opts or {})
-  local search = get_visual_selection()
-  if not search then
-    search = vim.fn.expand("<cword>")
-  else
-    -- Exit visual mode cleanly before opening floats
-    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-    vim.api.nvim_feedkeys(esc, "nx", false)
-  end
-  opts.search = search or ""
-  return M.grep(opts)
-end
-
-function M.buffers(opts)
-  return open_source("buffers", opts)
-end
-
-function M.recent(opts)
-  return open_source("recent", opts)
-end
-
-function M.diagnostics(opts)
-  return open_source("diagnostics", opts)
-end
-
-function M.lsp_symbols(opts)
-  return open_source("lsp_symbols", opts)
-end
-
-function M.keymaps(opts)
-  return open_source("keymaps", opts)
-end
-
-function M.help(opts)
-  return open_source("help", opts)
-end
-
-function M.commands(opts)
-  return open_source("commands", opts)
-end
-
-function M.command_history(opts)
-  return open_source("command_history", opts)
-end
-
-function M.marks(opts)
-  return open_source("marks", opts)
-end
-
-function M.jumps(opts)
-  return open_source("jumps", opts)
-end
-
-function M.highlights(opts)
-  return open_source("highlights", opts)
-end
-
-function M.autocmds(opts)
-  return open_source("autocmds", opts)
-end
-
-function M.icons(opts)
-  return open_source("icons", opts)
-end
-
-function M.undo(opts)
-  return open_source("undo", opts)
-end
-
-function M.resume()
-  local last = ui.get_last_state()
-  if not last or (not last.name and type(last.resume_fn) ~= "function") then
-    vim.notify("weld picker: nothing to resume", vim.log.levels.INFO, { title = "weld" })
-    return nil
-  end
-  local opts = vim.deepcopy(last.opts or {})
-  if type(last.resume_fn) == "function" then
-    opts.query = last.query or ""
-    return last.resume_fn(opts)
-  end
-  if last.name == "grep" then
-    opts.search = last.query or ""
-  else
-    opts.query = last.query or ""
-  end
-  return open_source(last.name, opts)
-end
+local maps = {
+  { "<leader>,", "buffers", "Buffers" },
+  { "<leader>/", "grep", "Grep (Root Dir)" },
+  { "<leader>:", "command_history", "Command History" },
+  { "<leader><space>", "files", "Find Files (Root Dir)" },
+  -- find
+  { "<leader>fb", "buffers", "Buffers" },
+  { "<leader>fB", "buffers", "Buffers (all)", { hidden = true, nofile = true } },
+  { "<leader>fc", "files", "Find Config File", { cwd = vim.fn.stdpath("config") } },
+  { "<leader>ff", "files", "Find Files (Root Dir)" },
+  { "<leader>fF", "files", "Find Files (cwd)", { root = false } },
+  { "<leader>fg", "git_files", "Find Files (git-files)" },
+  { "<leader>fr", "recent", "Recent" },
+  { "<leader>fR", "recent", "Recent (cwd)", { filter = { cwd = true } } },
+  { "<leader>fp", "projects", "Projects" },
+  -- git
+  { "<leader>gd", "git_diff", "Git Diff (hunks)" },
+  { "<leader>gD", "git_diff", "Git Diff (origin)", { base = "origin", group = true } },
+  { "<leader>gs", "git_status", "Git Status" },
+  { "<leader>gS", "git_stash", "Git Stash" },
+  { "<leader>gi", "gh_issue", "GitHub Issues (open)" },
+  { "<leader>gI", "gh_issue", "GitHub Issues (all)", { state = "all" } },
+  { "<leader>gp", "gh_pr", "GitHub Pull Requests (open)" },
+  { "<leader>gP", "gh_pr", "GitHub Pull Requests (all)", { state = "all" } },
+  { "<leader>gL", "git_log", "Git Log (cwd)" },
+  { "<leader>gb", "git_log_line", "Git Blame Line" },
+  { "<leader>gf", "git_log_file", "Git Current File History" },
+  -- grep
+  { "<leader>sb", "lines", "Buffer Lines" },
+  { "<leader>sB", "grep_buffers", "Grep Open Buffers" },
+  { "<leader>sg", "grep", "Grep (Root Dir)" },
+  { "<leader>sG", "grep", "Grep (cwd)", { root = false } },
+  { "<leader>sw", "grep_word", "Visual selection or word (Root Dir)", nil, { "n", "x" } },
+  { "<leader>sW", "grep_word", "Visual selection or word (cwd)", { root = false }, { "n", "x" } },
+  -- search
+  { '<leader>s"', "registers", "Registers" },
+  { "<leader>s/", "search_history", "Search History" },
+  { "<leader>sa", "autocmds", "Autocmds" },
+  { "<leader>sc", "command_history", "Command History" },
+  { "<leader>sC", "commands", "Commands" },
+  { "<leader>sd", "diagnostics", "Diagnostics" },
+  { "<leader>sD", "diagnostics_buffer", "Buffer Diagnostics" },
+  { "<leader>sh", "help", "Help Pages" },
+  { "<leader>sH", "highlights", "Highlights" },
+  { "<leader>si", "icons", "Icons" },
+  { "<leader>sj", "jumps", "Jumps" },
+  { "<leader>sk", "keymaps", "Keymaps" },
+  { "<leader>sl", "loclist", "Location List" },
+  { "<leader>sM", "man", "Man Pages" },
+  { "<leader>sm", "marks", "Marks" },
+  { "<leader>sq", "qflist", "Quickfix List" },
+  { "<leader>su", "undo", "Undotree" },
+  { "<leader>uC", "colorschemes", "Colorschemes" },
+  { "<leader>ss", "lsp_symbols", "LSP Symbols" },
+  { "<leader>sS", "lsp_workspace_symbols", "LSP Workspace Symbols" },
+}
 
 function M.setup()
-  ui.setup_highlights()
-
   local map = vim.keymap.set
-  local function cwd()
-    return vim.uv.cwd() or vim.fn.getcwd()
+  for _, m in ipairs(maps) do
+    map(m[5] or "n", m[1], function()
+      M.open(m[2], m[4])
+    end, { desc = m[3] })
   end
+  map("n", "<leader>gl", function()
+    M.open("git_log", { cwd = require("weld.root").git() })
+  end, { desc = "Git Log" })
+  map("n", "<leader>sp", function()
+    -- the specs of weld are its modules
+    M.open("files", {
+      title = "Search",
+      cwd = vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))),
+    })
+  end, { desc = "Search for Plugin Spec" })
+  map("n", "<leader>sR", function()
+    M.resume()
+  end, { desc = "Resume" })
 
-  -- Files & Buffers
-  map("n", "<leader><space>", function() M.files() end, { desc = "Find Files (Root Dir)" })
-  map("n", "<leader>ff", function() M.files() end, { desc = "Find Files (Root Dir)" })
-  map("n", "<leader>fF", function() M.files({ cwd = cwd(), title = "Files (cwd)" }) end, { desc = "Find Files (cwd)" })
-  map("n", "<leader>fg", function() M.files({ git = true }) end, { desc = "Find Files (Git Root)" })
-  map("n", "<leader>fr", function() M.recent() end, { desc = "Recent Files" })
-  map("n", "<leader>fR", function() M.recent({ cwd_only = true }) end, { desc = "Recent Files (cwd)" })
-  map("n", "<leader>,", function() M.buffers() end, { desc = "Buffers" })
-  map("n", "<leader>fb", function() M.buffers() end, { desc = "Buffers" })
-
-  -- Search & Grep
-  map("n", "<leader>/", function() M.grep() end, { desc = "Live Grep (Root Dir)" })
-  map("n", "<leader>sg", function() M.grep() end, { desc = "Live Grep (Root Dir)" })
-  map("n", "<leader>sG", function() M.grep({ cwd = cwd(), title = "Live Grep (cwd)" }) end, { desc = "Live Grep (cwd)" })
-  map({ "n", "x" }, "<leader>sw", function() M.grep_word() end, { desc = "Grep Word / Selection (Root Dir)" })
-  map({ "n", "x" }, "<leader>sW", function() M.grep_word({ cwd = cwd(), title = "Live Grep (cwd)" }) end, { desc = "Grep Word / Selection (cwd)" })
-
-  -- Diagnostics & LSP Symbols
-  map("n", "<leader>sd", function() M.diagnostics() end, { desc = "Workspace Diagnostics" })
-  map("n", "<leader>sD", function() M.diagnostics({ bufnr = 0 }) end, { desc = "Buffer Diagnostics" })
-  map("n", "<leader>ss", function() M.lsp_symbols() end, { desc = "Document Symbols (LSP)" })
-  map("n", "<leader>sS", function() M.lsp_symbols({ workspace = true }) end, { desc = "Workspace Symbols (LSP)" })
-
-  -- Neovim introspection & resume
-  map("n", "<leader>sh", function() M.help() end, { desc = "Help Pages" })
-  map("n", "<leader>sk", function() M.keymaps() end, { desc = "Keymaps" })
-  map("n", "<leader>sC", function() M.commands() end, { desc = "Commands" })
-  map("n", "<leader>:", function() M.command_history() end, { desc = "Command History" })
-  map("n", "<leader>sm", function() M.marks() end, { desc = "Marks" })
-  map("n", "<leader>sj", function() M.jumps() end, { desc = "Jumplist" })
-  map("n", "<leader>sH", function() M.highlights() end, { desc = "Highlights" })
-  map("n", "<leader>sa", function() M.autocmds() end, { desc = "Autocmds" })
-  map("n", "<leader>si", function() M.icons() end, { desc = "Icons" })
-  map("n", "<leader>su", function() M.undo() end, { desc = "Undo History" })
-  map("n", "<leader>sR", function() M.resume() end, { desc = "Resume Last Picker" })
-
-  local subcommands = {
-    "files",
-    "grep",
-    "buffers",
-    "recent",
-    "diagnostics",
-    "lsp_symbols",
-    "keymaps",
-    "help",
-    "commands",
-    "command_history",
-    "marks",
-    "jumps",
-    "highlights",
-    "autocmds",
-    "icons",
-    "undo",
-    "resume",
-  }
-
-  vim.api.nvim_create_user_command("WeldPicker", function(cmd_opts)
-    local arg = vim.trim(cmd_opts.args or "")
-    if arg == "" then
-      M.files()
-      return
+  vim.api.nvim_create_user_command("WeldPicker", function(cmd)
+    local source = cmd.args == "" and "files" or cmd.args
+    local open = M[source]
+    if type(open) ~= "function" then
+      return vim.notify("WeldPicker: unknown source '" .. source .. "'", vim.log.levels.ERROR)
     end
-    local fn = M[arg]
-    if type(fn) == "function" then
-      fn()
-    else
-      vim.notify("WeldPicker: unknown subcommand '" .. arg .. "'", vim.log.levels.ERROR)
-    end
+    open()
   end, {
     nargs = "?",
     desc = "Open weld picker",
     complete = function(lead)
-      return vim.tbl_filter(function(item)
-        return vim.startswith(item, lead)
-      end, subcommands)
+      local names = vim.tbl_keys(require("weld.picker.sources"))
+      names[#names + 1] = "resume"
+      table.sort(names)
+      return vim.tbl_filter(function(name)
+        return vim.startswith(name, lead)
+      end, names)
     end,
   })
-
   return M
 end
 
