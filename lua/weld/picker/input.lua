@@ -44,7 +44,7 @@ function M.new(picker)
     wo = {
       statuscolumn = self:statuscolumn(),
       cursorline = false,
-      winhighlight = H.winhl("WeldPickerInput"),
+      winhighlight = H.winhl("SnacksPickerInput"),
     },
   }))
 
@@ -129,9 +129,9 @@ function M:statuscolumn()
     if #pattern > 20 then
       pattern = U.truncate(pattern, 20)
     end
-    add(pattern, "WeldPickerInputSearch")
+    add(pattern, "SnacksPickerInputSearch")
   end
-  add(self.picker.opts.prompt or " ", "WeldPickerPrompt")
+  add(self.picker.opts.prompt or " ", "SnacksPickerPrompt")
   return table.concat(parts, " ")
 end
 
@@ -146,15 +146,15 @@ function M:update()
   end
   local line = {}
   if self.picker:is_active() then
-    line[#line + 1] = { U.spinner(), "WeldPickerSpinner" }
+    line[#line + 1] = { U.spinner(), "SnacksPickerSpinner" }
     line[#line + 1] = { " " }
   end
   local selected = #self.picker.list.selected
   if selected > 0 then
-    line[#line + 1] = { ("(%d)"):format(selected), "WeldPickerTotals" }
+    line[#line + 1] = { ("(%d)"):format(selected), "SnacksPickerTotals" }
     line[#line + 1] = { " " }
   end
-  line[#line + 1] = { ("%d/%d"):format(self.picker.list:count(), self.picker.view:total()), "WeldPickerTotals" }
+  line[#line + 1] = { ("%d/%d"):format(self.picker.list:count(), self.picker.view:total()), "SnacksPickerTotals" }
   line[#line + 1] = { " " }
   local totals = table.concat(vim.tbl_map(function(v)
     return v[1]

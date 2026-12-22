@@ -1,16 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TodoMatch {
-    pub line: usize,
-    pub col: usize,
-    pub end_col: usize,
-    pub tag: String,
-}
-
 /// Fast native `.git/HEAD` reader supporting normal repos and git worktrees (`gitdir:` file).
 /// Walks upward from `start` to find the nearest `.git` entry. Zero subprocesses.
 pub fn git_branch(start: &Path) -> Option<String> {
@@ -51,77 +41,6 @@ pub fn git_branch(start: &Path) -> Option<String> {
     }
 }
 
-const TODO_TAGS: &[&str] = &["FIXME", "TODO", "HACK", "WARN", "WARNING", "NOTE", "INFO", "PERF", "OPTIM", "BUG", "FIX"];
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Scan buffer text in native Rust for TODO/FIXME/HACK/WARN/NOTE/PERF/BUG tags (`TAG:` or `TAG(scope):`).
-/// Returns 0-based line, 0-based start/end UTF-8 byte offsets, and canonical tag name.
-pub fn scan_todos(text: &str) -> Vec<TodoMatch> {
-    let mut out = Vec::new();
-    for (line_idx, raw_line) in text.split('\n').enumerate() {
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        let bytes = line.as_bytes();
-        let len = bytes.len();
-        let mut i = 0;
-
-        while i < len {
-            // Fast skip unless uppercase ASCII start of a known tag.
-            let b = bytes[i];
-            if !matches!(b, b'F' | b'T' | b'H' | b'W' | b'N' | b'I' | b'P' | b'O' | b'B') {
-                i += 1;
-                continue;
-            }
-            if i > 0 && is_ident_byte(bytes[i - 1]) {
-                i += 1;
-                continue;
-            }
-
-            let mut matched = false;
-            for &tag in TODO_TAGS {
-                let tlen = tag.len();
-                if i + tlen < len && &bytes[i..i + tlen] == tag.as_bytes() {
-                    let after = i + tlen;
-                    // Match `TAG:` or `TAG(scope):`
-                    let colon_end = if bytes[after] == b':' {
-                        Some(after + 1)
-                    } else if bytes[after] == b'(' {
-                        let mut j = after + 1;
-                        while j < len && bytes[j] != b')' && j - after <= 32 {
-                            j += 1;
-                        }
-                        if j + 1 < len && bytes[j] == b')' && bytes[j + 1] == b':' {
-                            Some(j + 2)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
-                    if let Some(end_col) = colon_end {
-                        out.push(TodoMatch {
-                            line: line_idx,
-                            col: i,
-                            end_col,
-                            tag: tag.to_string(),
-                        });
-                        i = end_col;
-                        matched = true;
-                        break;
-                    }
-                }
-            }
-            if !matched {
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,15 +65,5 @@ mod tests {
         fs::create_dir(&work).unwrap();
         fs::write(work.join(".git"), format!("gitdir: {}\n", real_git.display())).unwrap();
         assert_eq!(git_branch(&work).as_deref(), Some("abcdef12"));
-    }
-
-    #[test]
-    fn scans_todos_with_and_without_scope() {
-        let src = "-- TODO: wire rust\n-- FIXME(viegas): check edge\nlocal MY_TODO: x\n-- NOTE: ok\n";
-        let hits = scan_todos(src);
-        assert_eq!(hits.len(), 3);
-        assert_eq!(hits[0], TodoMatch { line: 0, col: 3, end_col: 8, tag: "TODO".to_string() });
-        assert_eq!(hits[1], TodoMatch { line: 1, col: 3, end_col: 17, tag: "FIXME".to_string() });
-        assert_eq!(hits[2], TodoMatch { line: 3, col: 3, end_col: 8, tag: "NOTE".to_string() });
     }
 }

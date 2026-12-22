@@ -91,6 +91,20 @@ local function eq(got, want)
 end
 
 local checks = {
+  function() -- every group the windows are mapped to leads to one with a definition
+    local s = ready(picker.files())
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      for name in vim.wo[win].winhighlight:gmatch(":(Snacks[%w_]+)") do
+        local hl = vim.api.nvim_get_hl(0, { name = name })
+        while hl.link and hl.link:find("^Snacks") do
+          name, hl = hl.link, vim.api.nvim_get_hl(0, { name = hl.link })
+        end
+        assert(next(hl), name .. " is not defined")
+      end
+    end
+    close(s)
+  end,
+
   function() -- files: hidden and ignored files only when toggled
     local s = ready(picker.files())
     eq(names(s), "a.lua b.lua docs/c.md new.lua")

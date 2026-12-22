@@ -1165,47 +1165,59 @@ local function mix(color, target, amount)
 end
 
 function M.highlights()
-  local function link(name, target)
-    api.nvim_set_hl(0, name, { link = target, default = true })
+  local function get(group)
+    return api.nvim_get_hl(0, { name = group, link = false })
   end
-  link("GitSignsAdd", "@diff.plus")
-  link("GitSignsChange", "@diff.delta")
-  link("GitSignsDelete", "@diff.minus")
-  link("GitSignsChangedelete", "GitSignsChange")
-  link("GitSignsTopdelete", "GitSignsDelete")
-  link("GitSignsUntracked", "GitSignsAdd")
-  -- Dimmed groups are the same colour with less strength.
-  local function dim(name, source, amount)
-    local hl = api.nvim_get_hl(0, { name = source, link = false })
-    local target = vim.o.background == "light" and 255 or 0
-    api.nvim_set_hl(0, name, { fg = hl.fg and mix(hl.fg, target, amount), bg = hl.bg, default = true })
+  local function is_set(group)
+    local hl = get(group)
+    return hl.fg or hl.bg or hl.reverse or hl.ctermfg or hl.ctermbg or hl.cterm and hl.cterm.reverse
   end
-  local ln = { Add = "DiffAdd", Untracked = "DiffAdd", Change = "DiffChange", Changedelete = "DiffChange" }
-  for _, kind in pairs(HL) do
-    dim("GitSignsStaged" .. kind, "GitSigns" .. kind, 0.5)
-    for _, column in ipairs({ "Cul", "Nr" }) do
-      link("GitSigns" .. kind .. column, "GitSigns" .. kind)
-      link("GitSignsStaged" .. kind .. column, "GitSignsStaged" .. kind)
+  -- A link to the first candidate that has colours.
+  local function derive(name, ...)
+    if not is_set(name) then
+      api.nvim_set_hl(0, name, { link = vim.iter({ ... }):find(is_set) or (...), default = true })
     end
-    if ln[kind] then
-      link("GitSigns" .. kind .. "Ln", ln[kind])
-      dim("GitSignsStaged" .. kind .. "Ln", ln[kind], 0.5)
+  end
+  -- The same colour with less strength.
+  local function dim(name, source, amount)
+    if not is_set(name) then
+      local hl = get(source)
+      local target = vim.o.background == "light" and 255 or 0
+      api.nvim_set_hl(0, name, { fg = hl.fg and mix(hl.fg, target, amount), bg = hl.bg, default = true })
+    end
+  end
+  derive("GitSignsAdd", "GitGutterAdd", "SignifySignAdd", "DiffAddedGutter", "Added", "DiffAdd")
+  derive("GitSignsChange", "GitGutterChange", "SignifySignChange", "DiffModifiedGutter", "Changed", "DiffChange")
+  derive("GitSignsDelete", "GitGutterDelete", "SignifySignDelete", "DiffRemovedGutter", "Removed", "DiffDelete")
+  for _, kind in ipairs({ "Add", "Change", "Delete" }) do
+    derive("GitSigns" .. kind .. "Nr", "GitGutter" .. kind .. "LineNr", "GitSigns" .. kind)
+    derive("GitSigns" .. kind .. "Cul", "GitSigns" .. kind)
+    if kind ~= "Delete" then
+      derive("GitSigns" .. kind .. "Ln", "GitGutter" .. kind .. "Line", "SignifyLine" .. kind, "Diff" .. kind)
+    end
+  end
+  for kind, like in pairs({ Changedelete = "Change", Topdelete = "Delete", Untracked = "Add" }) do
+    for _, column in ipairs({ "", "Nr", "Cul", like ~= "Delete" and "Ln" or nil }) do
+      derive("GitSigns" .. kind .. column, "GitSigns" .. like .. column)
+    end
+  end
+  for _, kind in pairs(HL) do
+    for _, column in ipairs({ "", "Nr", "Cul", kind ~= "Delete" and kind ~= "Topdelete" and "Ln" or nil }) do
+      dim("GitSignsStaged" .. kind .. column, "GitSigns" .. kind .. column, 0.5)
     end
   end
   dim("GitSignsDiffStaged", "Normal", 0.15)
-  link("GitSignsCurrentLineBlame", "NonText")
-  link("GitSignsAddPreview", "DiffAdd")
-  link("GitSignsDeletePreview", "DiffDelete")
-  link("GitSignsNoEOLPreview", "Constant")
-  link("GitSignsAddInline", "TermCursor")
-  link("GitSignsDeleteInline", "TermCursor")
-  link("GitSignsChangeInline", "TermCursor")
-  link("GitSignsAddLnInline", "GitSignsAddInline")
-  link("GitSignsChangeLnInline", "GitSignsChangeInline")
-  link("GitSignsDeleteLnInline", "GitSignsDeleteInline")
-  link("GitSignsDeleteVirtLn", "DiffDelete")
-  link("GitSignsDeleteVirtLnInLine", "GitSignsDeleteLnInline")
-  link("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
+  derive("GitSignsCurrentLineBlame", "NonText")
+  derive("GitSignsAddPreview", "GitGutterAddLine", "SignifyLineAdd", "DiffAdd")
+  derive("GitSignsDeletePreview", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
+  derive("GitSignsNoEOLPreview", "DiffNoEOL", "Constant")
+  for _, kind in ipairs({ "Add", "Delete", "Change" }) do
+    derive("GitSigns" .. kind .. "Inline", "TermCursor")
+    derive("GitSigns" .. kind .. "LnInline", "GitSigns" .. kind .. "Inline")
+  end
+  derive("GitSignsDeleteVirtLn", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
+  derive("GitSignsDeleteVirtLnInLine", "GitSignsDeleteLnInline")
+  derive("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
 end
 
 function M.setup()

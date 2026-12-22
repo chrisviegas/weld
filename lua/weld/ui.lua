@@ -134,9 +134,9 @@ local function render(notif)
     relative = "editor",
     style = "minimal",
     border = "rounded",
-    title = title ~= "" and { { " " .. title .. " ", "WeldNotifyTitle" .. level } } or nil,
+    title = title ~= "" and { { " " .. title .. " ", "SnacksNotifierTitle" .. level } } or nil,
     title_pos = title ~= "" and "center" or nil,
-    footer = #lines > height and { { (" \u{2193} %d lines "):format(#lines - height), "WeldNotify" .. level } } or "",
+    footer = #lines > height and { { (" \u{2193} %d lines "):format(#lines - height), "SnacksNotifierFooter" .. level } } or "",
     footer_pos = "right",
     zindex = 100,
     width = width,
@@ -153,7 +153,7 @@ local function show(notif, row)
   else
     local config = vim.tbl_extend("force", notif.config, { noautocmd = true })
     notif.win = api.nvim_open_win(notif.buf, false, config)
-    local level = "WeldNotify" .. LEVELS[notif.level].name
+    local level = LEVELS[notif.level].name
     for name, value in pairs({
       winblend = api.nvim_get_hl(0, { name = "Normal", link = false }).bg and 5 or 0,
       wrap = false,
@@ -161,7 +161,8 @@ local function show(notif, row)
       list = true,
       listchars = "extends:\u{2026},tab:  ",
       statuscolumn = " ",
-      winhighlight = ("Normal:%s,NormalNC:%s,FloatBorder:%s"):format(level, level, level),
+      winhighlight = ("Normal:SnacksNotifier%s,NormalNC:SnacksNotifier%s,FloatBorder:SnacksNotifierBorder%s"
+        .. ",FloatTitle:SnacksNotifierTitle%s,FloatFooter:SnacksNotifierFooter%s"):format(level, level, level, level, level),
     }) do
       api.nvim_set_option_value(name, value, { scope = "local", win = notif.win })
     end
@@ -329,13 +330,24 @@ function M.get_history()
 end
 
 local function set_highlights()
+  local groups = { History = "Normal", HistoryTitle = "Title", HistoryDateTime = "Special" }
   for _, level in pairs(LEVELS) do
     local name = level.name
-    local source = (name == "Trace" or name == "Debug") and "NonText" or "Diagnostic" .. name
-    local hl = api.nvim_get_hl(0, { name = source, link = false })
-    api.nvim_set_hl(0, "WeldNotify" .. name, { fg = hl.fg })
-    api.nvim_set_hl(0, "WeldNotifyTitle" .. name, { fg = hl.fg, bold = true })
+    local quiet = (name == "Trace" or name == "Debug") and "NonText"
+    groups[name] = "Normal"
+    groups["Icon" .. name] = quiet or "DiagnosticSign" .. name
+    for _, part in ipairs({ "Border", "Title", "Footer" }) do
+      groups[part .. name] = quiet or "Diagnostic" .. name
+    end
   end
+  require("weld.hl").set("SnacksNotifier", groups)
+  require("weld.hl").set("SnacksInput", {
+    Icon = "DiagnosticHint",
+    Normal = "Normal",
+    Border = "DiagnosticInfo",
+    Title = "DiagnosticInfo",
+    Prompt = "SnacksInputTitle",
+  })
 end
 
 -- Input -------------------------------------------------------------------------------------------
@@ -389,8 +401,8 @@ function M.input(opts, on_confirm)
   api.nvim_buf_set_lines(buf, 0, -1, false, { ((opts.default or ""):gsub("\n", " ")) })
   local win = api.nvim_open_win(buf, true, config())
   for name, value in pairs({
-    statuscolumn = " %#DiagnosticHint#\u{f044} %* ",
-    winhighlight = "Normal:Normal,NormalFloat:Normal,FloatBorder:DiagnosticInfo,FloatTitle:DiagnosticInfo",
+    statuscolumn = " %#SnacksInputIcon#\u{f044} %* ",
+    winhighlight = "Normal:SnacksInputNormal,FloatBorder:SnacksInputBorder,FloatTitle:SnacksInputTitle",
     cursorline = false,
     wrap = false,
   }) do
@@ -549,7 +561,6 @@ function M.setup()
 
   set_highlights()
   local group = api.nvim_create_augroup("WeldUI", { clear = true })
-  api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_highlights })
   api.nvim_create_autocmd("VimResized", {
     group = group,
     callback = function()

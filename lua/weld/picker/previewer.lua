@@ -38,7 +38,7 @@ function M.new(picker)
   local opts = picker.opts
   local self = setmetatable({}, M)
   self.opts = opts.previewers
-  self.winhl = H.winhl("WeldPickerPreview", { CursorLine = "Visual" })
+  self.winhl = H.winhl("SnacksPickerPreview", { CursorLine = "Visual" })
   local win_opts = U.merge(
     {
       wo = {
@@ -105,7 +105,7 @@ function M:update(picker)
   if main then
     -- zindex below the default (50) so input/help windows stay on top
     self.win.opts = U.merge(self.win.opts, { relative = "win", win = main, zindex = 40 })
-    self.win.opts.wo.winhighlight = (vim.wo[main].winhighlight .. ",Normal:Normal,CursorLine:WeldPickerPreviewCursorLine"):gsub(
+    self.win.opts.wo.winhighlight = (vim.wo[main].winhighlight .. ",Normal:Normal,CursorLine:SnacksPickerPreviewCursorLine"):gsub(
       "^,",
       ""
     )
@@ -306,14 +306,14 @@ function M:loc()
         extmark.col = nil
         extmark.row = nil
         extmark.field = nil
-        extmark.hl_group = "WeldPickerSearch"
+        extmark.hl_group = "SnacksPickerSearch"
         pcall(api.nvim_buf_set_extmark, self.win.buf, ns_loc, row - 1, col, extmark)
       end
     elseif self.item.end_pos then
       api.nvim_buf_set_extmark(self.win.buf, ns_loc, self.item.pos[1] - 1, self.item.pos[2], {
         end_row = self.item.end_pos[1] - 1,
         end_col = self.item.end_pos[2],
-        hl_group = "WeldPickerSearch",
+        hl_group = "SnacksPickerSearch",
       })
     elseif self.filter and vim.trim(self.filter.search) ~= "" then
       local ok, re = pcall(vim.regex, vim.trim(self.filter.search))
@@ -327,7 +327,7 @@ function M:loc()
           show({ self.item.pos[1], start + to }) -- make sure the to column is visible
           api.nvim_buf_set_extmark(self.win.buf, ns_loc, self.item.pos[1] - 1, start + from, {
             end_col = start + to,
-            hl_group = "WeldPickerSearch",
+            hl_group = "SnacksPickerSearch",
           })
         end
       end
@@ -365,7 +365,7 @@ function M:markdown()
     elseif line:find("^%-%-%-+%s*$") then
       api.nvim_buf_set_extmark(buf, ns, l - 1, 0, {
         virt_text_win_col = 0,
-        virt_text = { { ("─"):rep(vim.o.columns), "WeldPickerRule" } },
+        virt_text = { { ("─"):rep(vim.o.columns), "SnacksPickerRule" } },
       })
     end
   end

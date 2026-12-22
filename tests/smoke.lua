@@ -30,7 +30,7 @@ local function floating_wins()
   return out
 end
 
--- 1. Rust core bridge (fuzzy_rank, grep, files, replace, theme, git_branch, list_dir, scan_todos, store)
+-- 1. Rust core bridge (fuzzy_rank, grep, files, replace, theme, git_branch, list_dir, store)
 check("rust_core_bridge", function()
   local bridge = require("weld.bridge")
   local mod = require("weld.native").load()
@@ -45,8 +45,6 @@ check("rust_core_bridge", function()
   local entries = bridge.list_dir(root, false)
   assert(#entries > 3 and entries[1].is_dir == true, "rust list_dir failed")
 
-  local todos = bridge.scan_todos("-- TODO: rust speed\n-- FIXME(core): test")
-  assert(#todos == 2 and todos[1].tag == "TODO" and todos[2].tag == "FIXME", "rust scan_todos failed")
 
   local done, res
   bridge.submit_grep(root, "luaopen_weld_[a-z]+", 20, function(ev)
@@ -58,19 +56,18 @@ end)
 
 -- 2. Omarchy Rust theme, transparency, statuscolumn & statusline
 check("theme_statusline_statuscolumn", function()
-  assert(vim.api.nvim_get_hl(0, { name = "Type", link = false }).bold, "aether syntax colors missing")
-  assert(vim.g.colors_name == "weld-omarchy", "expected weld-omarchy colorscheme")
+  assert(vim.g.colors_name, "no colorscheme")
   local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
   assert(normal.bg == nil, "Normal should stay transparent")
   local cc = api.nvim_get_hl(0, { name = "ColorColumn", link = false })
   assert(cc.bg ~= nil, "ColorColumn bg missing")
-  local mode_hl = api.nvim_get_hl(0, { name = "WeldStatusModeNormal", link = false })
-  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "statusline pill missing")
 
   vim.cmd.edit(root .. "/lua/weld/init.lua")
-  local rendered = require("weld.statusline").render()
+  local rendered = require("weld.statusline").render():gsub("%%#.-#", "")
   assert(rendered:find("NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find(branch, 1, true),
     "statusline render incomplete: " .. rendered)
+  local mode_hl = api.nvim_get_hl(0, { name = "WeldStatusanormal", link = false })
+  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "statusline pill missing")
   assert(vim.wo.statuscolumn ~= "", "statuscolumn should be active on normal file")
 end)
 
@@ -107,6 +104,8 @@ check("copilot", function()
   assert(not copilot.is_enabled(), "Copilot must start OFF")
   assert(#vim.lsp.get_clients({ name = "copilot" }) == 0, "no copilot client should run on boot")
   assert(vim.fn.executable(copilot.binary()) == 1, "copilot binary not found")
+  assert(vim.deep_equal(vim.fn.getcompletion("Copilot au", "cmdline"), { "auth" }), "names complete")
+  assert(vim.deep_equal(vim.fn.getcompletion("Copilot auth s", "cmdline"), { "signin", "signout" }), "second names complete")
 end)
 
 -- 6. Picker & Live Grep UI + Resume
@@ -203,12 +202,11 @@ check("harpoon_sessions_trouble", function()
   vim.cmd.edit(root .. "/README.md")
   assert(harpoon.add() == 1 and #harpoon.list() == 1, "harpoon rust store failed")
 
-  local trouble = require("weld.trouble")
   vim.cmd("enew")
   api.nvim_buf_set_lines(0, 0, -1, false, { "-- TODO: weld smoke", "-- FIXME: check" })
-  trouble.highlight_buf(0)
+  require("weld.todo").highlight(0, 0, 1, true)
   local ns = api.nvim_get_namespaces()["weld_todo_hl"]
-  assert(#api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) >= 2, "trouble rust TODO marks missing")
+  assert(#api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) >= 2, "TODO marks missing")
   vim.cmd("bwipeout!")
 
   vim.fn.delete(tmp, "rf")

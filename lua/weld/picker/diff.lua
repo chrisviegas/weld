@@ -13,20 +13,19 @@ function C:extend(ctx)
   return setmetatable(ctx, { __index = self })
 end
 
-local function diff_linenr(...)
-  local fg = U.color(vim.list_extend({ ... }, { "NormalFloat", "Normal" }))
-  local bg = U.color(vim.list_extend({ ... }, { "NormalFloat", "Normal" }), "bg")
-  bg = bg or vim.o.background == "dark" and "#1e1e1e" or "#f5f5f5"
-  fg = fg or vim.o.background == "dark" and "#f5f5f5" or "#1e1e1e"
-  return {
-    fg = fg,
-    bg = U.blend(fg, bg, 0.1),
-  }
+local function diff_linenr(group)
+  return function()
+    local fg = U.color({ group, "NormalFloat", "Normal" })
+    local bg = U.color({ group, "NormalFloat", "Normal" }, "bg")
+    bg = bg or vim.o.background == "dark" and "#1e1e1e" or "#f5f5f5"
+    fg = fg or vim.o.background == "dark" and "#f5f5f5" or "#1e1e1e"
+    return { fg = fg, bg = U.blend(fg, bg, 0.1) }
+  end
 end
 
 local CONFLICT_MARKERS = { "<<<<<<<", "=======", ">>>>>>>", "|||||||" }
 
-U.set_hl({
+require("weld.hl").set("Snacks", {
   DiffHeader = "DiagnosticVirtualTextInfo",
   DiffAdd = "DiffAdd",
   DiffDelete = "DiffDelete",
@@ -38,7 +37,7 @@ U.set_hl({
   DiffDeleteLineNr = diff_linenr("DiffDelete"),
   DiffContextLineNr = diff_linenr("DiffChange"),
   DiffConflictLineNr = diff_linenr("DiagnosticVirtualTextWarn"),
-}, { prefix = "Weld" })
+})
 
 function M.get_diff(diff)
   if type(diff) == "string" then
@@ -79,18 +78,18 @@ function M.format_header(ctx)
     local hash = line:match("^commit%s+(%S+)$")
     if hash then
       ret[#ret + 1] = {
-        { "Commit", "WeldDiffLabel" },
-        { ": ", "WeldPickerDelim" },
-        { require("weld.picker.config").icons.git.commit, "WeldPickerGitCommit" },
-        { hash:sub(1, 8), "WeldPickerGitCommit" },
+        { "Commit", "SnacksDiffLabel" },
+        { ": ", "SnacksPickerDelim" },
+        { require("weld.picker.config").icons.git.commit, "SnacksPickerGitCommit" },
+        { hash:sub(1, 8), "SnacksPickerGitCommit" },
       }
     else
       local label, value = line:match("^(%S+):%s*(.-)%s*$")
       if label and value then
         ret[#ret + 1] = {
-          { label, "WeldDiffLabel" },
-          { ": ", "WeldPickerDelim" },
-          { value, "WeldPickerGit" .. label },
+          { label, "SnacksDiffLabel" },
+          { ": ", "SnacksPickerDelim" },
+          { value, "SnacksPickerGit" .. label },
         }
       elseif line:match("^    ") then
         msg[#msg + 1] = line:match("^    (.-)%s*$")
@@ -131,28 +130,28 @@ end
 function M.format_block_header(ctx)
   local block = assert(ctx.block)
   local ret = {}
-  ret[#ret + 1] = H.add_eol({}, "WeldDiffHeader")
+  ret[#ret + 1] = H.add_eol({}, "SnacksDiffHeader")
 
   local icon, icon_hl = U.icon(block.file)
   local file = {}
   file[#file + 1] = { "  " }
   -- needed to play nice with markview / markdown-renderer
-  file[#file + 1] = { col = 0, virt_text = { { "  ", "WeldDiffHeader" } }, virt_text_pos = "overlay" }
+  file[#file + 1] = { col = 0, virt_text = { { "  ", "SnacksDiffHeader" } }, virt_text_pos = "overlay" }
   file[#file + 1] = { icon, icon_hl, inline = true }
   file[#file + 1] = { "  " }
 
   if block.rename then
     file[#file + 1] = { block.rename.from }
-    file[#file + 1] = { " -> ", "WeldPickerDelim" }
+    file[#file + 1] = { " -> ", "SnacksPickerDelim" }
     file[#file + 1] = { block.rename.to }
   else
     file[#file + 1] = { block.file }
   end
-  H.insert_hl(file, "WeldDiffHeader")
-  H.add_eol(file, "WeldDiffHeader")
+  H.insert_hl(file, "SnacksDiffHeader")
+  H.add_eol(file, "SnacksDiffHeader")
   ret[#ret + 1] = file
 
-  ret[#ret + 1] = H.add_eol({}, "WeldDiffHeader")
+  ret[#ret + 1] = H.add_eol({}, "SnacksDiffHeader")
   return ret
 end
 
@@ -294,10 +293,10 @@ function M.format_hunk(ctx)
   local in_conflict = false
   for l = 1, parse.len do
     local have_left, have_right = index[l][1] ~= nil, index[l][#parse.versions] ~= nil
-    local hl = (parse.conflict_markers[l] and "WeldDiffConflict")
-      or (have_right and not have_left and "WeldDiffAdd")
-      or (have_left and not have_right and "WeldDiffDelete")
-      or "WeldDiffContext"
+    local hl = (parse.conflict_markers[l] and "SnacksDiffConflict")
+      or (have_right and not have_left and "SnacksDiffAdd")
+      or (have_left and not have_right and "SnacksDiffDelete")
+      or "SnacksDiffContext"
 
     local prefix = parse.prefixes[l]
     if parse.unmerged then

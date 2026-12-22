@@ -76,10 +76,11 @@ local function open(zoom)
   end
 
   if zoom then
+    require("weld.hl").set("SnacksZen", { Icon = "DiagnosticWarn" })
     local text = "▍ zoom  󰊓  "
     local indicator, buf = overlay(
       { row = 0, col = vim.o.columns - 11, width = api.nvim_strwidth(text), height = 1, zindex = zindex + 1 },
-      "NormalFloat:DiagnosticWarn"
+      "NormalFloat:SnacksZenIcon"
     )
     api.nvim_buf_set_lines(buf, 0, -1, false, { text })
     overlays.indicator = indicator

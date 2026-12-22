@@ -17,7 +17,7 @@ end
 
 local function css(c)
   return ("#%02x%02x%02x"):format(unpack(vim.tbl_map(function(v)
-    return math.floor(v * 255 + 0.5)
+    return bit.tobit(v * 255) -- rounds halves to even, as neogit does
   end, c)))
 end
 

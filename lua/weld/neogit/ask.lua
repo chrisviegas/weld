@@ -51,6 +51,7 @@ local function open_picker(entries, opts, done)
   local input, list = api.nvim_create_buf(false, true), api.nvim_create_buf(false, true)
   vim.bo[input].bufhidden, vim.bo[list].bufhidden = "wipe", "wipe"
   vim.bo[input].filetype = "NeogitPrompt"
+  require("weld.hl").set("SnacksPicker", { Match = "Special", Prompt = "Special" })
   local line = { "", "─", "", "", "", "─", "", "" }
   local list_win = api.nvim_open_win(list, false, {
     relative = "editor", row = bottom - height + 3, col = 0, width = vim.o.columns, height = height - 3,
@@ -60,8 +61,8 @@ local function open_picker(entries, opts, done)
     relative = "editor", row = bottom - height, col = 0, width = vim.o.columns, height = 1,
     style = "minimal", border = line, title = " Neogit ", title_pos = "left", zindex = 60,
   })
-  vim.wo[input_win].winhighlight = "Normal:NormalFloat,FloatBorder:WeldPickerBorder"
-  vim.wo[list_win].winhighlight = "Normal:NormalFloat,CursorLine:WeldPickerSelection"
+  vim.wo[input_win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder"
+  vim.wo[list_win].winhighlight = "Normal:NormalFloat,CursorLine:Visual"
   vim.wo[list_win].cursorline = true
   local prompt = (opts.prompt or "select") .. " > "
   vim.bo[input].buftype = "prompt"
@@ -90,14 +91,14 @@ local function open_picker(entries, opts, done)
     for i, chars in ipairs(positions) do
       for _, c in ipairs(chars) do
         local from = indent + vim.str_byteindex(shown[i], "utf-32", c, false)
-        api.nvim_buf_set_extmark(list, ns, i - 1, from, { end_col = from + 1, hl_group = "WeldPickerMatch", strict = false })
+        api.nvim_buf_set_extmark(list, ns, i - 1, from, { end_col = from + 1, hl_group = "SnacksPickerMatch", strict = false })
       end
     end
     api.nvim_win_set_cursor(list_win, { math.min(cursor, math.max(1, #shown)), 0 })
     api.nvim_buf_clear_namespace(input, ns, 0, -1)
-    api.nvim_buf_set_extmark(input, ns, 0, 0, { end_col = #prompt, hl_group = "WeldPickerPrompt", strict = false })
+    api.nvim_buf_set_extmark(input, ns, 0, 0, { end_col = #prompt, hl_group = "SnacksPickerPrompt", strict = false })
     api.nvim_buf_set_extmark(input, ns, 0, 0, {
-      virt_text = { { ("%d/%d"):format(#shown, #entries), "WeldPickerLineNr" } },
+      virt_text = { { ("%d/%d"):format(#shown, #entries), "LineNr" } },
       virt_text_pos = "right_align",
     })
   end

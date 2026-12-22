@@ -68,7 +68,14 @@ local function open_win(term)
     end
   end
   local wo = vim.wo[term.win][0]
-  wo.winhighlight = "Normal:NormalFloat,WinBar:Title,WinBarNC:Title"
+  require("weld.hl").set("Snacks", {
+    Normal = "NormalFloat",
+    NormalNC = "NormalFloat",
+    WinBar = "Title",
+    WinBarNC = "SnacksWinBar",
+    WinSeparator = "WinSeparator",
+  })
+  wo.winhighlight = "Normal:SnacksNormal,NormalNC:SnacksNormalNC,WinBar:SnacksWinBar,WinBarNC:SnacksWinBarNC,WinSeparator:SnacksWinSeparator"
   wo.number, wo.relativenumber, wo.cursorline, wo.list, wo.spell, wo.wrap = false, false, false, false, false, false
   wo.signcolumn, wo.foldcolumn, wo.statuscolumn, wo.colorcolumn = "no", "0", "", ""
   wo.sidescrolloff = 0
@@ -240,6 +247,10 @@ local function write_lazygit_theme()
   local path = vim.fn.stdpath("cache") .. "/weld-lazygit-theme.yml"
   vim.fn.writefile(lines, path)
   theme_dirty = false
+  local special = api.nvim_get_hl(0, { name = "Special", link = false }).fg
+  if special then -- lazygit draws a lot with this palette entry
+    api.nvim_ui_send(("\27]4;241;#%06x\7"):format(special))
+  end
 
   local files = vim.split(vim.env.LG_CONFIG_FILE or "", ",", { trimempty = true })
   if #files == 0 then

@@ -203,11 +203,11 @@ function M:toggle_help()
     end
     help[row] = help[row] or {}
     vim.list_extend(help[row], {
-      { trunc(key, key_width, "right"), "WeldPickerKeymapLhs" },
+      { trunc(key, key_width, "right"), "SnacksPickerKeymapLhs" },
       { " " },
-      { "➜", "WeldPickerTotals" },
+      { "➜", "SnacksPickerTotals" },
       { " " },
-      { trunc(keymap.desc or "", col_width - key_width - 3), "WeldPickerCmd" },
+      { trunc(keymap.desc or "", col_width - key_width - 3), "SnacksPickerCmd" },
     })
   end
   win:show()
@@ -640,7 +640,7 @@ function M:open_backdrop()
   if not self.opts.backdrop or is_transparent() or not vim.o.termguicolors or not self:is_floating() then
     return
   end
-  api.nvim_set_hl(0, "WeldPickerBackdrop", { bg = "#000000", default = true })
+  api.nvim_set_hl(0, "SnacksBackdrop_000000", { bg = "#000000" })
   self.backdrop = M.new({
     relative = "editor",
     height = 0,
@@ -650,7 +650,7 @@ function M:open_backdrop()
     minimal = true,
     focusable = false,
     zindex = self.opts.zindex - 1,
-    wo = { winhighlight = "Normal:WeldPickerBackdrop", winblend = 60 },
+    wo = { winhighlight = "Normal:SnacksBackdrop_000000", winblend = 60 },
     bo = { buftype = "nofile", filetype = "weld_picker_backdrop" },
   })
   self.backdrop:show()

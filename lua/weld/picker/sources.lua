@@ -41,6 +41,21 @@ M.grep_word = {
   supports_live = true,
 }
 
+M.todo_comments = {
+  finder = "files_grep",
+  live = false,
+  supports_live = true,
+  search = function(picker)
+    return require("weld.todo").search_regex(picker.opts.keywords)
+  end,
+  format = function(...)
+    return require("weld.todo").source.format(...)
+  end,
+  preview = function(ctx)
+    return require("weld.todo").source.preview(ctx)
+  end,
+}
+
 M.buffers = {
   finder = "files_buffers",
   format = "buffer",

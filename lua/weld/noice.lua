@@ -148,6 +148,19 @@ local function show(name, lines, config, opts)
     views[name] = view
     vim.bo[view.buf].filetype = "weld_noice"
   end
+  if view.win then
+    if not vim.deep_equal(config, view.config) and config.relative then
+      api.nvim_win_set_config(view.win, config)
+    end
+  else
+    local win_config = vim.tbl_extend("force", { noautocmd = not opts.enter or nil }, config)
+    view.win = api.nvim_open_win(view.buf, opts.enter or false, win_config)
+    local wo = vim.tbl_extend("force", { wrap = false, foldenable = false, scrolloff = 0, sidescrolloff = 0 }, opts.wo)
+    for option, value in pairs(wo) do
+      api.nvim_set_option_value(option, value, { scope = "local", win = view.win })
+    end
+  end
+  -- After opening the window: Neovim draws it empty the other way round when `:q` asks to save
   view.lines = lines
   vim.bo[view.buf].modifiable = true
   api.nvim_buf_clear_namespace(view.buf, NS, 0, -1)
@@ -162,18 +175,6 @@ local function show(name, lines, config, opts)
   )
   vim.bo[view.buf].modifiable = false
   highlight(view.buf, NS, lines)
-  if view.win then
-    if not vim.deep_equal(config, view.config) and config.relative then
-      api.nvim_win_set_config(view.win, config)
-    end
-  else
-    local win_config = vim.tbl_extend("force", { noautocmd = not opts.enter or nil }, config)
-    view.win = api.nvim_open_win(view.buf, opts.enter or false, win_config)
-    local wo = vim.tbl_extend("force", { wrap = false, foldenable = false, scrolloff = 0, sidescrolloff = 0 }, opts.wo)
-    for option, value in pairs(wo) do
-      api.nvim_set_option_value(option, value, { scope = "local", win = view.win })
-    end
-  end
   view.config = config
   return view
 end
@@ -491,13 +492,15 @@ local function cmdline_draw()
   if views.cmdline and views.cmdline.bottom ~= bottom then
     hide("cmdline")
   end
-  local view = show("cmdline", lines, config, {
-    wo = {
-      eventignorewin = "all",
-      winhighlight = bottom and "Normal:NoiceCmdline,IncSearch:,CurSearch:,Search:"
-        or "Normal:NoiceCmdlinePopup,FloatBorder:NoiceCmdlinePopupBorder,IncSearch:,CurSearch:,Search:",
-    },
-  })
+  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all" } })
+  local winhighlight = bottom and "Normal:NoiceCmdline,IncSearch:,CurSearch:,Search:"
+    or ("Normal:NoiceCmdlinePopup,FloatBorder:NoiceCmdlinePopupBorder%s,IncSearch:,CurSearch:,Search:"):format(
+      format and format.name or ""
+    )
+  if view.winhighlight ~= winhighlight then
+    view.winhighlight = winhighlight
+    api.nvim_set_option_value("winhighlight", winhighlight, { scope = "local", win = view.win })
+  end
   view.bottom = bottom
   if format and format.lang then
     for _, mark in ipairs(syntax(format.lang, text)) do
@@ -1089,6 +1092,7 @@ local commands = {
 function commands.pick()
   require("weld.picker").notifications(notifications())
 end
+commands.snacks = commands.pick
 
 function M.cmd(name)
   (commands[name] or commands.history)()
@@ -1165,6 +1169,8 @@ local function set_highlights()
     CmdlinePrompt = "Title",
     CmdlinePopup = "Normal",
     CmdlinePopupBorder = "DiagnosticSignInfo",
+    CmdlinePopupTitle = "DiagnosticSignInfo",
+    CmdlinePopupBorderSearch = "DiagnosticSignWarn",
     Confirm = "Normal",
     ConfirmBorder = "DiagnosticSignInfo",
     Mini = "MsgArea",
@@ -1196,7 +1202,8 @@ local function set_highlights()
   api.nvim_set_hl(0, "NoiceFormatProgressDone", search)
   for _, format in ipairs(vim.list_extend({ INPUT }, FORMATS)) do
     api.nvim_set_hl(0, "NoiceCmdlineIcon" .. format.name, { link = "NoiceCmdlineIcon", default = true })
-    api.nvim_set_hl(0, "NoiceCmdlinePopupTitle" .. format.name, { link = "NoiceCmdlinePopupBorder", default = true })
+    api.nvim_set_hl(0, "NoiceCmdlinePopupBorder" .. format.name, { link = "NoiceCmdlinePopupBorder", default = true })
+    api.nvim_set_hl(0, "NoiceCmdlinePopupTitle" .. format.name, { link = "NoiceCmdlinePopupBorder" .. format.name, default = true })
   end
 end
 

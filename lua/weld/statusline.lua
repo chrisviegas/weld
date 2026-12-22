@@ -1,26 +1,26 @@
--- LazyVim's lualine: same sections, icons, separators and per-mode colours, on the Omarchy palette.
+-- LazyVim's lualine: same sections, icons, separators and per-mode colours, from the same lualine theme.
 local M = {}
 local api, fn = vim.api, vim.fn
 
 local MODES = {
-  n = { "NORMAL", "Normal" },
-  no = { "O-PENDING", "Normal" },
-  v = { "VISUAL", "Visual" },
-  V = { "V-LINE", "Visual" },
-  ["\22"] = { "V-BLOCK", "Visual" },
-  s = { "SELECT", "Visual" },
-  S = { "S-LINE", "Visual" },
-  ["\19"] = { "S-BLOCK", "Visual" },
-  i = { "INSERT", "Insert" },
-  R = { "REPLACE", "Replace" },
-  Rv = { "V-REPLACE", "Replace" },
-  c = { "COMMAND", "Command" },
-  cv = { "EX", "Command" },
-  r = { "REPLACE", "Replace" },
-  rm = { "MORE", "Command" },
-  ["r?"] = { "CONFIRM", "Command" },
-  ["!"] = { "SHELL", "Normal" },
-  t = { "TERMINAL", "Normal" },
+  n = { "NORMAL", "normal" },
+  no = { "O-PENDING", "normal" },
+  v = { "VISUAL", "visual" },
+  V = { "V-LINE", "visual" },
+  ["\22"] = { "V-BLOCK", "visual" },
+  s = { "SELECT", "visual" },
+  S = { "S-LINE", "visual" },
+  ["\19"] = { "S-BLOCK", "visual" },
+  i = { "INSERT", "insert" },
+  R = { "REPLACE", "replace" },
+  Rv = { "V-REPLACE", "replace" },
+  c = { "COMMAND", "command" },
+  cv = { "EX", "command" },
+  r = { "REPLACE", "replace" },
+  rm = { "MORE", "command" },
+  ["r?"] = { "CONFIRM", "command" },
+  ["!"] = { "SHELL", "normal" },
+  t = { "TERMINAL", "terminal" },
 }
 
 local LEFT, RIGHT = "\u{e0b0}", "\u{e0b2}"
@@ -39,64 +39,85 @@ local function escape(text)
   return (text:gsub("%%", "%%%%"))
 end
 
-local function hl(name)
-  return "%#WeldStatus" .. name .. "#"
+-- Highlights --------------------------------------------------------------------------------------
+
+-- The first group with a color, as lualine picks them, or the fallback.
+local SOURCES = {
+  Error = { "DiagnosticError", "DiffDelete", fallback = 0xe32636 },
+  Warn = { "DiagnosticWarn", "DiffText", fallback = 0xffa500 },
+  Info = { "DiagnosticInfo", "Normal", fallback = 0xffffff },
+  Hint = { "DiagnosticHint", "DiffChange", fallback = 0x273faf },
+  Add = { "GitSignsAdd", "diffAdded", "DiffAdd", fallback = 0x90ee90 },
+  Change = { "GitSignsChange", "diffChanged", "DiffChange", fallback = 0xf0e130 },
+  Delete = { "GitSignsDelete", "diffRemoved", "DiffDelete", fallback = 0xff0038 },
+  Root = { "Special" },
+  Command = { "Statement" },
+  Recording = { "Constant" },
+  Modified = { "MatchParen", style = true },
+  Filename = { "Bold", style = true },
+}
+
+-- Sections past the middle take the colors of their mirror image.
+local MIRROR = { x = "c", y = "b", z = "a" }
+
+local theme ---@type table? the lualine theme
+local defined = {} ---@type table<string, true>
+local mode = "normal"
+
+local function number(color)
+  local value = type(color) == "string" and api.nvim_get_color_by_name(color) or color
+  return value ~= -1 and value or nil
 end
 
-function M.refresh_highlights()
-  local function get(name)
-    return api.nvim_get_hl(0, { name = name, link = false })
+--- Colors of a section in the current mode.
+local function colors(section)
+  theme = theme or require("weld.theme.lualine")()
+  local active, normal, mirror = theme[mode] or {}, theme.normal, MIRROR[section]
+  local spec = active[section] or active[mirror] or normal[section] or normal[mirror] or {}
+  if type(spec) == "string" then
+    return api.nvim_get_hl(0, { name = spec, link = false })
   end
-  local ok, theme = pcall(require, "weld.theme")
-  local palette = ok and theme.palette() or {}
-  local function color(name, group)
-    return palette[name] and tonumber(palette[name]:sub(2), 16) or get(group).fg
-  end
-  local bar = get("StatusLine")
-  local fg = color("foreground", "Normal") or bar.fg or 0xffffff
-  local bg = palette.background and tonumber(palette.background:sub(2), 16) or get("Normal").bg or bar.bg or 0
-  local function darker(factor)
-    local function channel(shift)
-      return bit.lshift(math.floor(bit.band(bit.rshift(bg, shift), 0xff) * factor), shift)
-    end
-    return channel(16) + channel(8) + channel(0)
-  end
-  local dark = darker(vim.o.background == "light" and 0.94 or 0.75)
-  local pill = vim.o.background == "light" and bg or darker(0.5)
+  return { fg = number(spec.fg), bg = number(spec.bg), bold = (spec.gui or ""):find("bold") ~= nil }
+end
 
-  local function define(name, spec)
-    api.nvim_set_hl(0, "WeldStatus" .. name, spec)
+--- Statusline markup that starts a highlight: the section's own, or one of SOURCES (or a group) on its background.
+local function hl(section, name)
+  local group = "WeldStatus" .. section .. mode .. (name or "")
+  if not defined[group] then
+    defined[group] = true
+    local spec = colors(section)
+    if name then
+      local source = SOURCES[name] or { name }
+      spec.fg, spec.bold = source.fallback or spec.fg, nil
+      for _, from in ipairs(source) do
+        local found = api.nvim_get_hl(0, { name = from, link = false })
+        local fg = found[found.reverse and "bg" or "fg"] or found.sp
+        if source.style then
+          spec.bold, spec.italic = found.bold, found.italic
+        end
+        if fg then
+          spec.fg = fg
+          break
+        end
+      end
+    end
+    api.nvim_set_hl(0, group, spec)
   end
-  define("Bg", { fg = fg, bg = bg })
-  define("B2C", { fg = dark, bg = bg })
-  for mode, accent in pairs({
-    Normal = color("color3", "DiagnosticWarn"),
-    Insert = color("color2", "String"),
-    Command = color("color3", "DiagnosticWarn"),
-    Visual = color("color13", "Statement"),
-    Replace = color("color9", "DiagnosticError"),
-  }) do
-    define("Mode" .. mode, { fg = pill, bg = accent, bold = true })
-    define("B" .. mode, { fg = accent, bg = dark })
-    define("A2B" .. mode, { fg = accent, bg = dark })
-    define("A2C" .. mode, { fg = accent, bg = bg })
+  return "%#" .. group .. "#"
+end
+
+--- A section separator, drawn in the colors of the sections it joins; nothing when their backgrounds are the same.
+local function edge(from, to, char)
+  local group = "WeldStatus" .. from .. mode .. "To" .. to
+  local fg, bg = colors(from).bg, colors(to).bg
+  if fg == bg then
+    return ""
   end
-  for name, source in pairs({
-    Error = "DiagnosticError",
-    Warn = "DiagnosticWarn",
-    Info = "DiagnosticInfo",
-    Hint = "DiagnosticHint",
-    Add = { "GitSignsAdd", "Added" },
-    Change = { "GitSignsChange", "Changed" },
-    Delete = { "GitSignsDelete", "Removed" },
-    Root = "Special",
-    Command = "Statement",
-    Recording = "Constant",
-  }) do
-    local sources = type(source) == "table" and source or { source }
-    define(name, { fg = get(sources[1]).fg or get(sources[2] or sources[1]).fg or fg, bg = bg })
+  if not defined[group] then
+    defined[group] = true
+    api.nvim_set_hl(0, group, { fg = fg, bg = bg })
   end
-  define("Modified", { fg = get("MatchParen").fg or fg, bg = bg, bold = true })
+  return "%#" .. group .. "#" .. char
 end
 
 -- Sections ----------------------------------------------------------------------------------------
@@ -137,13 +158,11 @@ local function diagnostics()
   for severity, spec in ipairs(DIAGNOSTICS) do
     local count = counts[buf] and counts[buf][severity] or 0
     if count > 0 then
-      parts[#parts + 1] = hl(spec[1]) .. spec[2] .. count
+      parts[#parts + 1] = hl("c", spec[1]) .. spec[2] .. count
     end
   end
   return #parts > 0 and { text = table.concat(parts, " ") } or nil
 end
-
-local icon_groups = {} ---@type table<string, true>
 
 local function file_icon()
   if vim.bo.filetype == "" then
@@ -152,13 +171,6 @@ local function file_icon()
   local icon, group, is_default = require("weld.icons").file(api.nvim_buf_get_name(0), vim.bo.filetype)
   if is_default then
     return { text = "\u{e612} ", sep = false }
-  end
-  if not icon_groups[group] then
-    icon_groups[group] = true
-    api.nvim_set_hl(0, "WeldStatus" .. group, {
-      fg = api.nvim_get_hl(0, { name = group, link = false }).fg,
-      bg = api.nvim_get_hl(0, { name = "WeldStatusBg" }).bg,
-    })
   end
   return { text = icon .. " ", hl = group, sep = false }
 end
@@ -183,9 +195,9 @@ local function pretty_path()
   local text = escape(table.concat(parts, "/", 1, #parts - 1))
   text = text .. (#parts > 1 and "/" or "")
   local name = escape(parts[#parts])
-  text = text .. (vim.bo.modified and hl("Modified") .. name .. hl("Bg") or name)
+  text = text .. (vim.bo.modified and hl("c", "Modified") or hl("c", "Filename")) .. name .. hl("c")
   if vim.bo.readonly then
-    text = text .. hl("Modified") .. " \u{f033e} " .. hl("Bg")
+    text = text .. hl("c", "Modified") .. " \u{f033e} " .. hl("c")
   end
   return { text = text }
 end
@@ -194,8 +206,12 @@ local function symbols()
   if vim.g.trouble_lualine == false or vim.b.trouble_lualine == false then
     return
   end
+  local current = mode
+  mode = "normal" -- the only background LazyVim gives them
+  hl("c")
+  mode = current
   local trouble = package.loaded["weld.trouble"]
-  local ok, text = pcall(trouble and trouble.statusline or function() end)
+  local ok, text = pcall(trouble and trouble.statusline or function() end, "WeldStatuscnormal")
   return ok and text and text ~= "" and { text = text } or nil
 end
 
@@ -221,22 +237,23 @@ local function diff()
   local parts, status = {}, vim.b.gitsigns_status_dict or {}
   for _, spec in ipairs(DIFF) do
     if (status[spec[3]] or 0) > 0 then
-      parts[#parts + 1] = hl(spec[1]) .. spec[2] .. status[spec[3]]
+      parts[#parts + 1] = hl("x", spec[1]) .. spec[2] .. status[spec[3]]
     end
   end
   return #parts > 0 and { text = table.concat(parts, " ") } or nil
 end
 
+---@param name string
 ---@param components table<integer, weld.StatusComponent> may have holes
-local function section(components, count, separator)
+local function section(name, components, count, separator)
   local out, last = {}, nil
   for i = 1, count do
     local component = components[i]
     if component then
       if last and last.sep ~= false then
-        out[#out + 1] = hl("Bg") .. separator
+        out[#out + 1] = hl(name) .. separator
       end
-      out[#out + 1] = hl(component.hl or "Bg") .. " " .. component.text .. (component.sep == false and "" or " ")
+      out[#out + 1] = hl(name, component.hl) .. " " .. component.text .. (component.sep == false and "" or " ")
       last = component
     end
   end
@@ -245,48 +262,45 @@ end
 
 function M.render()
   local code = api.nvim_get_mode().mode
-  local mode = MODES[code] or MODES[code:sub(1, 2)] or MODES[code:sub(1, 1)] or MODES.n
-  local name = mode[2]
+  local label
+  label, mode = unpack(MODES[code] or MODES[code:sub(1, 2)] or MODES[code:sub(1, 1)] or MODES.n)
   if vim.bo.filetype == "weld_explorer" then
     local cwd = escape(fn.fnamemodify(fn.getcwd(), ":~"))
-    return hl("Mode" .. name) .. " " .. cwd .. " " .. hl("A2C" .. name) .. LEFT .. hl("Bg")
+    return hl("a") .. " " .. cwd .. " " .. edge("a", "c", LEFT) .. hl("c")
   end
 
   local head = branch()
-  local left = head
-      and hl("A2B" .. name) .. LEFT .. hl("B" .. name) .. " \u{e0a0} " .. escape(head) .. " " .. hl("B2C") .. LEFT
-    or hl("A2C" .. name) .. LEFT
+  local left = head and edge("a", "b", LEFT) .. hl("b") .. " \u{e0a0} " .. escape(head) .. " " .. edge("b", "c", LEFT)
+    or edge("a", "c", LEFT)
   local line, last = fn.line("."), fn.line("$")
   local progress = line == 1 and "Top" or line == last and "Bot" or ("%2d%%%%"):format(line / last * 100)
 
   return table.concat({
-    hl("Mode" .. name) .. " " .. mode[1] .. " ",
+    hl("a") .. " " .. label .. " ",
     left .. "%<",
-    section({ root_dir(), diagnostics(), file_icon(), pretty_path(), symbols() }, 5, THIN_LEFT),
-    hl("Bg") .. "%=",
-    section({
+    section("c", { root_dir(), diagnostics(), file_icon(), pretty_path(), symbols() }, 5, THIN_LEFT),
+    hl("c") .. "%=",
+    section("x", {
       profiler(),
       copilot(),
       noice("command", "Command"),
       noice("mode", "Recording"),
       diff(),
     }, 5, THIN_RIGHT),
-    hl("B2C") .. RIGHT .. hl("B" .. name),
+    edge("y", "x", RIGHT) .. hl("y"),
     (" %s %3d:%-2d "):format(progress, line, fn.charcol(".")),
-    hl("A2B" .. name) .. RIGHT .. hl("Mode" .. name),
+    edge("z", "y", RIGHT) .. hl("z"),
     os.date(" \u{f43a} %H:%M "),
   })
 end
 
 function M.setup()
-  M.refresh_highlights()
   local group = api.nvim_create_augroup("WeldStatusline", { clear = true })
   local function on(events, callback)
     api.nvim_create_autocmd(events, { group = group, callback = callback })
   end
   on("ColorScheme", function()
-    icon_groups = {}
-    M.refresh_highlights()
+    theme, defined = nil, {}
   end)
   on({ "ModeChanged", "LspAttach", "LspDetach", "DiagnosticChanged", "DirChanged", "FileType" }, function()
     vim.schedule(vim.cmd.redrawstatus)

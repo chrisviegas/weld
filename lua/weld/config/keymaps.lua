@@ -56,6 +56,9 @@ function M.setup()
   map("n", "<C-k>", pane_nav("k"), { desc = "Go to upper window/pane" })
   map("n", "<C-l>", pane_nav("l"), { desc = "Go to right window/pane" })
   map("n", "<C-\\>", pane_nav("p"), { desc = "Go to previous tmux pane" })
+  for name, key in pairs({ Left = "h", Down = "j", Up = "k", Right = "l", Previous = "p" }) do
+    vim.api.nvim_create_user_command("TmuxNavigate" .. name, pane_nav(key), {})
+  end
   vim.api.nvim_create_autocmd("WinEnter", {
     group = vim.api.nvim_create_augroup("weld_pane_nav", { clear = true }),
     callback = function()
@@ -128,7 +131,7 @@ function M.setup()
   map("n", "[e", diag_jump(false, "ERROR"), { desc = "Prev Error" })
   map("n", "]w", diag_jump(true, "WARN"), { desc = "Next Warning" })
   map("n", "[w", diag_jump(false, "WARN"), { desc = "Prev Warning" })
-  -- [q / ]q live in weld.trouble (they follow the Trouble panel when it is open)
+  -- [q / ]q live in weld.tools (they follow the Trouble panel when it is open)
   local function toggle_list(is_open, open, close)
     return function()
       local ok, err = pcall(is_open() and close or open)

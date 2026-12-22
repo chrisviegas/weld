@@ -965,7 +965,6 @@ end
 function M.setup()
   local group = api.nvim_create_augroup("WeldCompletion", { clear = true })
   menu.highlights()
-  api.nvim_create_autocmd("ColorScheme", { group = group, callback = menu.highlights })
   vim.keymap.set({ "i", "n", "x", "s", "c", "t" }, DOT_REPEAT, function()
     return api.nvim_get_mode().mode:match("i") and "<C-x><C-z>" or ""
   end, { expr = true, silent = true })
