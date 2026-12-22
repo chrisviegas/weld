@@ -56,12 +56,19 @@ local function entries(state, prefix)
     end
   end
   local list = {}
+  local ok_ic, ic = pcall(require, "weld.icons")
   for _, key in ipairs(vim.fn.sort(vim.tbl_keys(items))) do
     local item = items[key]
     if item.group then
       local name = item.lhs == state.leader and "leader"
         or (vim.startswith(item.lhs, state.leader) and groups[item.lhs:sub(#state.leader + 1)])
-      item.label = "+" .. (name or key)
+      local gname = name or key
+      if ok_ic then
+        local glyph, ihl = ic.wk_group(gname)
+        item.icon = glyph .. " "
+        item.icon_hl = ihl
+      end
+      item.label = "+" .. gname
     else
       item.label = item.desc:gsub("%c", " ")
     end
@@ -78,9 +85,12 @@ local function layout(items)
   local lines, marks = {}, {}
   for row = 1, rows do
     local line = ""
-    local function append(str, hl)
-      table.insert(marks, { row - 1, #line, { end_col = #line + #str, hl_group = "WeldWhichKey" .. hl } })
+    local function append_hl(str, hl_group)
+      table.insert(marks, { row - 1, #line, { end_col = #line + #str, hl_group = hl_group } })
       line = line .. str
+    end
+    local function append(str, hl)
+      append_hl(str, "WeldWhichKey" .. hl)
     end
     for col = 0, cols - 1 do
       local item = items[row + col * rows]
@@ -88,6 +98,9 @@ local function layout(items)
       line = line .. string.rep(" ", math.max(1, col * cell + 1 - vim.fn.strdisplaywidth(line)))
       append(item.key, "Key")
       append(" ➜ ", "Sep")
+      if item.icon then
+        append_hl(item.icon, item.icon_hl or "WeldWhichKeyGroup")
+      end
       local label = item.label
       local room = math.max(1, (col + 1) * cell - vim.fn.strdisplaywidth(line) - 1)
       if vim.fn.strdisplaywidth(label) > room then

@@ -1,4 +1,5 @@
 local bridge = require("weld.bridge")
+local icons = require("weld.icons")
 
 local M = {}
 
@@ -63,16 +64,18 @@ function M.files(opts)
         local items = {}
         for i = 1, #files do
           local rel = files[i]
-          local hls = nil
-          local dhl = dir_highlight(rel, 0)
+          local glyph, icon_hl = icons.file(rel)
+          local icon_prefix = glyph .. " "
+          local hls = { { 0, #icon_prefix, icon_hl } }
+          local dhl = dir_highlight(rel, #icon_prefix)
           if dhl then
-            hls = { dhl }
+            hls[#hls + 1] = dhl
           end
           items[i] = {
             text = rel,
-            display = rel,
+            display = icon_prefix .. rel,
             path = root .. "/" .. rel,
-            match_offset = 0,
+            match_offset = #icon_prefix,
             highlights = hls,
           }
         end
@@ -122,15 +125,17 @@ function M.grep(opts)
           local line_text = (m.text or ""):gsub("[\r\n]", " ")
 
           local loc_suffix = string.format(":%d:%d: ", lnum, col)
-          local prefix = path .. loc_suffix
+          local glyph, icon_hl = icons.file(path)
+          local icon_prefix = glyph .. " "
+          local prefix = icon_prefix .. path .. loc_suffix
           local display = prefix .. line_text
 
-          local hls = {}
-          local dhl = dir_highlight(path, 0)
+          local hls = { { 0, #icon_prefix, icon_hl } }
+          local dhl = dir_highlight(path, #icon_prefix)
           if dhl then
             hls[#hls + 1] = dhl
           end
-          hls[#hls + 1] = { #path, #prefix, "WeldPickerLineNr" }
+          hls[#hls + 1] = { #icon_prefix + #path, #prefix, "WeldPickerLineNr" }
 
           if end_col > col then
             local ms = #prefix + (col - 1)
@@ -196,10 +201,14 @@ function M.buffers(opts)
       end
       flags = flags .. (info.changed == 1 and "+" or " ")
 
-      local prefix = string.format("%3d %s ", bufnr, flags)
+      local glyph, icon_hl = icons.file(rel, vim.bo[bufnr].filetype)
+      local num_prefix = string.format("%3d %s ", bufnr, flags)
+      local icon_part = glyph .. " "
+      local prefix = num_prefix .. icon_part
       local display = prefix .. rel
       local hls = {
-        { 0, #prefix, "WeldPickerLineNr" },
+        { 0, #num_prefix, "WeldPickerLineNr" },
+        { #num_prefix, #prefix, icon_hl },
       }
       local dhl = dir_highlight(rel, #prefix)
       if dhl then
@@ -278,16 +287,18 @@ function M.recent(opts)
                 else
                   display = vim.fn.fnamemodify(norm, ":~")
                 end
-                local hls = nil
-                local dhl = dir_highlight(display, 0)
+                local glyph, icon_hl = icons.file(display)
+                local icon_prefix = glyph .. " "
+                local hls = { { 0, #icon_prefix, icon_hl } }
+                local dhl = dir_highlight(display, #icon_prefix)
                 if dhl then
-                  hls = { dhl }
+                  hls[#hls + 1] = dhl
                 end
                 items[#items + 1] = {
                   text = display,
-                  display = display,
+                  display = icon_prefix .. display,
                   path = norm,
-                  match_offset = 0,
+                  match_offset = #icon_prefix,
                   highlights = hls,
                 }
               end
@@ -399,9 +410,12 @@ local function flatten_doc_symbols(symbols, out, parent, bufnr, path)
       sym_path = vim.uri_to_fname(sym.location.uri)
     end
 
-    local kind_tag = string.format("[%-10s] ", kind)
+    local k_glyph, k_hl = icons.lsp_kind(kind)
+    local icon_part = k_glyph .. " "
+    local kind_tag = string.format("%-10s ", kind)
+    local prefix = icon_part .. kind_tag
     local line_tag = string.format(" :%d", lnum)
-    local display = kind_tag .. full_name .. line_tag
+    local display = prefix .. full_name .. line_tag
 
     out[#out + 1] = {
       text = full_name,
@@ -410,10 +424,11 @@ local function flatten_doc_symbols(symbols, out, parent, bufnr, path)
       bufnr = (sym_path == path) and bufnr or nil,
       line = lnum,
       col = col,
-      match_offset = #kind_tag,
+      match_offset = #prefix,
       highlights = {
-        { 0, #kind_tag, "WeldPickerDir" },
-        { #kind_tag + #full_name, #display, "WeldPickerLineNr" },
+        { 0, #icon_part, k_hl },
+        { #icon_part, #prefix, "WeldPickerDir" },
+        { #prefix + #full_name, #display, "WeldPickerLineNr" },
       },
     }
 

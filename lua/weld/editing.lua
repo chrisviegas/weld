@@ -125,7 +125,24 @@ function M.setup()
     callback = function(args)
       local client = vim.lsp.get_client_by_id(args.data.client_id)
       if client and client:supports_method("textDocument/completion", args.buf) then
-        vim.lsp.completion.enable(true, client.id, args.buf, { autotrigger = true })
+        vim.lsp.completion.enable(true, client.id, args.buf, {
+          autotrigger = true,
+          convert = function(item)
+            local kind_name = item.kind and vim.lsp.protocol.CompletionItemKind[item.kind]
+            if not kind_name then
+              return {}
+            end
+            local ok_ic, ic = pcall(require, "weld.icons")
+            if not ok_ic then
+              return {}
+            end
+            local glyph, hl = ic.lsp_kind(kind_name)
+            return {
+              kind = glyph .. " " .. kind_name,
+              kind_hlgroup = hl,
+            }
+          end,
+        })
       end
     end,
   })

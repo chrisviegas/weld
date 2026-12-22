@@ -318,7 +318,12 @@ local function render(buf, win)
       local display = truncate_left(rel, max_label)
       local key_str = tostring(idx)
       local target = path
-      push_row("󰈔", "WeldDashPath", display, "WeldDashLabel", key_str, function()
+      local glyph, icon_hl = "󰈔", "WeldDashPath"
+      local ok_ic, ic = pcall(require, "weld.icons")
+      if ok_ic then
+        glyph, icon_hl = ic.file(path)
+      end
+      push_row(glyph, icon_hl, display, "WeldDashLabel", key_str, function()
         restore_win_opts(api.nvim_get_current_win())
         vim.cmd("edit " .. fn.fnameescape(target))
       end)

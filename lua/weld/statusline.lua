@@ -128,7 +128,15 @@ function M.render()
     add("Branch", " " .. file.branch)
   end
   parts[#parts + 1] = "%<"
-  add("File", file and file.name or "[No Name]")
+  local display_name = file and file.name or "[No Name]"
+  if not (file and file.special) and display_name ~= "[No Name]" then
+    local ok_ic, ic = pcall(require, "weld.icons")
+    if ok_ic then
+      local glyph = ic.file(display_name, ft)
+      display_name = glyph .. " " .. display_name
+    end
+  end
+  add("File", display_name)
   if not (file and file.special) then
     if vim.bo.modified then
       add("Mod", "[+]")

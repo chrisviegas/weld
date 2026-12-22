@@ -14,99 +14,7 @@ local MAX_PREVIEW_LINES = 500
 
 local ICONS = {
   root = "󱉭 ",
-  dir_open = " ",
-  dir_closed = " ",
   symlink = " ",
-  default_file = "󰈙 ",
-}
-
-local EXACT_ICONS = {
-  ["Dockerfile"] = "󰡨 ",
-  ["dockerfile"] = "󰡨 ",
-  ["docker-compose.yml"] = "󰡨 ",
-  ["docker-compose.yaml"] = "󰡨 ",
-  ["compose.yml"] = "󰡨 ",
-  ["compose.yaml"] = "󰡨 ",
-  ["Makefile"] = " ",
-  ["makefile"] = " ",
-  ["Justfile"] = " ",
-  ["justfile"] = " ",
-  ["Cargo.toml"] = " ",
-  ["Cargo.lock"] = " ",
-  ["package.json"] = " ",
-  ["package-lock.json"] = " ",
-  ["tsconfig.json"] = " ",
-  ["README.md"] = "󰂺 ",
-  ["LICENSE"] = "󰿃 ",
-  ["LICENSE.md"] = "󰿃 ",
-  [".gitignore"] = " ",
-  [".gitmodules"] = " ",
-  [".gitattributes"] = " ",
-  [".gitconfig"] = " ",
-  [".editorconfig"] = " ",
-  [".env"] = " ",
-  [".env.local"] = " ",
-  [".env.example"] = " ",
-}
-
-local EXT_ICONS = {
-  lua = " ",
-  rs = " ",
-  go = " ",
-  py = " ",
-  ts = " ",
-  tsx = " ",
-  js = " ",
-  jsx = " ",
-  mjs = " ",
-  cjs = " ",
-  json = " ",
-  jsonc = " ",
-  toml = " ",
-  yaml = " ",
-  yml = " ",
-  md = " ",
-  markdown = " ",
-  sh = " ",
-  bash = " ",
-  zsh = " ",
-  fish = " ",
-  html = " ",
-  htm = " ",
-  css = " ",
-  scss = " ",
-  sass = " ",
-  c = " ",
-  h = " ",
-  cpp = " ",
-  cc = " ",
-  hpp = " ",
-  java = " ",
-  rb = " ",
-  php = " ",
-  sql = " ",
-  vim = " ",
-  zig = " ",
-  nix = " ",
-  env = " ",
-  lock = " ",
-  svg = "󰜡 ",
-  png = "󰋩 ",
-  jpg = "󰋩 ",
-  jpeg = "󰋩 ",
-  webp = "󰋩 ",
-  gif = "󰋩 ",
-  pdf = " ",
-  txt = "󰈙 ",
-  xml = "󰗀 ",
-  csv = " ",
-  vue = " ",
-  svelte = " ",
-  astro = " ",
-  graphql = " ",
-  gql = " ",
-  proto = " ",
-  tf = "󱁢 ",
 }
 
 local GIT_META = {
@@ -228,26 +136,16 @@ local function find_target_win()
 end
 
 local function file_icon(name, is_dir, is_expanded, is_symlink)
+  local icons = require("weld.icons")
   if is_dir then
-    return is_expanded and ICONS.dir_open or ICONS.dir_closed
+    local g, hl = icons.dir(is_expanded)
+    return g .. " ", hl
   end
-  if EXACT_ICONS[name] then
-    return EXACT_ICONS[name]
+  local g, hl = icons.file(name)
+  if g == "󰈙" and is_symlink then
+    return ICONS.symlink, "WeldExplorerSymlink"
   end
-  if vim.startswith(name, ".git") then
-    return " "
-  end
-  local ext = name:match("%.([^%.]+)$")
-  if ext then
-    local icon = EXT_ICONS[ext:lower()]
-    if icon then
-      return icon
-    end
-  end
-  if is_symlink then
-    return ICONS.symlink
-  end
-  return ICONS.default_file
+  return g .. " ", hl
 end
 
 local function read_dir(dir)
@@ -540,7 +438,7 @@ local function render(preserve_path)
   local guide = "│ "
   for i, entry in ipairs(entries) do
     local indent = string.rep(guide, entry.depth)
-    local icon = file_icon(entry.name, entry.is_dir, entry.expanded, entry.is_symlink)
+    local icon, default_icon_hl = file_icon(entry.name, entry.is_dir, entry.expanded, entry.is_symlink)
     local text = " " .. indent .. icon .. entry.name
     lines[i + 1] = text
 
@@ -566,10 +464,7 @@ local function render(preserve_path)
       name_hl = "WeldExplorerFile"
     end
 
-    local icon_hl = entry.is_dir and "WeldExplorerDir"
-      or (entry.is_symlink and "WeldExplorerSymlink")
-      or (entry.is_ignored or entry.is_hidden) and "WeldExplorerHidden"
-      or "WeldExplorerFile"
+    local icon_hl = entry.is_ignored and "WeldExplorerHidden" or (default_icon_hl or "WeldExplorerFile")
 
     local virt = {}
     if state.clipboard and state.clipboard.path == entry.path then

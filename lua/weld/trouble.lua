@@ -385,17 +385,24 @@ local function render_panel()
       g.items[#g.items + 1] = item
     end
 
+    local ok_ic, ic = pcall(require, "weld.icons")
     for _, g in ipairs(groups) do
       local collapsed = panel.collapsed[g.file] == true
       local chev = collapsed and " " or " "
+      local fglyph, fhl = "󰈙", "Directory"
+      if ok_ic then
+        fglyph, fhl = ic.file(g.file)
+      end
+      local icon_part = fglyph .. " "
       local count_str = string.format(" (%d)", #g.items)
-      local gline = " " .. chev .. g.display .. count_str
+      local gline = " " .. chev .. icon_part .. g.display .. count_str
       local row_idx = #lines
       lines[#lines + 1] = gline
       line_map[#lines] = { kind = "group", file = g.file }
 
       hls[#hls + 1] = { row_idx, 1, 1 + #chev, "Comment" }
-      hls[#hls + 1] = { row_idx, 1 + #chev, 1 + #chev + #g.display, "Directory" }
+      hls[#hls + 1] = { row_idx, 1 + #chev, 1 + #chev + #icon_part, fhl }
+      hls[#hls + 1] = { row_idx, 1 + #chev + #icon_part, 1 + #chev + #icon_part + #g.display, "Directory" }
       hls[#hls + 1] = { row_idx, #gline - #count_str, #gline, "Comment" }
 
       if not collapsed then
@@ -800,6 +807,7 @@ function M.pick_todos(opts)
 
         session:set_status(nil)
         local matches = ev.matches or {}
+        local ok_ic, ic = pcall(require, "weld.icons")
         local items = {}
         for i = 1, #matches do
           local m = matches[i]
@@ -809,26 +817,32 @@ function M.pick_todos(opts)
           local line_text = (m.text or ""):gsub("[\r\n]+", " ")
           local s0, e0, _, meta = find_todo_in_line(line_text)
 
+          local glyph, icon_hl = "󰈙", "WeldPickerDir"
+          if ok_ic then
+            glyph, icon_hl = ic.file(path)
+          end
+          local icon_prefix = glyph .. " "
           local loc_suffix = string.format(":%d:%d: ", lnum, col)
-          local prefix = path .. loc_suffix
+          local prefix = icon_prefix .. path .. loc_suffix
           local display = prefix .. line_text
 
-          local hls = {}
+          local hls = { { 0, #icon_prefix, icon_hl } }
           local last_slash = path:match("^.*()/")
           if last_slash then
-            hls[#hls + 1] = { 0, last_slash, "WeldPickerDir" }
+            hls[#hls + 1] = { #icon_prefix, #icon_prefix + last_slash, "WeldPickerDir" }
           end
-          hls[#hls + 1] = { #path, #prefix, "WeldPickerLineNr" }
+          hls[#hls + 1] = { #icon_prefix + #path, #prefix, "WeldPickerLineNr" }
           if s0 and meta then
             hls[#hls + 1] = { #prefix + s0, #prefix + e0, meta.hl }
           end
 
           items[i] = {
-            text = display,
+            text = path .. loc_suffix .. line_text,
             display = display,
             path = root .. "/" .. path,
             line = lnum,
             col = col,
+            match_offset = #icon_prefix,
             highlights = hls,
           }
         end

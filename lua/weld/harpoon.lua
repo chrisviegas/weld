@@ -263,13 +263,21 @@ local function render_menu(selected_line)
     lines[1] = "  (no bookmarks — press <leader>H to mark current file)"
     hls[#hls + 1] = { 0, 0, #lines[1], "Comment" }
   else
+    local ok_ic, ic = pcall(require, "weld.icons")
     for i, item in ipairs(items) do
       local num = string.format("%2d", i)
-      local prefix = " " .. num .. "  "
+      local num_prefix = " " .. num .. "  "
+      local glyph, icon_hl = "󰈙", "Comment"
+      if ok_ic then
+        glyph, icon_hl = ic.file(item.path)
+      end
+      local icon_part = glyph .. " "
+      local prefix = num_prefix .. icon_part
       local text = prefix .. item.path
       lines[i] = text
 
       hls[#hls + 1] = { i - 1, 1, 1 + #num, "FloatTitle" }
+      hls[#hls + 1] = { i - 1, #num_prefix, #prefix, icon_hl }
       local last_slash = item.path:match("^.*()/")
       if last_slash then
         hls[#hls + 1] = { i - 1, #prefix, #prefix + last_slash, "Comment" }
