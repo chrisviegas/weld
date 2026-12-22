@@ -53,10 +53,12 @@ local function move(commits, src, dst, args, start, stay)
   local short = vim.tbl_map(function(oid)
     return git.query1({ "rev-parse", "--short", oid })
   end, commits)
-  if git.try({ "checkout", src }) and common.rebase_instantly(commits[1], nil, ("/^pick (%s)/d"):format(table.concat(short, "|"))) then
-    if stay then
-      git.try({ "checkout", dst })
-    end
+  if not git.try({ "checkout", src })
+    or not common.rebase_instantly(commits[1], nil, ("/^pick (%s)/d"):format(table.concat(short, "|")))
+  then
+    git.error("Picking failed - Fix things manually before continuing.")
+  elseif stay then
+    git.try({ "checkout", dst })
   end
 end
 

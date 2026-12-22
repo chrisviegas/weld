@@ -3,14 +3,10 @@ local ask = require("weld.neogit.ask")
 local git = require("weld.neogit.git")
 local popup = require("weld.neogit.popup")
 
---- Run fn on the stash under the cursor, or on one the user picks.
-local function use(fn, question)
-  return function(p)
-    local name = p.env.name
-    if name and question and not ask.permit(question:format(name)) then
-      return
-    end
-    name = name or (ask.pick(git.stashes()) or ""):match("^stash@{%d+}")
+--- Run fn on a stash the user picks. Neogit asks too when the cursor is on one.
+local function use(fn)
+  return function()
+    local name = (ask.pick(git.stashes()) or ""):match("^stash@{%d+}")
     if name then
       fn(name)
     end
@@ -68,7 +64,7 @@ return function(env)
         { "a", "apply", use(git.apply_stash) },
         { "d", "drop", use(function(name)
           git.stash({ "drop", name })
-        end, "Drop '%s'?") },
+        end) },
       },
       {
         "Inspect",

@@ -104,10 +104,7 @@ end
 
 local function step(flag)
   return function()
-    local r = git.run({ "rebase", flag }, { env = require("weld.neogit.editor").env(), pty = true })
-    if not r.ok then
-      git.error(git.output(r))
-    end
+    git.try({ "rebase", flag }, { env = require("weld.neogit.editor").env(), pty = true, long = true })
   end
 end
 

@@ -117,7 +117,9 @@ local function margin(c)
   if style == 1 then
     local words = vim.split(vim.trim(date), " ")
     local number, unit = words[#words - 1], words[#words]
-    if number then
+    if date:match("^%d+y") then -- "1y 11 months": neogit shows only "months" here
+      date = (" "):rep(3 - #words[1]) .. words[1]
+    elseif number then
       unit = unit:match("months?") and "M" or first_char(unit)
       date = (#number == 1 and #words == 2 and " " or "") .. number .. unit
     end
@@ -513,11 +515,7 @@ local function files(cmd, list)
 end
 
 local function apply(patch, flags)
-  local r = git.apply(patch, flags)
-  if not r.ok and not r.cancelled then
-    git.error(git.output(r))
-  end
-  return r.ok
+  return git.apply(patch, flags).ok
 end
 
 local file_sections = { untracked = true, unstaged = true, staged = true }
@@ -525,7 +523,7 @@ local file_sections = { untracked = true, unstaged = true, staged = true }
 -- Staging ------------------------------------------------------------------------------------
 
 local function stage_all_modified()
-  git.try({ "add", "--update" })
+  git.try({ "add", "-u" })
 end
 
 --- Open the conflicts of a merge; done() runs when the user comes back.
@@ -537,7 +535,7 @@ local function resolve_conflicts(args, done)
 end
 
 local function conflicted(...)
-  return not select(2, git.query(git.merge({ "diff", "--check" }, { ... }))).ok
+  return not select(2, git.query(git.merge({ "diff", "--check" }, { ... }), { visible = true })).ok
 end
 
 local function stage()
@@ -624,10 +622,10 @@ local function unstage()
     if hunk and sel.first > sel.item.first then
       apply(git.patch(hunk, { reverse = true }), { "--reverse", "--cached" })
     else
-      files({ "reset", "--quiet" }, git.unique({ sel.item.item.name, sel.item.item.original_name }, 2))
+      files({ "reset" }, git.unique({ sel.item.item.name, sel.item.item.original_name }, 2))
     end
   else
-    git.try({ "reset", "--quiet" })
+    git.try({ "reset" })
   end
   M.refresh()
 end
@@ -648,7 +646,7 @@ local function unstage_selection()
       end
     end
   end
-  files({ "reset", "--quiet" }, whole)
+  files({ "reset" }, whole)
   for _, patch in ipairs(patches) do
     apply(patch, { "--reverse", "--cached" })
   end
@@ -723,12 +721,12 @@ local function discard_staged_files(list)
       clean[#clean + 1] = name
     end
   end
-  files({ "reset", "--quiet" }, clean)
+  files({ "reset" }, clean)
   files({ "checkout" }, clean)
 end
 
 local function discard_new(list)
-  if #list > 0 and files({ "reset", "--quiet" }, list) then
+  if #list > 0 and files({ "reset" }, list) then
     delete_paths(list)
   end
 end
@@ -740,7 +738,7 @@ local function discard_staged(items)
     if item.mode == "N" or item.mode == "A" then
       new[#new + 1] = item.name
     elseif item.mode == "R" then
-      if git.try({ "reset", "--quiet", "HEAD", "--", item.name, item.original_name }) then
+      if git.try({ "reset", "HEAD", "--", item.name, item.original_name }) then
         files({ "checkout" }, { item.original_name })
         delete_paths({ item.name })
       end
@@ -752,7 +750,7 @@ local function discard_staged(items)
   end
   discard_new(new)
   discard_staged_files(modified)
-  if #deleted > 0 and files({ "reset", "--quiet", "HEAD" }, deleted) then
+  if #deleted > 0 and files({ "reset", "HEAD" }, deleted) then
     files({ "checkout" }, deleted)
   end
 end
@@ -774,7 +772,7 @@ local function take_side(item)
   end
   local gone = choice == "o" and item.mode:sub(1, 1) == "D" or choice == "t" and item.mode:sub(2, 2) == "D"
   if gone then
-    files({ "rm", "--quiet" }, { item.name })
+    files({ "rm" }, { item.name })
   elseif files({ "checkout", side }, { item.name }) then
     files({ "add" }, { item.name })
   end
@@ -1006,7 +1004,7 @@ end
 
 local function untrack()
   local paths = ask.pick(tracked_files(selected_names()), { prompt = "Untrack file(s)", multi = true })
-  if paths and files({ "rm", "--quiet", "--cached" }, paths) then
+  if paths and files({ "rm", "--cached" }, paths) then
     git.info(#paths > 1 and ("%s files untracked"):format(#paths) or ("%q untracked"):format(paths[1]))
     M.refresh()
   end
@@ -1199,9 +1197,6 @@ local function popup_env(name, visual)
     end
     local sec = selection().section
     return { section = sec and sec.section, item = item }
-  elseif name == "stash" then
-    local stash = view:get("stash")
-    return { name = stash and stash.stash }
   elseif name == "ignore" then
     return { paths = visual and selected_names() or { (view:get("item") or {}).name } }
   elseif name == "help" then
@@ -1333,7 +1328,7 @@ local function maps()
       M.refresh()
     end),
     U = task(function()
-      git.try({ "reset", "--quiet" })
+      git.try({ "reset" })
       M.refresh()
     end),
     y = views.refs, ["$"] = views.history, Y = yank, gp = parent_repo, ["<c-r>"] = M.refresh,

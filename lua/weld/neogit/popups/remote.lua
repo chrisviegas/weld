@@ -37,7 +37,7 @@ local function add(p)
     suggested = ("%s:%s/%s.git"):format(host, name, (path:gsub("%.git$", "")))
   end
   local url = ask.input("URL for " .. name, { default = suggested })
-  if not url or not git.try(git.merge({ "remote", "add" }, p:arguments(), { name, url }), { pty = true }) then
+  if not url or not git.try(git.merge({ "remote", "add" }, p:arguments(), { name, url }), { pty = true, silent = true }) then
     return
   end
   local mode = git.config("neogit.askSetPushDefault") or "ask-if-unset"
@@ -104,7 +104,7 @@ return function()
         end },
         { "p", "Prune stale branches", function()
           local name = choose()
-          if name and git.try({ "remote", "prune", name }, { pty = true }) then
+          if name and git.try({ "remote", "prune", name }, { pty = true, silent = true }) then
             git.info("Pruned remote " .. name)
           end
         end },

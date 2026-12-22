@@ -86,7 +86,7 @@ return function()
         end },
         { "m", "submodules", function()
           git.info("Fetching submodules")
-          git.try({ "fetch", "--recurse-submodules", "--verbose", "--jobs=4" }, { pty = true })
+          git.try({ "fetch", "--recurse-submodules", "--verbose", "--jobs=4" }, { pty = true, silent = true })
         end },
       },
       { "Configure", { "C", "Set variables...", common.configure } },

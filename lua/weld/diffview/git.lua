@@ -6,8 +6,18 @@ local merge = git.merge
 
 local HEADS = { "MERGE_HEAD", "REBASE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD" }
 
+--- The file of :DiffviewLog: the commands given and everything the user was told.
+M.log_file = vim.fn.stdpath("cache") .. "/diffview.log"
+
+function M.record(msg, level)
+  local names = { [vim.log.levels.WARN] = "WARN", [vim.log.levels.ERROR] = "ERROR" }
+  vim.fn.mkdir(vim.fs.dirname(M.log_file), "p")
+  vim.fn.writefile(vim.split(("[%-5s %s] %s"):format(names[level] or "INFO", os.date("%Y-%m-%d %H:%M:%S %z"), msg), "\n"), M.log_file, "a")
+end
+
 function M.notify(msg, level)
   vim.schedule(function()
+    M.record(msg, level)
     vim.notify(msg, level or vim.log.levels.INFO, { title = "diffview.nvim" })
   end)
 end

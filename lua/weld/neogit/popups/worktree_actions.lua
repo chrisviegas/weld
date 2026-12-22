@@ -29,7 +29,9 @@ local function go_to(path)
 end
 
 local function add(ref, path)
-  if not git.try({ "worktree", "add", path, ref }) then
+  local ok, r = git.try({ "worktree", "add", path, ref })
+  if not ok then
+    git.error(r.stderr[#r.stderr])
     return
   end
   local cwd = vim.uv.cwd()

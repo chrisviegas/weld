@@ -163,63 +163,92 @@ function M.file_history(words, range, cwd)
   end)
 end
 
-local open_flags = { "-u", "--untracked-files=", "--cached", "--staged", "--imply-local", "-C", "--selected-file=" }
+local open_flags = { "-u", "--untracked-files", "--cached", "--staged", "--imply-local", "-C", "--selected-file" }
 local history_flags = {
-  "--base=", "--range=", "-C", "--follow", "--first-parent", "--show-pulls", "--reflog", "--walk-reflogs", "-g", "--all",
-  "--merges", "--no-merges", "--reverse", "--cherry-pick", "--left-only", "--right-only", "--max-count=", "-n", "-L",
-  "--diff-merges=", "--author=", "--grep=", "-G", "-S", "--after=", "--since=", "--before=", "--until=",
+  "--base", "--range", "-C", "--follow", "--first-parent", "--show-pulls", "--reflog", "--walk-reflogs", "-g", "--all",
+  "--merges", "--no-merges", "--reverse", "--cherry-pick", "--left-only", "--right-only", "--max-count", "-n", "-L",
+  "--diff-merges", "--author", "--grep", "-G", "-S", "--after", "--since", "--before", "--until",
 }
+local untracked = { "true", "normal", "all", "false", "no" }
+-- What a flag accepts, for the ones that are not a switch: a list, or where the values come from.
 local flag_values = {
-  ["--untracked-files="] = { "true", "normal", "all", "false", "no" },
-  ["--diff-merges="] = { "off", "on", "first-parent", "separate", "combined", "dense-combined", "remerge" },
+  ["-u"] = untracked,
+  ["--untracked-files"] = untracked,
+  ["--diff-merges"] = { "off", "on", "first-parent", "separate", "combined", "dense-combined", "remerge" },
+  ["--base"] = "base",
+  ["--range"] = "revs",
+  ["-C"] = "dir",
+  ["-L"] = "line",
+  ["--selected-file"] = "file",
+  ["-n"] = {}, ["-G"] = {}, ["-S"] = {}, ["--max-count"] = {}, ["--author"] = {}, ["--grep"] = {},
+  ["--after"] = {}, ["--since"] = {}, ["--before"] = {}, ["--until"] = {},
 }
 
 local function complete(history)
+  local flags = history and history_flags or open_flags
   return function(lead, line)
     local before = split(line:sub(1, #line - #lead))
-    local dir = directory({ flags = {} })
-    local root = vim.fs.root(dir, ".git")
+    if not history and vim.tbl_contains(before, "--") then
+      return vim.fn.getcompletion(lead, "file")
+    end
+    local root = vim.fs.root(directory({ flags = {} }), ".git")
     local function revs(part)
       local gitdir = root and vim.fn.systemlist({ "git", "-C", root, "rev-parse", "--absolute-git-dir" })[1]
       return gitdir and lazy.git().complete_revs(root, gitdir, part) or {}
     end
-    local name, value = lead:match("^(%-%-[^=]+=)(.*)$")
-    if not name and lead:match("^%-C") then
-      name, value = "-C", lead:sub(3)
+
+    -- The value of a flag that is complete.
+    local name, value = lead:match("^(%-%-[^=]+)=?(.*)$")
+    if not name then
+      name, value = lead:match("^(%-%a)(.*)$")
     end
-    local items
-    if vim.tbl_contains(before, "--") then
-      return vim.fn.getcompletion(lead, "file")
-    elseif name then
-      items = flag_values[name]
-        or (name == "--base=" and vim.list_extend({ "LOCAL" }, revs(value)))
-        or (name == "--range=" and revs(value))
-        or (name == "-C" and vim.fn.getcompletion(value, "dir"))
-        or (name == "--selected-file=" and vim.fn.getcompletion(value, "file"))
-        or {}
-      items = vim.tbl_map(function(item)
-        return name .. item
-      end, items)
-    elseif history then
-      items = vim.list_extend(vim.list_slice(history_flags), vim.fn.getcompletion(lead, "file"))
-    else
-      local has_rev = vim.iter(before):skip(1):any(function(word)
-        return word:sub(1, 1) ~= "-"
-      end)
-      items = vim.list_extend(vim.list_slice(open_flags), not has_rev and lead:sub(1, 1) ~= "-" and revs(lead) or {})
+    if name and vim.tbl_contains(flags, name) then
+      local values = flag_values[name] or { "true", "false" }
+      local prefix = name .. (name:sub(2, 2) == "-" and "=" or "")
+      if values == "base" then
+        values = vim.list_extend({ "LOCAL" }, revs(value))
+      elseif values == "revs" then
+        values = revs(value)
+      elseif values == "line" then
+        local range, path = value:match("^(.*:)(.*)$")
+        if not range then
+          return value == "" and { name } or {}
+        end
+        prefix, value, values = prefix .. range, path, vim.fn.getcompletion(path, "file")
+      elseif type(values) == "string" then
+        values = vim.fn.getcompletion(value, values)
+      end
+      local items = {}
+      for _, item in ipairs(values) do
+        if vim.startswith(item, value) then
+          items[#items + 1] = prefix .. item
+        end
+      end
+      return items
     end
-    return vim.tbl_filter(function(item)
-      return vim.startswith(item, lead)
+
+    local has_rev = history or vim.iter(before):skip(1):any(function(word)
+      return word:sub(1, 1) ~= "-"
+    end)
+    local items = vim.list_extend(vim.list_slice(flags), not has_rev and revs(lead) or {})
+    items = vim.tbl_filter(function(item)
+      return item:find(lead, 1, true) ~= nil
     end, items)
+    return history and vim.list_extend(items, vim.fn.getcompletion(lead, "file")) or items
   end
 end
 
 function M.setup()
   local command = vim.api.nvim_create_user_command
+  command("DiffviewLog", function()
+    vim.cmd("split +$ " .. vim.fn.fnameescape(lazy.git().log_file))
+  end, { bang = true })
   command("DiffviewOpen", function(ctx)
+    lazy.git().record(":DiffviewOpen " .. ctx.args)
     M.open(split(ctx.args))
   end, { nargs = "*", complete = complete(false) })
   command("DiffviewFileHistory", function(ctx)
+    lazy.git().record((":%sDiffviewFileHistory %s"):format(ctx.range > 0 and ctx.line1 .. "," .. ctx.line2 or "", ctx.args))
     M.file_history(split(ctx.args), ctx.range > 0 and { ctx.line1, ctx.line2 } or nil)
   end, { nargs = "*", range = true, complete = complete(true) })
   for name, action in pairs({ Close = "close", FocusFiles = "focus_panel", ToggleFiles = "toggle_panel", Refresh = "refresh" }) do

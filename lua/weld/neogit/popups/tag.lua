@@ -109,7 +109,7 @@ local function prune()
   local lines, r = git.query({ "ls-remote", "--tags", remote })
   if not r.ok then
     -- Without the remote's list every tag would look like one to remove.
-    git.error(git.output(r))
+    git.error(table.concat(r.stderr, "\n"))
     return
   end
   local there = {}
@@ -131,7 +131,7 @@ local function prune()
   end
   if #theirs > 0 and git.try(git.merge({ "push", "--delete", remote }, vim.tbl_map(function(name)
     return "refs/tags/" .. name
-  end, theirs)), { pty = true }) then
+  end, theirs)), { pty = true, silent = true }) then
     git.info("Pruned remote tags: \n" .. table.concat(theirs, "\n"))
   end
 end

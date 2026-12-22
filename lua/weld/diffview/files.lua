@@ -259,6 +259,9 @@ function Files:refresh(done)
     elseif old and not first and vim.deep_equal(old.sides, open.sides) and old.kind == open.kind then
       self.entry = open
       self:render()
+      if self.undo then
+        self:announce()
+      end
     else
       self:show(open)
     end

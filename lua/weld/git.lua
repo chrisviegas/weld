@@ -24,15 +24,32 @@ local group = api.nvim_create_augroup("WeldGit", { clear = true })
 
 --- Attached buffers. Fields: buf, repo, relpath, file, encoding, revision, oid, mode, conflict, crlf,
 --- base/base_head (index and HEAD text), hunks/staged, tick (changedtick they belong to), undo (stack
---- of staged hunks).
+--- of staged hunks), file_mode (compare with the file on disk instead of the index).
 local cache = {}
-local signs_enabled = true
+
+--- What the toggle_* actions switch.
+M.config = {
+  signcolumn = true,
+  numhl = false,
+  linehl = false,
+  word_diff = false,
+  show_deleted = false,
+  current_line_blame = false,
+}
+
+--- Buffers with hunks that are not attached: {ranges = fn(target, greedy), reveal = fn(lnum, foldopen)},
+--- ranges being shaped like hunks.
+M.nav_sources = {}
+
+local global_base -- what new buffers compare with, when not the index
+local log = {} -- {time, message} of reported errors, for :Gitsigns debug_messages
 
 local function warn(msg)
   api.nvim_echo({ { msg, "WarningMsg" } }, false, {})
 end
 
 function M.notify_error(msg)
+  log[#log + 1] = { vim.uv.hrtime() / 1e6, msg }
   vim.notify(msg, vim.log.levels.ERROR, { title = "gitsigns" })
 end
 
@@ -56,7 +73,7 @@ local function strip_cr(lines, last_is_content)
 end
 
 --- The bytes the buffer would be written as, split in lines and still in utf-8.
-local function file_lines(buf, fileformat)
+function M.file_lines(buf, fileformat)
   local bo = vim.bo[buf]
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   local eol = bo.endofline
@@ -82,7 +99,7 @@ end
 
 --- The bytes the buffer would be written as.
 function M.buf_text(buf, fileformat)
-  return Repo.iconv(table.concat(file_lines(buf, fileformat), "\n"), "utf-8", M.encoding(buf))
+  return Repo.iconv(table.concat(M.file_lines(buf, fileformat), "\n"), "utf-8", M.encoding(buf))
 end
 
 function M.encoding(buf)
@@ -99,17 +116,23 @@ local function is_binary(text)
   return odd > 0 and odd > math.floor((#text - odd) / 128)
 end
 
+--- Text as the index would have it. `mode` is the `crlf` of repo:index_info.
+function M.normalize_crlf(lines, encoding, mode)
+  -- Git converts bytes, so utf-16 line endings are not converted.
+  if mode and Repo.iconv("\r\n", "utf-8", encoding) == "\r\n" and (mode == "text" or not is_binary(table.concat(lines, "\n"))) then
+    return strip_cr(lines, lines[#lines] ~= "")
+  end
+  return lines
+end
+
 --- Buffer text as git would compare it with the index.
 local function buffer_lines(s)
   -- A buffer of a revision shows stored bytes; bring back only the CRs hidden by fileformat=dos.
-  local lines = file_lines(s.buf)
-  if s.crlf and not s.filter and not s.is_revision_buf then
-    -- Git converts bytes, so utf-16 line endings are not converted.
-    if Repo.iconv("\r\n", "utf-8", s.encoding) == "\r\n" and (s.crlf == "text" or not is_binary(table.concat(lines, "\n"))) then
-      return strip_cr(lines, lines[#lines] ~= "")
-    end
+  local lines = M.file_lines(s.buf)
+  if s.filter or s.is_revision_buf or s.file_mode then
+    return lines
   end
-  return lines
+  return M.normalize_crlf(lines, s.encoding, s.crlf)
 end
 
 --- Lines of the base as they appear in the buffer.
@@ -154,30 +177,41 @@ local HL = {
   untracked = "Untracked",
 }
 
---- Place the signs of lines top..bot that were not placed since the last update.
-local function draw(s, top, bot)
-  if not signs_enabled or not s.hunks or s.tick ~= api.nvim_buf_get_changedtick(s.buf) then
+--- Place a sign of the kind unless the config leaves nothing to show.
+function M.place_sign(buf, staged, kind, lnum)
+  local config = M.config
+  if not (config.signcolumn or config.numhl or config.linehl) then
     return
   end
-  for _, layer in ipairs({ { ns, s.hunks, "", s.oid == nil }, { ns_staged, s.staged, "Staged", false } }) do
+  local name = (staged and "GitSignsStaged" or "GitSigns") .. HL[kind]
+  pcall(api.nvim_buf_set_extmark, buf, staged and ns_staged or ns, lnum - 1, 0, {
+    sign_text = config.signcolumn and GLYPH[kind] or "",
+    priority = SIGN_PRIORITY,
+    sign_hl_group = name,
+    cursorline_hl_group = name .. "Cul",
+    number_hl_group = config.numhl and name .. "Nr" or nil,
+    line_hl_group = config.linehl and name .. "Ln" or nil,
+    -- Drop the sign with its line until the next update.
+    invalidate = true,
+    undo_restore = false,
+  })
+end
+
+--- Place the signs of lines top..bot that were not placed since the last update.
+local function draw(s, top, bot)
+  if not s.hunks or s.tick ~= api.nvim_buf_get_changedtick(s.buf) then
+    return
+  end
+  for _, layer in ipairs({ { false, s.hunks, s.oid == nil }, { true, s.staged, false } }) do
     local hunks = layer[2]
     for i, hunk in ipairs(hunks) do
       if hunk.added.start > bot + 1 then
         break
       elseif hunk.vend >= top - 1 then
-        for _, sign in ipairs(Hunks.calc_signs(hunks[i - 1], hunk, hunks[i + 1], top, bot, layer[4])) do
+        for _, sign in ipairs(Hunks.calc_signs(hunks[i - 1], hunk, hunks[i + 1], top, bot, layer[3])) do
           if not s.drawn[sign.lnum] then
             s.drawn[sign.lnum] = true
-            local name = "GitSigns" .. layer[3] .. HL[sign.type]
-            pcall(api.nvim_buf_set_extmark, s.buf, layer[1], sign.lnum - 1, 0, {
-              sign_text = GLYPH[sign.type],
-              priority = SIGN_PRIORITY,
-              sign_hl_group = name,
-              cursorline_hl_group = name .. "Cul",
-              -- Drop the sign with its line until the next update.
-              invalidate = true,
-              undo_restore = false,
-            })
+            M.place_sign(s.buf, layer[1], sign.type, sign.lnum)
           end
         end
       end
@@ -199,23 +233,34 @@ local function redraw_signs(s)
 end
 
 function M.signs_enabled()
-  return signs_enabled
+  return M.config.signcolumn
 end
 
-function M.toggle_signs(state)
-  if state == nil then
-    state = not signs_enabled
+for _, name in ipairs({ "signs", "numhl", "linehl", "word_diff", "current_line_blame", "deleted" }) do
+  local key = name == "signs" and "signcolumn" or name == "deleted" and "show_deleted" or name
+  M["toggle_" .. name] = function(value)
+    if value == nil then
+      value = not M.config[key]
+    end
+    M.config[key] = value
+    if key == "current_line_blame" then
+      require("weld.git.lineblame").configure()
+    else
+      for _, s in pairs(cache) do
+        for _, hunk in ipairs(s.hunks or {}) do
+          hunk.removed_lines = nil
+        end
+        redraw_signs(s)
+      end
+      api.nvim__redraw({ valid = false })
+    end
+    return value
   end
-  signs_enabled = state
-  for _, s in pairs(cache) do
-    redraw_signs(s)
-  end
-  return state
 end
 
 -- Diffing ------------------------------------------------------------------------------------
 
-local function diff(old, new, greedy)
+function M.run_diff(old, new, greedy)
   local opts = Hunks.diff_opts()
   if greedy then
     opts.linematch = nil
@@ -229,6 +274,9 @@ local function invalidate(s)
 end
 
 local function refresh_info(s)
+  if s.file_mode then
+    return
+  end
   local info = s.repo:index_info(s.relpath)
   if s.revision and not vim.startswith(s.revision, ":") then
     local out = s.repo:git({ "rev-parse", "--verify", "--quiet", s.revision .. ":" .. s.relpath })
@@ -247,7 +295,13 @@ local function compute(s)
   if not s.base then
     s.filter = s.repo:filter(s.relpath)
     local err
-    if s.oid then
+    if s.file_mode then
+      local file = io.open(s.file, "rb")
+      s.base = file and vim.split(Repo.iconv(file:read("*a"), s.encoding, "utf-8"), "\n", { plain = true })
+      if file then
+        file:close()
+      end
+    elseif s.oid then
       s.base, err = s.repo:blob(
         s.revision and not vim.startswith(s.revision, ":") and s.revision .. ":" .. s.relpath or s.oid,
         s.relpath,
@@ -263,7 +317,7 @@ local function compute(s)
     -- Staged signs compare with HEAD; a buffer of a commit compares with that commit's parent.
     local tree = s.is_revision_buf and s.revision and not vim.startswith(s.revision, ":")
     s.base_head = nil
-    if tree or not s.revision or vim.startswith(s.revision, ":") then
+    if not s.file_mode and (tree or not s.revision or vim.startswith(s.revision, ":")) then
       s.base_head = s.repo:revision_text(tree and s.revision .. "^" or "HEAD", s.relpath, s.encoding, s.filter) or { "" }
     end
     if not alive(s) then
@@ -272,8 +326,8 @@ local function compute(s)
   end
   local base, base_head = s.base, s.base_head
   local text = buffer_lines(s)
-  local hunks = diff(base, text)
-  local staged = base_head and Hunks.filter_common(diff(base_head, text), hunks) or {}
+  local hunks = M.run_diff(base, text)
+  local staged = base_head and Hunks.filter_common(M.run_diff(base_head, text), hunks) or {}
   if not alive(s) then
     return
   end
@@ -337,7 +391,15 @@ local function update_debounced(s)
 end
 
 --- Re-read the index and diff again. Used after something outside the editor touched the files.
+--- Without a buffer it does so for all attached ones.
 function M.refresh(buf)
+  if not buf then
+    M.highlights()
+    if M.config.current_line_blame then
+      require("weld.git.lineblame").configure()
+    end
+    return vim.tbl_map(M.refresh, vim.tbl_keys(cache))
+  end
   local s = M.attached(buf)
   if s then
     Repo.async(function()
@@ -401,6 +463,7 @@ M.with_hunks = with_hunks
 -- Attaching ----------------------------------------------------------------------------------
 
 local function detach(buf, keep_signs)
+  buf = (buf or 0) == 0 and api.nvim_get_current_buf() or buf
   local s = cache[buf]
   if not s then
     return
@@ -418,6 +481,12 @@ local function detach(buf, keep_signs)
     vim.b[buf].gitsigns_status = nil
     api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", modeline = false, data = { buffer = buf } })
   end
+end
+
+M.detach = detach
+
+function M.detach_all()
+  vim.tbl_map(M.detach, vim.tbl_keys(cache))
 end
 
 local function follow_rename(s)
@@ -502,7 +571,8 @@ local function set_keymaps(buf)
 end
 
 --- Attach in a task. Buffers named gitsigns://<gitdir>//<rev>:<path> show a revision.
-local function attach(buf)
+--- `force` attaches to untracked files and files with -diff too.
+local function attach(buf, force)
   if cache[buf] or not api.nvim_buf_is_loaded(buf) or api.nvim_buf_line_count(buf) > MAX_FILE_LENGTH then
     return
   end
@@ -530,7 +600,8 @@ local function attach(buf)
   local s = {
     buf = buf,
     repo = repo,
-    revision = revision,
+    revision = revision or (not gitdir and global_base ~= "FILE" and global_base or nil),
+    file_mode = not gitdir and global_base == "FILE",
     is_revision_buf = gitdir ~= nil,
     waiters = {},
     undo = {},
@@ -550,8 +621,8 @@ local function attach(buf)
     not usable
     or not info
     -- Neither ignored nor untracked files get signs; `git add -N` makes them eligible.
-    or (not info.oid and not info.missing and not info.conflict)
-    or repo:check_attr("diff", relpath) == "unset"
+    or (not force and not info.oid and not info.missing and not info.conflict)
+    or (not force and repo:check_attr("diff", relpath) == "unset")
     or not api.nvim_buf_is_loaded(buf)
     or cache[buf]
   then
@@ -591,15 +662,15 @@ local function attach(buf)
   update_in_view(s)
 end
 
-function M.attach(buf)
-  Repo.async(attach, (buf or 0) == 0 and api.nvim_get_current_buf() or buf)
+function M.attach(buf, force)
+  Repo.async(attach, (buf or 0) == 0 and api.nvim_get_current_buf() or buf, force)
 end
 
 -- Hunks at the cursor or in a range ----------------------------------------------------------
 
 --- The unstaged hunk on line lnum, or the part of the hunks within {first, last}.
 local function unstaged_hunk(s, lnum, range)
-  local hunks = Hunks.diff_opts().linematch and diff(s.base, s.text, true) or s.hunks
+  local hunks = Hunks.diff_opts().linematch and M.run_diff(s.base, s.text, true) or s.hunks
   local line_count = api.nvim_buf_line_count(s.buf)
   if not range then
     return Hunks.find(lnum, hunks, line_count)
@@ -616,7 +687,7 @@ local function staged_hunk(s, lnum, range)
   if not s.base_head then
     return
   end
-  local hunks = diff(s.base_head, s.base, true)
+  local hunks = M.run_diff(s.base_head, s.base, true)
   local function to_index(at)
     local ret = at
     for _, h in ipairs(s.hunks) do
@@ -646,7 +717,7 @@ local function ensure_in_index(s)
     -- Resolve to the common ancestor, which is what the hunks compare with.
     err = s.repo:update_index(s.mode, s.oid, s.relpath, true)
   else
-    _, err = s.repo:git({ "add", "--intent-to-add", "--", s.relpath })
+    err = select(2, s.repo:git({ "add", "--intent-to-add", "--", s.relpath }))
   end
   refresh_info(s)
   return err
@@ -666,6 +737,13 @@ local function stage_filtered(s, hunks)
   return err or s.repo:update_index(s.mode, new, s.relpath)
 end
 
+--- Tell others that the index changed for a file.
+function M.emit_changed(file)
+  vim.schedule(function()
+    api.nvim_exec_autocmds("User", { pattern = "GitSignsChanged", modeline = false, data = { file = file } })
+  end)
+end
+
 --- Apply hunks to the index; returns an error message. For with_index actions.
 local function apply_to_index(s, hunks, invert)
   if s.filter and invert then
@@ -676,17 +754,15 @@ local function apply_to_index(s, hunks, invert)
     err = stage_filtered(s, hunks)
   elseif not err then
     local patch = table.concat(Hunks.create_patch(s.relpath, hunks, s.mode, invert), "\n") .. "\n"
-    _, err = s.repo:git(
+    err = select(2, s.repo:git(
       { "apply", "--whitespace=nowarn", "--cached", "--unidiff-zero", "-" },
       Repo.iconv(patch, "utf-8", s.encoding)
-    )
+    ))
   end
   refresh_info(s)
   invalidate(s)
   if not err then
-    vim.schedule(function()
-      api.nvim_exec_autocmds("User", { pattern = "GitSignsChanged", modeline = false, data = { file = s.file } })
-    end)
+    M.emit_changed(s.file)
   end
   return err
 end
@@ -793,43 +869,118 @@ end)
 
 -- Navigation ---------------------------------------------------------------------------------
 
-M.nav_hunk = function(direction)
-  local count = vim.v.count1
-  with_hunks(function(s)
-    local message = not vim.o.shortmess:find("S")
-    local hunks = Hunks.diff_opts().linematch and diff(s.base, s.text, true) or s.hunks
-    if #hunks == 0 then
-      return message and warn("No hunks")
+--- The hunks of the target "unstaged", "staged" or "all" in buffer coordinates.
+local function target_hunks(s, target, greedy)
+  local function get(base, hunks)
+    return greedy and Hunks.diff_opts().linematch and M.run_diff(base, s.text, true) or hunks
+  end
+  local hunks = get(s.base, s.hunks)
+  if target == "unstaged" then
+    return hunks
+  end
+  local staged = s.base_head and Hunks.filter_common(get(s.base_head, s.staged), hunks) or {}
+  if target == "staged" then
+    return staged
+  end
+  local all = vim.list_extend(vim.list_slice(hunks), staged)
+  table.sort(all, function(a, b)
+    return a.added.start < b.added.start
+  end)
+  return all
+end
+
+--- Move the cursor `opts.count` hunks; returns what the message says, or nil when it did not move.
+local function go_to_hunk(hunks, direction, opts)
+  local function message(text, hl)
+    if opts.navigation_message then
+      api.nvim_echo({ { text, hl } }, false, {})
     end
-    local line_count = api.nvim_buf_line_count(s.buf)
-    local line = api.nvim_win_get_cursor(0)[1]
-    local index
-    for _ = 1, count do
-      index = Hunks.find_nearest(line, hunks, direction, vim.o.wrapscan, line_count)
-      if not index then
-        return message and warn("No more hunks")
-      end
-      line = (direction == "next" or direction == "last") and hunks[index].added.start or hunks[index].vend
-      line = math.max(math.min(line, line_count), 1)
+  end
+  if #hunks == 0 then
+    return message("No hunks", "WarningMsg")
+  end
+  local line_count = api.nvim_buf_line_count(0)
+  local line = api.nvim_win_get_cursor(0)[1]
+  local function move()
+    api.nvim_win_set_cursor(0, { line, #vim.fn.getline(line):match("^%s*") })
+  end
+  local index
+  for _ = 1, opts.count do
+    index = Hunks.find_nearest(line, hunks, direction, opts.wrap, line_count)
+    if not index then
+      message("No more hunks", "WarningMsg")
+      return move()
     end
+    line = (direction == "next" or direction == "last") and hunks[index].added.start or hunks[index].vend
+    line = math.max(math.min(line, line_count), 1)
+  end
+  vim.cmd("normal! m'")
+  move()
+  return function()
+    message(("Hunk %d of %d"):format(index, #hunks))
+  end
+end
+
+--- opts: wrap, foldopen, navigation_message, greedy, preview, count, target.
+function M.nav_hunk(direction, opts)
+  local buf = api.nvim_get_current_buf()
+  local source = M.nav_sources[buf]
+  opts = vim.tbl_extend("keep", opts or {}, {
+    count = vim.v.count1,
+    wrap = vim.o.wrapscan,
+    foldopen = vim.tbl_contains(vim.split(vim.o.foldopen, ","), "search"),
+    navigation_message = not vim.o.shortmess:find("S"),
+    greedy = true,
+    target = source and "all" or "unstaged",
+  })
+  if source then
+    local done = go_to_hunk(source.ranges(opts.target, opts.greedy), direction, opts)
+    if done then
+      source.reveal(api.nvim_win_get_cursor(0)[1], opts.foldopen)
+      done()
+    end
+    return
+  end
+  local unified = package.loaded["weld.git.unified"]
+  local view = unified and unified.get_view()
+  local function go(s, hunks)
     local preview = require("weld.git.preview")
-    local popup_open = preview.popup_win("hunk") ~= nil
-    vim.cmd("normal! m'")
-    api.nvim_win_set_cursor(0, { line, vim.fn.getline(line):find("%S") and vim.fn.getline(line):find("%S") - 1 or 0 })
-    if vim.tbl_contains(vim.split(vim.o.foldopen, ","), "search") then
+    local show_popup = opts.preview or preview.popup_win("hunk") ~= nil
+    local done = go_to_hunk(hunks, direction, opts)
+    if not done then
+      return
+    end
+    if opts.foldopen then
       vim.cmd("silent! foldopen!")
     end
-    if popup_open then
-      preview.close_popup("hunk")
-      preview.hunk(s)
-    elseif preview.inline_open(s.buf) then
-      -- Let CursorMoved clear the old preview first.
-      vim.schedule(M.preview_hunk_inline)
+    if view then
+      unified.reveal()
     end
-    if message then
-      api.nvim_echo({ { ("Hunk %d of %d"):format(index, #hunks) } }, false, {})
-    end
+    -- Let CursorMoved clear the old preview first.
+    vim.schedule(function()
+      if s and show_popup then
+        preview.close_popup("hunk")
+        M.preview_hunk()
+      elseif s and preview.inline_open(buf) then
+        M.preview_hunk_inline()
+      end
+    end)
+    done()
+  end
+  if view then
+    return go(cache[buf], view.hunks or {})
+  end
+  with_hunks(function(s)
+    go(s, target_hunks(s, opts.target, opts.greedy))
   end)()
+end
+
+function M.next_hunk(opts)
+  M.nav_hunk("next", opts)
+end
+
+function M.prev_hunk(opts)
+  M.nav_hunk("prev", opts)
 end
 
 --- Operator-pending mode needs the selection now, so this one does not go through a task.
@@ -864,25 +1015,134 @@ M.blame_line = with_hunks(function(s, opts)
   require("weld.git.blame").line(s, opts or {})
 end)
 
-M.blame = with_hunks(function(s)
-  require("weld.git.blame").buffer(s)
+--- opts: ignore_whitespace.
+M.blame = with_hunks(function(s, opts)
+  require("weld.git.blame").buffer(s, opts)
 end)
 
-M.diffthis = with_hunks(function(s, base)
-  require("weld.git.diffthis").diffthis(s, base)
+--- Compare the buffer with a revision, by default the index. opts: vertical, split, unified.
+M.diffthis = with_hunks(function(s, base, opts)
+  require("weld.git.diffthis").diffthis(s, base and tostring(base), opts or {})
 end)
 
-M.show = with_hunks(function(s, revision)
-  require("weld.git.diffthis").show(s, revision or "HEAD")
+--- Show a commit, or a file at a revision for "REV:path" (path "%" is this file).
+--- opts.open is the command that opens it.
+M.show = with_hunks(function(s, revision, opts)
+  revision = revision or "HEAD"
+  local open = opts and opts.open or "edit"
+  local base, path = revision:match("^(:[0-3]):(.+)$")
+  if not base then
+    base, path = revision:match("^([^:]*):(.+)$")
+  end
+  local diffthis = require("weld.git.diffthis")
+  if path and not (base == "" and vim.startswith(path, "/")) then
+    diffthis.show(s, base == "" and ":0" or base, { path = path ~= "%" and path or nil, open = open })
+  else
+    diffthis.show_commit(s, revision, open)
+  end
 end)
 
---- Compare with another revision than the index; nil goes back to the index.
-M.change_base = with_hunks(function(s, revision)
-  s.revision = revision and (revision:gsub("^~", "HEAD~"):gsub("^%^", "HEAD^"))
-  refresh_info(s)
+--- Review a comparison in its own tab. opts: commit, diff ("split"|"unified"|"none"), patch.
+function M.diff(revision, paths, opts)
+  Repo.async(require("weld.git.panel").open, revision, paths or {}, opts or {})
+end
+
+--- Hunks of a target (buffer number, "attached" or "all") in the quickfix list.
+--- opts: use_location_list, nr, open.
+function M.setqflist(target, opts)
+  Repo.async(require("weld.git.qflist").set, target, opts or {})
+end
+
+function M.setloclist(nr, target)
+  M.setqflist(target, { nr = nr, use_location_list = true })
+end
+
+local function change_base(s, base)
+  s.file_mode = base == "FILE"
+  if not s.file_mode then
+    s.revision = base
+    refresh_info(s)
+  end
   invalidate(s)
-  update(s)
-end)
+  update_in_view(s)
+end
+
+--- Compare with another revision than the index, or with the file on disk ("FILE"); nil goes back
+--- to the index. `global` changes it for all buffers, also later ones.
+function M.change_base(base, global)
+  base = base and (tostring(base):gsub("^([~^])", "HEAD%1"))
+  base = base ~= ":0" and base or nil
+  if global then
+    global_base = base
+  end
+  for _, s in pairs(global and cache or { M.attached() }) do
+    Repo.async(change_base, s, base)
+  end
+end
+
+function M.reset_base(global)
+  M.change_base(nil, global)
+end
+
+--- The unstaged hunks of a buffer: {head, lines, type, added, removed}.
+function M.get_hunks(buf)
+  local s = M.attached(buf)
+  return s and vim.tbl_map(function(h)
+    local lines = {}
+    for _, side in ipairs({ { "-", h.removed }, { "+", h.added } }) do
+      for _, l in ipairs(to_buffer(s, side[2].lines, side[2].no_nl_at_eof)) do
+        lines[#lines + 1] = side[1] .. l
+      end
+    end
+    return { head = h.head, lines = lines, type = h.type, added = h.added, removed = h.removed }
+  end, s.hunks or {})
+end
+
+--- What can be done at the cursor, by name.
+function M.get_actions()
+  local s = M.attached()
+  if not s then
+    return
+  end
+  local hunk = Hunks.find(
+    api.nvim_win_get_cursor(0)[1],
+    vim.list_extend(vim.list_slice(s.hunks or {}), s.staged or {}),
+    api.nvim_buf_line_count(s.buf)
+  )
+  local names = hunk and { "stage_hunk", "reset_hunk", "preview_hunk", "select_hunk" } or { "blame_line" }
+  if #s.undo > 0 then
+    names[#names + 1] = "undo_stage_hunk"
+  end
+  local ret = {}
+  for _, name in ipairs(names) do
+    ret[name] = M[name]
+  end
+  return ret
+end
+
+function M.dump_cache()
+  api.nvim_echo({ { vim.inspect(cache, {
+    process = function(item, path)
+      local key = path[#path]
+      if key == vim.inspect.METATABLE or type(item) == "function" then
+        return
+      elseif vim.tbl_contains({ "base", "base_head", "text", "hunks", "staged", "undo", "blame", "drawn" }, key) then
+        return type(item) == "table" and { "...", length = vim.tbl_count(item) } or item
+      end
+      return item
+    end,
+  }) } }, false, {})
+end
+
+function M.debug_messages()
+  for _, m in ipairs(log) do
+    api.nvim_echo({ { ("%.2f "):format(m[1]), "Comment" }, { m[2], "ErrorMsg" } }, false, {})
+  end
+end
+
+function M.clear_debug()
+  log = {}
+end
 
 function M.browse(opts)
   return require("weld.git.browse").open(opts)
@@ -894,83 +1154,78 @@ end
 
 -- Setup --------------------------------------------------------------------------------------
 
-local COMMANDS = {
-  "attach", "blame", "blame_line", "change_base", "detach", "diffthis", "nav_hunk", "preview_hunk",
-  "preview_hunk_inline", "refresh", "reset_base", "reset_buffer", "reset_buffer_index", "reset_hunk",
-  "select_hunk", "show", "stage_buffer", "stage_hunk", "toggle_signs", "undo_stage_hunk",
-}
-
-local function command(args)
-  local name, arg = args.fargs[1], args.fargs[2]
-  if not vim.tbl_contains(COMMANDS, name) then
-    return M.notify_error(("%s is not a valid function or action"):format(name or ""))
-  elseif name == "stage_hunk" or name == "reset_hunk" then
-    M[name](args.range > 0 and { args.line1, args.line2 } or nil)
-  elseif name == "blame_line" then
-    M.blame_line({ full = arg == "full=true" or arg == "full" })
-  elseif name == "detach" then
-    detach(api.nvim_get_current_buf())
-  elseif name == "reset_base" then
-    M.change_base(nil)
-  elseif name == "attach" or name == "refresh" or name == "toggle_signs" then
-    M[name]()
-  else
-    M[name](arg)
-  end
-end
-
-local function mix(color, target)
+--- Blend a colour with white (255) or black (0).
+local function mix(color, target, amount)
   local ret = 0
   for _, shift in ipairs({ 16, 8, 0 }) do
     local c = bit.band(bit.rshift(color, shift), 0xff)
-    ret = bit.bor(ret, bit.lshift(math.floor(c + (target - c) * 0.5), shift))
+    ret = bit.bor(ret, bit.lshift(math.floor(c + (target - c) * amount), shift))
   end
   return ret
 end
 
-local function highlights()
+function M.highlights()
+  local function get(group)
+    return api.nvim_get_hl(0, { name = group, link = false })
+  end
+  local function is_set(group)
+    local hl = get(group)
+    return hl.fg or hl.bg or hl.reverse or hl.ctermfg or hl.ctermbg or hl.cterm and hl.cterm.reverse
+  end
   -- A link to the first candidate that has colours.
   local function derive(name, ...)
-    local function is_set(group)
-      local hl = api.nvim_get_hl(0, { name = group, link = false })
-      return hl.fg or hl.bg or hl.reverse or hl.ctermfg or hl.ctermbg or hl.cterm and hl.cterm.reverse
-    end
     if not is_set(name) then
       api.nvim_set_hl(0, name, { link = vim.iter({ ... }):find(is_set) or (...), default = true })
+    end
+  end
+  -- The same colour with less strength.
+  local function dim(name, source, amount)
+    if not is_set(name) then
+      local hl = get(source)
+      local target = vim.o.background == "light" and 255 or 0
+      api.nvim_set_hl(0, name, { fg = hl.fg and mix(hl.fg, target, amount), bg = hl.bg, default = true })
     end
   end
   derive("GitSignsAdd", "GitGutterAdd", "SignifySignAdd", "DiffAddedGutter", "Added", "DiffAdd")
   derive("GitSignsChange", "GitGutterChange", "SignifySignChange", "DiffModifiedGutter", "Changed", "DiffChange")
   derive("GitSignsDelete", "GitGutterDelete", "SignifySignDelete", "DiffRemovedGutter", "Removed", "DiffDelete")
-  derive("GitSignsChangedelete", "GitSignsChange")
-  derive("GitSignsTopdelete", "GitSignsDelete")
-  derive("GitSignsUntracked", "GitSignsAdd")
-  for _, kind in pairs(HL) do
+  for _, kind in ipairs({ "Add", "Change", "Delete" }) do
+    derive("GitSigns" .. kind .. "Nr", "GitGutter" .. kind .. "LineNr", "GitSigns" .. kind)
     derive("GitSigns" .. kind .. "Cul", "GitSigns" .. kind)
-    -- Staged signs are the same colour at half strength.
-    local hl = api.nvim_get_hl(0, { name = "GitSigns" .. kind, link = false })
-    local target = vim.o.background == "light" and 255 or 0
-    api.nvim_set_hl(0, "GitSignsStaged" .. kind, { fg = hl.fg and mix(hl.fg, target), bg = hl.bg, default = true })
-    derive("GitSignsStaged" .. kind .. "Cul", "GitSignsStaged" .. kind)
+    if kind ~= "Delete" then
+      derive("GitSigns" .. kind .. "Ln", "GitGutter" .. kind .. "Line", "SignifyLine" .. kind, "Diff" .. kind)
+    end
   end
+  for kind, like in pairs({ Changedelete = "Change", Topdelete = "Delete", Untracked = "Add" }) do
+    for _, column in ipairs({ "", "Nr", "Cul", like ~= "Delete" and "Ln" or nil }) do
+      derive("GitSigns" .. kind .. column, "GitSigns" .. like .. column)
+    end
+  end
+  for _, kind in pairs(HL) do
+    for _, column in ipairs({ "", "Nr", "Cul", kind ~= "Delete" and kind ~= "Topdelete" and "Ln" or nil }) do
+      dim("GitSignsStaged" .. kind .. column, "GitSigns" .. kind .. column, 0.5)
+    end
+  end
+  dim("GitSignsDiffStaged", "Normal", 0.15)
+  derive("GitSignsCurrentLineBlame", "NonText")
   derive("GitSignsAddPreview", "GitGutterAddLine", "SignifyLineAdd", "DiffAdd")
   derive("GitSignsDeletePreview", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
   derive("GitSignsNoEOLPreview", "DiffNoEOL", "Constant")
-  derive("GitSignsAddInline", "TermCursor")
-  derive("GitSignsDeleteInline", "TermCursor")
-  derive("GitSignsChangeInline", "TermCursor")
-  derive("GitSignsDeleteLnInline", "GitSignsDeleteInline")
+  for _, kind in ipairs({ "Add", "Delete", "Change" }) do
+    derive("GitSigns" .. kind .. "Inline", "TermCursor")
+    derive("GitSigns" .. kind .. "LnInline", "GitSigns" .. kind .. "Inline")
+  end
   derive("GitSignsDeleteVirtLn", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
   derive("GitSignsDeleteVirtLnInLine", "GitSignsDeleteLnInline")
   derive("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
 end
 
 function M.setup()
-  highlights()
+  M.highlights()
   local function on(event, callback, pattern)
     api.nvim_create_autocmd(event, { group = group, callback = callback, pattern = pattern })
   end
-  on("ColorScheme", highlights)
+  on("ColorScheme", M.highlights)
   local paused = false
   on({ "QuickFixCmdPre", "QuickFixCmdPost" }, function(ev)
     paused = ev.event == "QuickFixCmdPre"
@@ -1013,22 +1268,29 @@ function M.setup()
   end)
 
   api.nvim_set_decoration_provider(ns, {
-    on_win = function(_, _, buf, top, bot)
-      if cache[buf] then
-        draw(cache[buf], top + 1, bot + 1)
+    on_win = function(_, win, buf, top, bot)
+      local s = cache[buf]
+      if s then
+        draw(s, top + 1, bot + 1)
       end
-      return false
+      if M.config.show_deleted or package.loaded["weld.git.deleted"] then
+        require("weld.git.deleted").draw(s, win, buf, top, bot)
+      end
+      return M.config.word_diff and s ~= nil and s.hunks ~= nil
+    end,
+    on_line = function(_, _, buf, row)
+      require("weld.git.preview").word_diff_line(cache[buf], ns, row)
     end,
   })
 
-  api.nvim_create_user_command("Gitsigns", command, {
-    nargs = "+",
+  api.nvim_create_user_command("Gitsigns", function(args)
+    require("weld.git.command").run(args)
+  end, {
+    nargs = "*",
     range = true,
     desc = "Gitsigns subcommands",
-    complete = function(lead)
-      return vim.tbl_filter(function(name)
-        return vim.startswith(name, lead)
-      end, COMMANDS)
+    complete = function(lead, line)
+      return require("weld.git.command").complete(lead, line)
     end,
   })
 

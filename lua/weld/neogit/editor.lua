@@ -45,9 +45,8 @@ function M.run(args, opts)
     end
     git.event(opts.event)
   elseif opts.fail then
-    git.warn(opts.fail .. (M.aborted and "" or "\n" .. git.output(r)))
+    git.warn(opts.fail)
   end
-  M.aborted = false
   return r.ok, r
 end
 
@@ -159,7 +158,6 @@ local function open(file, done, show_diff)
     once = true,
     callback = function()
       console.release()
-      M.aborted = aborted
       done(aborted and 1 or 0)
       if view then
         vim.schedule(function()
@@ -202,7 +200,7 @@ local function open(file, done, show_diff)
   local index, typed = 1, { { "" } }
   local function logged(skip, resume)
     async(function()
-      local lines = skip >= 0 and git.query({ "log", "--format=%B", "--max-count=1", "--no-merges", "--skip=" .. skip }) or {}
+      local lines = skip >= 0 and git.query({ "log", "--format=%B", "--max-count=1", "--no-merges", "--skip=" .. skip }, { visible = true }) or {}
       if api.nvim_buf_is_valid(buf) then
         resume(lines)
       end

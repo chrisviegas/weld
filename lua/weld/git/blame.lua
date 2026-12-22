@@ -12,79 +12,112 @@ local ns_hl = api.nvim_create_namespace("gitsigns_blame_win_hl")
 
 local NOT_COMMITTED = ("0"):rep(40)
 
---- Blame entries by line: {sha, abbrev_sha, author, author_time, summary, filename, orig_lnum,
---- previous_sha, previous_filename}. Blames what the buffer shows; `lnum` limits it to one line.
-local function run(s, lnum)
-  local revision = s.revision and not vim.startswith(s.revision, ":") and s.revision or nil
-  local from_buffer = vim.bo[s.buf].buftype == "" or not revision
-  local args = { "blame", "--incremental" }
-  if from_buffer then
-    vim.list_extend(args, { "--no-textconv", "--contents", "-" })
-  end
-  if lnum then
-    vim.list_extend(args, { "-L", lnum .. ",+1" })
-  end
-  local ignore = s.repo.toplevel .. "/.git-blame-ignore-revs"
-  if vim.uv.fs_stat(ignore) then
-    vim.list_extend(args, { "--ignore-revs-file", ignore })
-  end
-  if revision then
-    table.insert(args, revision)
-  end
-  vim.list_extend(args, { "--", s.relpath })
-
-  local nobody = {
+local function nobody(path, lnum)
+  local time = os.time()
+  return {
     sha = NOT_COMMITTED,
     abbrev_sha = NOT_COMMITTED:sub(1, 8),
     author = "Not Committed Yet",
-    author_time = os.time(),
-    summary = "Version of " .. s.relpath,
-    filename = s.relpath,
+    author_mail = "<not.committed.yet>",
+    author_time = time,
+    author_tz = "+0000",
+    committer = "Not Committed Yet",
+    committer_mail = "<not.committed.yet>",
+    committer_time = time,
+    committer_tz = "+0000",
+    summary = "Version of " .. path,
+    filename = path,
+    orig_lnum = 0,
+    final_lnum = lnum,
   }
-  local out, err = s.repo:git(args, from_buffer and git.buf_text(s.buf) or nil)
+end
+
+--- Blame entries by line: what `git blame --incremental` prints for the commit, and orig_lnum,
+--- final_lnum, filename, previous_sha and previous_filename. `text` replaces what is on disk.
+--- opts: revision, lnum (only this line), ignore_whitespace.
+function M.run(repo, path, text, opts)
+  local args = { "blame", "--incremental" }
+  if text then
+    vim.list_extend(args, { "--no-textconv", "--contents", "-" })
+  end
+  if opts.ignore_whitespace then
+    args[#args + 1] = "-w"
+  end
+  if opts.lnum then
+    vim.list_extend(args, { "-L", opts.lnum .. ",+1" })
+  end
+  local ignore = repo.toplevel .. "/.git-blame-ignore-revs"
+  if vim.uv.fs_stat(ignore) then
+    vim.list_extend(args, { "--ignore-revs-file", ignore })
+  end
+  args[#args + 1] = opts.revision
+  vim.list_extend(args, { "--", path })
+
+  local out, err = repo:git(args, text)
   local entries, commits = {}, {}
   if err then
     -- A path without commits (new file, unborn branch) has nobody to blame.
-    if not err:find("no such path") and s.repo.head ~= "" then
+    if not err:find("no such path") and repo.head ~= "" then
       git.notify_error("Error running git-blame: " .. err)
     end
-    for i = 1, api.nvim_buf_line_count(s.buf) do
-      entries[i] = nobody
+    for i = 1, #vim.split(text or "", "\n") do
+      entries[i] = nobody(path, i)
     end
     return entries
   end
-  local entry, first, size
+  local entry, commit, first, size
   for _, line in ipairs(Repo.lines(out)) do
     if not entry then
       local sha, orig, final, count = line:match("^(%x+) (%d+) (%d+) (%d+)$")
       first, size = tonumber(final), tonumber(count)
       commits[sha] = commits[sha] or { sha = sha, abbrev_sha = sha:sub(1, 8) }
-      entry = { orig_lnum = tonumber(orig), commit = commits[sha] }
+      commit, entry = commits[sha], { orig_lnum = tonumber(orig) }
     else
       local key, value = line:match("^(%S+) (.*)$")
       if key == "previous" then
+        entry.previous = value
         entry.previous_sha, entry.previous_filename = value:match("^(%x+) (.*)$")
-      elseif key == "author" or key == "summary" then
-        entry.commit[key] = value
-      elseif key == "author-time" then
-        entry.commit.author_time = tonumber(value)
       elseif key == "filename" then
-        if entry.commit.sha == NOT_COMMITTED then
-          entry.commit.author = nobody.author
+        if commit.sha == NOT_COMMITTED then
+          local none = nobody(path)
+          commit.author, commit.author_mail = none.author, none.author_mail
+          commit.committer, commit.committer_mail = none.committer, none.committer_mail
         end
         for i = 0, size - 1 do
-          entries[first + i] = vim.tbl_extend("force", entry.commit, {
+          entries[first + i] = vim.tbl_extend("force", commit, entry, {
             orig_lnum = entry.orig_lnum + i,
-            previous_sha = entry.previous_sha,
-            previous_filename = entry.previous_filename,
+            final_lnum = first + i,
             filename = value,
           })
         end
         entry = nil
+      else
+        key = (key or line):gsub("%-", "_")
+        commit[key] = value == nil and true or vim.endswith(key, "_time") and tonumber(value) or value
       end
     end
   end
   return entries
+end
+
+--- Blame what an attached buffer shows.
+local function run(s, opts)
+  local revision = s.revision and not vim.startswith(s.revision, ":") and s.revision or nil
+  local text = (vim.bo[s.buf].buftype == "" or not revision) and git.buf_text(s.buf) or nil
+  return M.run(s.repo, s.relpath, text, vim.tbl_extend("force", opts or {}, { revision = revision }))
+end
+
+--- The blame entry of a line of an attached buffer, kept until the buffer or the repository changes.
+function M.info(s, lnum, opts)
+  if Hunks.find(lnum, s.hunks or {}) then
+    return nobody(s.relpath, lnum)
+  end
+  local known = s.blame or {}
+  s.blame = known
+  if not known[lnum] or opts then
+    known[lnum] = run(s, vim.tbl_extend("force", opts or {}, { lnum = lnum }))[lnum]
+  end
+  return known[lnum]
 end
 
 -- Line ---------------------------------------------------------------------------------------
@@ -143,7 +176,7 @@ function M.line(s, opts)
     end
   end, 1000)
   local lines
-  local info = not Hunks.find(lnum, s.hunks) and run(s, lnum)[lnum]
+  local info = M.info(s, lnum, { ignore_whitespace = opts.ignore_whitespace })
   if not info or info.sha == NOT_COMMITTED then
     lines = { { text = "Not Committed Yet", marks = { { 0, 17, "Label" } } } }
   else
@@ -278,13 +311,13 @@ local function draw_heat(buf, win, entries, ids)
   end
 end
 
-function M.buffer(s)
+function M.buffer(s, opts)
   if s.filter then
     return git.notify_error("Blame is not supported for files with Git filters")
   end
   local diffthis = require("weld.git.diffthis")
   local win, buf = api.nvim_get_current_win(), s.buf
-  local entries = run(s)
+  local entries = run(s, opts)
   if api.nvim_get_current_win() ~= win or api.nvim_win_get_buf(win) ~= buf then
     return
   end
@@ -337,7 +370,7 @@ function M.buffer(s)
     local shown = diffthis.show(s, revision, { path = not parent and info.filename or nil })
     if shown then
       api.nvim_win_set_cursor(win, { math.min(lnum, api.nvim_buf_line_count(shown.buf)), 0 })
-      M.buffer(shown)
+      M.buffer(shown, opts)
     end
   end
   local function show_commit(open)
@@ -360,7 +393,8 @@ function M.buffer(s)
     },
     {
       "D", "Diff commit (tab)", function(info)
-        require("weld.diffview").open({ info.sha .. "^!" }, s.repo.toplevel)
+        api.nvim_set_current_win(win)
+        git.diff(info.sha, nil, { commit = true })
       end,
     },
     { "s", "Show commit (vsplit)", show_commit("vsplit") },

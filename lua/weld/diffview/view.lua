@@ -20,6 +20,11 @@ function M.current()
   return views[api.nvim_get_current_tabpage()]
 end
 
+--- Tell the user's autocommands what happened: "User Diffview…".
+local function emit(name)
+  api.nvim_exec_autocmds("User", { pattern = "Diffview" .. name, modeline = false })
+end
+
 -- Layouts ------------------------------------------------------------------------------------
 
 -- Sides from the top down; a list is a row of windows.
@@ -82,11 +87,11 @@ function View:arrange(layout)
     end
   end
   self.layout, self.wins = layout, wins
-  api.nvim_win_call(first, function()
+  api.nvim_win_call(wins.b, function()
     vim.cmd.wincmd("=")
   end)
   -- The first diff of two sides leaves the user in the panel; another layout doesn't.
-  if self.opened or self.entry.kind == "conflicting" then
+  if self.opened or self.entry and self.entry.kind == "conflicting" then
     api.nvim_set_current_win(wins.b)
   end
 end
@@ -153,7 +158,9 @@ function View:acquire()
         saved[name] = api.nvim_get_option_value(name, { win = win })
       end
       saved.winbar = api.nvim_get_option_value("winbar", { win = win, scope = "local" })
-      set_options(win, diff_options)
+      if self.entry.kind ~= "none" then
+        set_options(win, diff_options)
+      end
       if self.entry.kind == "conflicting" then
         set_options(win, { winbar = ((self.titles or {})[side] or ""):gsub("%%", "%%%%") })
       end
@@ -172,6 +179,30 @@ function View:acquire()
         end
         if valid(win) and api.nvim_win_get_buf(win) == buf then
           set_options(win, saved)
+        end
+      end)
+    end
+  end
+end
+
+--- The diff windows from the left to the right.
+function View:diff_wins()
+  local wins = {}
+  for _, side in ipairs({ "a", "d", "b", "c" }) do
+    wins[#wins + 1] = valid(self.wins[side]) and self.wins[side] or nil
+  end
+  return wins
+end
+
+function View:announce()
+  for _, win in ipairs(self:diff_wins()) do
+    if valid(win) then
+      api.nvim_win_call(win, function()
+        local buf = api.nvim_get_current_buf()
+        emit("DiffBufWinEnter")
+        if not self.read[buf] then
+          self.read[buf] = true
+          emit("DiffBufRead")
         end
       end)
     end
@@ -236,11 +267,13 @@ function View:show(entry)
     self:acquire()
     local main = self.wins.b
     local key = ("%s:%s:%s"):format(entry.kind, entry.path, entry.commit and entry.commit.oid)
-    if not self.seen[key] then
-      self.seen[key] = true
-      for _, win in pairs(self.wins) do
-        api.nvim_win_set_cursor(win, { 1, 0 })
-      end
+    local first = not self.seen[key]
+    self.seen[key] = true
+    local cursor = first and { 1, 0 } or api.nvim_win_get_cursor(main)
+    for _, win in pairs(self.wins) do
+      api.nvim_win_set_cursor(win, { math.min(cursor[1], api.nvim_buf_line_count(api.nvim_win_get_buf(win))), cursor[2] })
+    end
+    if first then
       if entry.kind == "conflicting" then
         M.jump_conflict(1)(self)
         api.nvim_win_call(main, function()
@@ -253,15 +286,31 @@ function View:show(entry)
       self:watch_conflicts(entry, bufs.b)
     end
     self.opened = true
+    self:announce()
   end)
 end
 
---- Scroll the other windows to where the main one is.
+function View:longest()
+  local target, longest = nil, 0
+  for _, win in ipairs(self:diff_wins()) do
+    local lines = api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+    if lines > longest then
+      target, longest = win, lines
+    end
+  end
+  return target
+end
+
+--- Scroll the other windows to where the longest one is.
 function View:sync()
-  local main = self.wins.b
-  if valid(main) then
-    api.nvim_win_call(main, function()
+  local win = self:longest()
+  if win then
+    api.nvim_win_call(win, function()
+      local saved = vim.fn.winsaveview()
       vim.cmd.syncbind()
+      vim.cmd("normal! 0") -- the scroll check after :syncbind is skipped once
+      vim.cmd("normal! " .. vim.keycode("<c-e><c-y>"))
+      vim.fn.winrestview(saved)
     end)
   end
 end
@@ -289,9 +338,12 @@ end
 
 --- Open a panel as a split along an edge. size: columns on the left, rows at the bottom
 function M.panel_window(buf, side, size, focus)
-  local win = api.nvim_open_win(buf, focus, {
-    win = -1, split = side, [side == "left" and "width" or "height"] = size,
-  })
+  -- Sized after the split, which first makes all windows equal.
+  local win = api.nvim_open_win(buf, focus, { win = -1, split = side })
+  if focus then
+    vim.cmd.wincmd("=")
+  end
+  api[side == "left" and "nvim_win_set_width" or "nvim_win_set_height"](win, size)
   set_options(win, panel_options)
   return win
 end
@@ -299,7 +351,7 @@ end
 function View:open_panel(focus)
   if not valid(self.panel.win) then
     self.panel.win = M.panel_window(self.panel.buf, self.side, self.side == "left" and 35 or 16, false)
-    if valid(self.wins.b) then
+    if self.side == "left" and valid(self.wins.b) then
       api.nvim_win_call(self.wins.b, function()
         vim.cmd.wincmd("=")
       end)
@@ -314,11 +366,15 @@ function M.focus_panel(view)
   view:open_panel(true)
 end
 
+function M.previous_window()
+  vim.cmd.wincmd({ "p", mods = { emsg_silent = true } })
+end
+
 function M.toggle_panel(view)
   if valid(view.panel.win) then
-    local win = view:spare_window() -- the tab page needs another one
+    view:spare_window() -- the tab page needs another one
     if view:in_panel() then
-      api.nvim_set_current_win(valid(view.wins.b) and view.wins.b or win)
+      M.previous_window()
     end
     api.nvim_win_close(view.panel.win, true)
   else
@@ -522,15 +578,9 @@ end
 --- Scroll the longest diff window by a share of its height.
 local function scroll(share)
   return function(view)
-    local target, longest = nil, -1
-    for _, win in pairs(view.wins) do
-      local lines = valid(win) and api.nvim_buf_line_count(api.nvim_win_get_buf(win)) or -1
-      if lines > longest then
-        target, longest = win, lines
-      end
-    end
-    if longest > 0 then
-      api.nvim_win_call(target, function()
+    local win = view:longest()
+    if win then
+      api.nvim_win_call(win, function()
         local n = math.max(1, math.floor(api.nvim_win_get_height(0) * math.abs(share) + 0.5))
         vim.cmd("normal! " .. n .. vim.keycode(share > 0 and "<c-e>" or "<c-y>"))
         vim.cmd.syncbind()
@@ -895,13 +945,20 @@ local function prepare()
   on("TabLeave", function()
     local view = M.current()
     if view then
+      if not view.closing then
+        emit("ViewLeave")
+      end
       view:release()
     end
   end)
   on("TabEnter", function()
     local view = M.current()
-    if view and view.entry and not view.undo then
-      view:acquire()
+    if view then
+      if view.entry and not view.undo then
+        view:acquire()
+        view:announce()
+      end
+      emit("ViewEnter")
       view:outdated()
     end
   end)
@@ -910,6 +967,7 @@ local function prepare()
       if not api.nvim_tabpage_is_valid(tab) then
         views[tab] = nil
         view:dispose()
+        emit("ViewClosed")
       end
     end
   end))
@@ -925,7 +983,7 @@ end
 function M.open(class, v)
   prepare()
   local view = setmetatable(v, class)
-  view.wins, view.lines, view.buffers, view.seen, view.conflicts = {}, {}, {}, {}, {}
+  view.wins, view.lines, view.buffers, view.seen, view.read, view.conflicts = {}, {}, {}, {}, {}, {}
   view.chosen = { plain = 1, conflicting = 1 }
   vim.cmd("tab split")
   view.tab = api.nvim_get_current_tabpage()
@@ -934,7 +992,13 @@ function M.open(class, v)
   view.panel = { buf = M.panel_buffer(view.buffer_name, view.filetype) }
   M.map(view.panel.buf, view:keys("panel"))
   view:render()
+  view:open_panel()
+  view:arrange(layouts.plain[1])
+  api.nvim_set_current_win(view.wins.b) -- where closing the panel leads
   view:open_panel(true)
+  emit("ViewPostLayout")
+  emit("ViewOpened")
+  emit("ViewEnter")
   view.stop = view.repo:on_update(function()
     if M.current() == view then -- entering the tab page does it otherwise
       view:outdated()
@@ -964,6 +1028,10 @@ function M.close()
   if view then
     if #api.nvim_list_tabpages() == 1 then
       vim.cmd.tabnew()
+    end
+    if M.current() == view then
+      emit("ViewLeave") -- while the windows are still there
+      view.closing = true
     end
     vim.cmd.tabclose({ args = { tostring(api.nvim_tabpage_get_number(view.tab)) }, bang = true })
   end

@@ -67,7 +67,7 @@ local function finish(cmd, code, stdout, stderr, start, hidden)
     ok = code == 0,
     stdout = stdout,
     stderr = stderr,
-    time = (uv.hrtime() - start) / 1e6,
+    time = math.floor((uv.hrtime() - start) / 1e6),
     hidden = hidden,
   }
   table.insert(M.history, r)
@@ -78,6 +78,7 @@ local function finish(cmd, code, stdout, stderr, start, hidden)
 end
 
 --- Query the repository. Returns the lines git printed, and the whole result.
+--- opts: cwd, stdin, env, visible (listed in the command history)
 function M.query(args, opts)
   opts = opts or {}
   local cmd = M.merge({ "git" }, args)
@@ -106,8 +107,10 @@ local prompts = {
   { "^Enter PIN for", true },
 }
 
---- Run a command that changes something. opts: pty (credentials can be asked), env, stdin (text),
---- on_retry(env), user (args are a whole command the user typed: keep the console open).
+--- Run a command that changes something. opts: pty (credentials can be asked, and a fatal error is
+--- told, unless silent), env, stdin (text),
+--- on_retry(env), user (args are a whole command the user typed: keep the console open), long (known to
+--- take its time: no console).
 function M.run(args, opts)
   opts = opts or {}
   local cmd = opts.user and args or M.merge({ "git", "--no-pager", "-c", "diff.noprefix=false" }, args)
@@ -118,7 +121,7 @@ function M.run(args, opts)
 
   local function once()
     local start = uv.hrtime()
-    local asked_password, cancelled = false, false
+    local asked_password, cancelled, told = false, false, false
     local out = { stdout = { "" }, stderr = { "" } }
     local console = require("weld.neogit.console").new(table.concat(shown, " "))
     local job
@@ -161,6 +164,15 @@ function M.run(args, opts)
           lines[#lines + 1] = data[i]
         end
         console:write(table.concat(data, "\r\n"))
+        if opts.pty and not opts.silent and not opts.user then
+          for i = 1, #data do
+            local line = strip_ansi(data[i])
+            if not told and line:match("^fatal") then
+              told = true
+              M.error(line)
+            end
+          end
+        end
         if opts.pty and lines[#lines] ~= "" then
           vim.schedule(function()
             on_prompt(lines[#lines])
@@ -191,7 +203,7 @@ function M.run(args, opts)
       if opts.user then
         console.keep = true
         console:show()
-      else
+      elseif not opts.long then
         console:start(hook and 800 or 2000)
       end
     end)
@@ -218,28 +230,23 @@ function M.run(args, opts)
     end
     r, asked = once()
   end
+  if not r.ok and asked and not r.cancelled then
+    M.error("Authentication failed after 3 attempts")
+  end
   return r
 end
 
---- The end of what a failed command said.
-function M.output(r)
-  local lines = #r.stderr > 0 and r.stderr or r.stdout
-  return table.concat(vim.list_slice(lines, math.max(1, #lines - 16)), "\n")
-end
-
---- run(), and tell the user why when git refuses.
+--- Whether run() worked. As in neogit a failure shows only in the command history: a caller that
+--- wants to say more does so.
 function M.try(args, opts)
   local r = M.run(args, opts)
-  if not r.ok and not r.cancelled then
-    M.error(M.output(r))
-  end
   return r.ok, r
 end
 
 local function notify(level)
   return function(msg)
     vim.schedule(function()
-      vim.notify(msg, level, { title = "Neogit" })
+      vim.notify(msg, level, { title = "Neogit", icon = "󰊢" })
     end)
   end
 end
@@ -436,7 +443,7 @@ local fields = {
 
 --- Commits. args are git log arguments; with graph each also has .graph, and rows between commits
 --- appear as {graph = ...}.
-function M.log(args, graph, files)
+function M.log(args, graph, files, visible)
   args = vim.list_slice(args or {})
   local count
   for _, a in ipairs(args) do
@@ -469,7 +476,7 @@ function M.log(args, graph, files)
     table.insert(cmd, "--")
     vim.list_extend(cmd, files)
   end
-  local _, r = M.query(cmd)
+  local _, r = M.query(cmd, { visible = visible })
   local commits = {}
   for _, record in ipairs(vim.split(r.raw, "\30\n?", { trimempty = true })) do
     local c = {}
@@ -559,10 +566,10 @@ function M.commit(rev)
   info.arg = rev
   info.description = M.merge({ info.subject }, info.body ~= "" and M.merge({ "" }, vim.split(info.body, "\n")) or {})
   -- A stash is a merge; magit and neogit show it against its first parent too.
-  info.diffs = M.parse_diff((M.query({ "show", "--no-ext-diff", "--format=", rev })))
+  info.diffs = M.parse_diff((M.query({ "show", "--no-ext-diff", "--format=fuller", info.oid }, { visible = true })))
   info.files, info.summary = M.parse_stat((M.query({ "show", "--format=", "--stat", rev })))
   if vim.fn.executable("gpg") == 1 then
-    info.signature = select(2, M.query({ "verify-commit", rev })).stderr
+    info.signature = select(2, M.query({ "verify-commit", info.oid }, { visible = true })).stderr
   end
   return info
 end
@@ -707,7 +714,7 @@ function M.push_remote(branch)
 end
 
 function M.upstream_of(name)
-  return M.query1({ "rev-parse", "--symbolic-full-name", "--abbrev-ref", name .. "@{upstream}" }, {})
+  return M.query1({ "rev-parse", "--symbolic-full-name", "--abbrev-ref", name .. "@{upstream}" }, { visible = true })
 end
 
 function M.upstream_remote()
@@ -832,7 +839,7 @@ function M.any_unmerged()
       return true
     end
   end
-  return false
+  return #M.query({ "ls-files", "--unmerged" }, { visible = true }) > 0
 end
 
 --- Parse `git status --porcelain=2 --branch -z`.
@@ -1120,7 +1127,7 @@ end
 
 function M.shortstat(commits)
   for _, c in ipairs(commits) do
-    c.shortstat = M.query1({ "show", "--format=", "--shortstat", c.oid }) or ""
+    c.shortstat = M.query1({ "show", "--format=", "--shortstat", c.oid }, { visible = true }) or ""
   end
 end
 

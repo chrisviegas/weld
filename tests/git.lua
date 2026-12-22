@@ -321,6 +321,89 @@ check("blame", function()
   vim.cmd.quit()
 end)
 
+check("toggles", function()
+  open(lines(6), lines(6), lines(6, { [2] = "l2x", [4] = false }))
+  local function marks(name)
+    return vim.tbl_map(function(m) return m[4] end, api.nvim_buf_get_extmarks(0, api.nvim_create_namespace(name), 0, -1, { details = true }))
+  end
+  vim.cmd("Gitsigns toggle_numhl true")
+  vim.cmd("Gitsigns toggle_linehl")
+  wait(function() return #marks("gitsigns_signs_") == 2 end)
+  eq({ "GitSignsChangeNr", "GitSignsChangeLn" }, { marks("gitsigns_signs_")[1].number_hl_group, marks("gitsigns_signs_")[1].line_hl_group })
+  vim.cmd("Gitsigns toggle_numhl")
+  vim.cmd("Gitsigns toggle_linehl false")
+  eq(nil, marks("gitsigns_signs_")[1].number_hl_group)
+  eq({ false, false }, { git.config.numhl, git.config.linehl })
+
+  vim.cmd("Gitsigns toggle_current_line_blame")
+  wait(function() return vim.b.gitsigns_blame_line ~= nil end, "line blame")
+  assert(vim.b.gitsigns_blame_line:match("^ You, .* %- base $"), vim.b.gitsigns_blame_line)
+  eq(1, #marks("gitsigns_blame"))
+  vim.cmd("Gitsigns toggle_current_line_blame")
+  eq(0, #marks("gitsigns_blame"))
+
+  local removed, added = require("weld.git.hunks").word_diff({ "one two" }, { "one six" })
+  eq({ { 1, "change", 4, 7 } }, removed)
+  eq({ { 1, "change", 4, 7 } }, added)
+end)
+
+check("hunks in the quickfix and location lists", function()
+  open(lines(6), lines(6), lines(6, { [2] = "B", [4] = false }))
+  local function texts(list) return vim.tbl_map(function(i) return i.lnum .. " " .. i.text end, list) end
+  local expected = { "2 Changed (-2 +2): B", "3 Removed (-4 +3,0): l4" }
+  local cwd = vim.uv.cwd()
+  vim.cmd.cd(dir)
+  git.setqflist("all", { open = false })
+  wait(function() return #vim.fn.getqflist() == 2 end, "quickfix")
+  eq(expected, texts(vim.fn.getqflist()))
+  vim.cmd.cd(cwd)
+  git.setqflist(0, { open = false, use_location_list = true })
+  wait(function() return #vim.fn.getloclist(0) == 2 end, "location list")
+  eq(expected, texts(vim.fn.getloclist(0)))
+end)
+
+check("show and diff", function()
+  open(lines(3), lines(3, { "A" }), lines(3, { "A", "B" }))
+  vim.cmd("Gitsigns show :%")
+  wait(function() return api.nvim_buf_get_name(0):find("^gitsigns://") end, "show")
+  eq(lines(3, { "A" }), table.concat(api.nvim_buf_get_lines(0, 0, -1, true), "\n") .. "\n")
+  vim.cmd.edit(dir .. "/f.txt")
+  wait(settled)
+  vim.cmd("Gitsigns diff")
+  wait(function() return #api.nvim_list_tabpages() == 2 and #api.nvim_tabpage_list_wins(0) == 3 end, "diff panel")
+  vim.cmd("silent tabclose")
+  vim.cmd("Gitsigns diff --patch")
+  wait(function() return vim.bo.filetype == "gitsigns-patch" end, "patch")
+  vim.cmd("silent! tabonly!")
+end)
+
+check("conflicts and submodules", function()
+  open(lines(5), lines(5), lines(5))
+  sh("checkout", "-qb", "other")
+  write("f.txt", lines(5, { [3] = "THEIRS" }))
+  sh("commit", "-qam", "theirs")
+  sh("checkout", "-q", "main")
+  write("f.txt", lines(5, { [3] = "OURS" }))
+  sh("commit", "-qam", "ours")
+  vim.system({ "git", "merge", "other" }, { cwd = dir }):wait()
+  vim.cmd("silent edit!")
+  wait(function() return git.attached() and git.attached().hunks and #git.attached().hunks > 0 end, "attach to a conflict")
+  local parent = dir
+  repo()
+  local child = dir
+  write("s.txt", "s\n")
+  sh("add", "-A")
+  sh("commit", "-qm", "sub")
+  dir = parent
+  sh("merge", "--abort")
+  sh("-c", "protocol.file.allow=always", "submodule", "add", "-q", child, "sub")
+  dir = parent .. "/sub"
+  write("s.txt", "changed\n")
+  vim.cmd.edit(dir .. "/s.txt")
+  wait(settled, "attach in a submodule")
+  eq({ 0, 1, 0, dir }, { vim.b.gitsigns_status_dict.added, vim.b.gitsigns_status_dict.changed, vim.b.gitsigns_status_dict.removed, vim.b.gitsigns_status_dict.root })
+end)
+
 -- Neogit --------------------------------------------------------------------------------------
 local refreshes, questions, answer = 0, {}, 1
 api.nvim_create_autocmd("User", { pattern = "NeogitStatusRefreshed", callback = function()
@@ -544,6 +627,58 @@ check("neogit rewrites history without losing changes", function()
   eq("precious\n", sh("show", backup .. ":a"), "what a hard reset removes is kept")
 end)
 
+check("neogit tells about failures as neogit does", function()
+  commits("a")
+  sh("tag", "v1")
+  sh("branch", "taken")
+  write("a", "dirty\n")
+  sh("stash", "push", "-q")
+  local told, notify = {}, vim.notify
+  vim.notify = function(msg, level) told[#told + 1] = { msg, level } end
+  local function tells(expected, fn)
+    told = {}
+    fn()
+    vim.wait(200, function() return #told >= #expected end)
+    eq(expected, told)
+  end
+  local levels = vim.log.levels
+  tells({ { "Branch taken already exists.", levels.WARN } }, function()
+    local before = #require("weld.neogit.git").history
+    vim.cmd("silent! %bwipeout!")
+    require("weld.neogit").open({ cwd = dir })
+    wait(function() return vim.bo.filetype == "NeogitStatus" and vim.bo.readonly end, "read-only status")
+    local ask = require("weld.neogit.ask")
+    local pick, input = ask.pick, ask.input
+    ask.pick, ask.input = function() return "main" end, function() return "taken" end
+    press("b")
+    wait(function() return vim.bo.filetype == "NeogitPopup" end)
+    press("n")
+    wait(function() return #told > 0 end)
+    ask.pick, ask.input = pick, input
+    assert(#require("weld.neogit.git").history > before, "history")
+  end)
+  -- git says why in the history only.
+  sh("remote", "add", "there", dir)
+  tells({}, function() act(nil, "M", "a", "there", dir) end)
+  vim.notify = notify
+  press("$")
+  wait(function() return vim.bo.filetype == "NeogitGitCommandHistory" end, "history")
+  assert(text():find("  3 git remote add -f there", 1, true), text())
+  press("q")
+
+  -- A stash is always picked from the list, and a new repository opens in place of this one.
+  local ask = require("weld.neogit.ask")
+  act(nil, "Z", "d", "stash@{0}: WIP")
+  eq("", sh("stash", "list"))
+  local input = ask.input
+  local new = dir .. "-new"
+  vim.fn.mkdir(new)
+  ask.input = function() return new end
+  change("I")
+  eq({ new, "NeogitStatus" }, { require("weld.neogit.git").state.root, vim.bo.filetype }, "init")
+  ask.input = input
+end)
+
 -- Diffview ------------------------------------------------------------------------------------
 local function fresh()
   vim.cmd("silent! DiffviewClose")
@@ -596,7 +731,7 @@ check("diffview shows and stages files", function()
   wait(function() return text():find("a.txt", 1, true) end)
   on("a.txt")
   press("<cr>")
-  wait(function() return shows("a.txt")(v) and api.nvim_buf_get_name(api.nvim_win_get_buf(v.wins.a)):find("//:0:", 1, true) end)
+  wait(function() return shows("a.txt")(v) and api.nvim_buf_get_name(api.nvim_win_get_buf(v.wins.a)):find("/:0:/", 1, true) end)
   api.nvim_set_current_win(v.wins.a)
   api.nvim_buf_set_lines(0, 0, -1, true, { "in the index" })
   vim.cmd("silent write")
@@ -626,7 +761,7 @@ check("diffview restores a file", function()
   view("DiffviewOpen", shows("a.txt"))
   on("a.txt")
   press("X")
-  wait(function() return read("a.txt") == "a\n" end, "restored")
+  wait(function() return vim.uv.fs_stat(dir .. "/a.txt") and read("a.txt") == "a\n" end, "restored")
   vim.cmd("silent! DiffviewClose")
 end)
 
@@ -680,6 +815,82 @@ check("diffview shows the history of files and lines", function()
   v = view("15,15DiffviewFileHistory", shows("f.txt"))
   eq({ "c3", "c1" }, vim.tbl_map(function(c) return c.subject end, v.commits))
   vim.cmd("DiffviewClose")
+end)
+
+check("diffview tells autocommands, places the cursor and keeps a log", function()
+  fresh()
+  write("a.txt", lines(60))
+  write("b.txt", lines(60))
+  sh("add", "-A")
+  sh("commit", "-qm", "first")
+  write("a.txt", lines(60, { [30] = "x" }))
+  write("b.txt", lines(60, { [30] = "x" }))
+  vim.cmd.edit(dir .. "/a.txt")
+  vim.wait(20) -- the view closed before still tells so
+  local events, scrolloff = {}, vim.o.scrolloff
+  vim.o.scrolloff = 4
+  local id = api.nvim_create_autocmd("User", {
+    pattern = "Diffview*",
+    callback = function(e)
+      events[#events + 1] = e.match:sub(9) .. (e.match:find("DiffBuf") and (vim.wo.diff and "+" or "-") or "")
+    end,
+  })
+  local function took(expected, what)
+    wait(function() return #events >= #expected end, what)
+    eq(expected, events)
+    events = {}
+  end
+  local first = { "DiffBufWinEnter+", "DiffBufRead+", "DiffBufWinEnter+", "DiffBufRead+" }
+  local v = view("DiffviewOpen", shows("a.txt"))
+  took(vim.list_extend({ "ViewPostLayout", "ViewOpened", "ViewEnter" }, first), "opened")
+  -- One line down and up again: 'scrolloff' pushes the cursor below the fold.
+  eq({ 1, 28 }, { api.nvim_win_get_cursor(v.wins.a)[1], api.nvim_win_get_cursor(v.wins.b)[1] })
+  press("<tab>")
+  took(first, "next file")
+  press("<tab>")
+  took({ "DiffBufWinEnter+", "DiffBufWinEnter+" }, "shown before")
+  eq({ 28, 28 }, { api.nvim_win_get_cursor(v.wins.a)[1], api.nvim_win_get_cursor(v.wins.b)[1] })
+  vim.cmd("DiffviewClose")
+  took({ "ViewLeave", "ViewClosed" }, "closed")
+  api.nvim_del_autocmd(id)
+  vim.o.scrolloff = scrolloff
+
+  vim.cmd("DiffviewLog")
+  assert(vim.wait(1000, function() return text():find(":DiffviewOpen", 1, true) end), "command in the log")
+  eq(vim.fn.line("$"), vim.fn.line("."))
+  vim.cmd("bwipeout!")
+end)
+
+check("diffview changes the options of a history", function()
+  fresh()
+  for i = 1, 3 do
+    write("f.txt", i .. "\n")
+    sh("add", "-A")
+    sh("commit", "-qm", "c" .. i)
+  end
+  vim.cmd.edit(dir .. "/f.txt")
+  local v = view("DiffviewFileHistory", function(v) return #v.commits == 3 and v.entry and v.entry.path end)
+  press("g!")
+  press("-r")
+  press("q")
+  wait(function() return v.commits[1].subject == "c1" and v.entry == v.commits[1].files[1] end, "reversed")
+  eq(v.panel.win, api.nvim_get_current_win())
+  vim.cmd("DiffviewClose")
+end)
+
+check("commands complete", function()
+  fresh()
+  write("a.txt", "a\n")
+  sh("add", "-A")
+  sh("commit", "-qm", "first")
+  sh("branch", "topic")
+  vim.cmd.edit(dir .. "/a.txt")
+  local function complete(line) return vim.fn.getcompletion(line, "cmdline") end
+  assert(vim.tbl_contains(complete("DiffviewOpen top"), "topic"))
+  assert(vim.tbl_contains(complete("DiffviewOpen --unt"), "--untracked-files"))
+  eq({ "--untracked-files=normal", "--untracked-files=no" }, complete("DiffviewOpen --untracked-files=n"))
+  assert(vim.tbl_contains(complete("DiffviewFileHistory --max"), "--max-count"))
+  assert(vim.tbl_contains(complete("Gitsigns toggle_"), "toggle_word_diff"))
 end)
 
 if failures > 0 then

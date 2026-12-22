@@ -367,10 +367,7 @@ local function reverse(view)
   if #hunks > 0 and ask.permit(message) then
     async(function()
       for _, h in ipairs(hunks) do
-        local r = git.apply(git.patch(h, { reverse = true }), { "--reverse" })
-        if not r.ok then
-          git.error(git.output(r))
-        end
+        git.apply(git.patch(h, { reverse = true }), { "--reverse" })
       end
       require("weld.neogit.status").refresh()
       vim.cmd("silent! checktime")
@@ -716,7 +713,7 @@ function M.refs()
         async(function()
           for _, r in ipairs(refs) do
             if r.remote then
-              git.try({ "push", r.remote, "--delete", r.name }, { pty = true })
+              git.try({ "push", r.remote, "--delete", r.name }, { pty = true, silent = true })
             else
               M.delete_branch(r.full)
             end
@@ -764,9 +761,16 @@ end
 function M.stashes()
   async(function()
     git.refresh()
+    local function title(name)
+      for _, s in ipairs(git.state.stashes) do
+        if s.stash == name then
+          return name .. ": " .. s.message
+        end
+      end
+    end
     local function drop(view)
       local names = view:selected("oid")
-      local message = #names == 1 and "Drop stash " .. names[1]
+      local message = #names == 1 and "Drop stash " .. title(names[1])
         or table.concat(names, "\n") .. "\n\nDrop " .. #names .. " stashes?"
       if #names > 0 and ask.permit(message) then
         async(function()
@@ -788,7 +792,7 @@ function M.stashes()
     maps.v.A = nil
     maps.n.A = function(view)
       local name = view:get("oid")
-      if name and ask.permit("Pop stash " .. name) then
+      if name and ask.permit("Pop stash " .. title(name)) then
         async(function()
           git.pop_stash(name)
           require("weld.neogit.status").refresh()
@@ -820,7 +824,7 @@ end
 
 --- Let the user pick commits, newest first; {} when aborted. Runs in a task.
 function M.select_commits(args, header)
-  local commits = git.log(args or {})
+  local commits = git.log(args or {}, nil, nil, true)
   return Repo.await(function(resume)
     local function finish(value)
       if resume then
@@ -891,7 +895,7 @@ function M.history()
           local lines = {
             ui.line({
               { code, h.ok and "NeogitCommandCodeNormal" or "NeogitCommandCodeError" },
-              { " " .. h.cmd .. (" "):rep(width - #code - #h.cmd - #info - 6) },
+              { " " .. h.cmd .. (" "):rep(width - #code - #h.cmd - #info - 5) },
               { info, "NeogitCommandTime" },
             }),
           }
