@@ -224,6 +224,7 @@ check("ui_micro_ux_and_tools", function()
   local got_sel
   vim.ui.select({ "one", "two", "three" }, { prompt = "Pick" }, function(item) got_sel = item end)
   api.nvim_feedkeys(api.nvim_replace_termcodes("j<CR>", true, false, true), "x", false)
+  vim.wait(1000, function() return got_sel ~= nil end)
   assert(got_sel == "two", "vim.ui.select failed")
 
   -- Smart buffer delete keeps split

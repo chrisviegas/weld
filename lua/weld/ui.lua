@@ -1,353 +1,569 @@
+-- Derived from snacks.nvim (Apache-2.0, folke): notifier (compact style), input and ui_select.
 local M = {}
+
 local api, levels = vim.api, vim.log.levels
-local history, toasts, dialogs = {}, {}, {}
+local NS = api.nvim_create_namespace("weld_ui")
 local leaving = false
 
-local function single(text)
-  return vim.trim(tostring(text):gsub("[\r\n]+", " "))
+local function headless()
+  return #api.nvim_list_uis() == 0
 end
 
-local function dimensions(width, height)
-  return math.max(1, math.min(width, vim.o.columns - 4)), math.max(1, math.min(height, vim.o.lines - 5))
+-- Notifier ----------------------------------------------------------------------------------------
+
+local TIMEOUT, REFRESH = 3000, 50
+local WIDTH, HEIGHT = { 40, 0.4 }, { 1, 0.6 }
+
+local LEVELS = {
+  [levels.TRACE] = { name = "Trace", icon = "\u{eda6} " },
+  [levels.DEBUG] = { name = "Debug", icon = "\u{f188} " },
+  [levels.INFO] = { name = "Info", icon = "\u{f05a} " },
+  [levels.WARN] = { name = "Warn", icon = "\u{f071} " },
+  [levels.ERROR] = { name = "Error", icon = "\u{f057} " },
+}
+
+---@class weld.Notif
+---@field id string|number
+---@field msg string
+---@field title string
+---@field level integer
+---@field icon string
+---@field timeout number ms, 0 = until dismissed
+---@field added number
+---@field shown? number when it became visible (ms)
+---@field win? integer
+---@field buf? integer
+
+local queue = {} ---@type table<string|number, weld.Notif>
+local history = {} ---@type table<string|number, weld.Notif>
+local next_id = 0
+local refresh_timer = assert(vim.uv.new_timer())
+local refreshing = false
+
+local function now()
+  return vim.uv.hrtime() / 1e6
 end
 
-local function float(lines, title, width, height, opts)
-  opts = opts or {}
-  width, height = dimensions(width, height)
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = opts.editable == true
-  local win = api.nvim_open_win(buf, not opts.toast, {
+local function level_number(level)
+  if type(level) == "string" then
+    level = levels[level:upper()]
+  end
+  return LEVELS[level] and level or levels.INFO
+end
+
+local function dim(value, range, parent)
+  local min, max = range[1], range[2] < 1 and math.floor(parent * range[2]) or range[2]
+  return math.min(max, math.max(min, value))
+end
+
+local function is_blocking()
+  local mode = api.nvim_get_mode()
+  if mode.blocking then
+    return true
+  end
+  for _, pattern in ipairs({ "^ic", "^ix", "^c", "^no", "^r%?", "^rm" }) do
+    if mode.mode:find(pattern) then
+      return true
+    end
+  end
+  return false
+end
+
+local function in_search()
+  local kind = vim.fn.getcmdtype()
+  return kind == "/" or kind == "?"
+end
+
+local function close_notif(notif)
+  local win, buf = notif.win, notif.buf
+  notif.win, notif.buf = nil, nil
+  local function close()
+    if win and api.nvim_win_is_valid(win) and not pcall(api.nvim_win_close, win, true) then
+      return vim.schedule(close)
+    end
+    if buf and api.nvim_buf_is_valid(buf) and not pcall(api.nvim_buf_delete, buf, { force = true }) then
+      vim.schedule(close)
+    end
+  end
+  close()
+end
+
+--- Hide one notification, or all of them.
+function M.hide(id)
+  for key, notif in pairs(queue) do
+    if id == nil or key == id then
+      queue[key] = nil
+      close_notif(notif)
+    end
+  end
+end
+
+local function render(notif)
+  if type(notif.opts) == "function" then
+    notif.opts(notif)
+  end
+  local level = LEVELS[notif.level].name
+  if not (notif.buf and api.nvim_buf_is_valid(notif.buf)) then
+    notif.buf = api.nvim_create_buf(false, true)
+    vim.keymap.set("n", "q", function()
+      M.hide(notif.id)
+    end, { buffer = notif.buf, nowait = true, desc = "Close" })
+    local eventignore = vim.go.eventignore
+    vim.go.eventignore = "all"
+    vim.bo[notif.buf].filetype = "weld_notif"
+    vim.go.eventignore = eventignore
+    pcall(vim.treesitter.start, notif.buf, "markdown")
+  end
+  local lines = vim.split(notif.msg, "\n", { plain = true })
+  vim.bo[notif.buf].modifiable = true
+  api.nvim_buf_clear_namespace(notif.buf, NS, 0, -1)
+  api.nvim_buf_set_lines(notif.buf, 0, -1, false, lines)
+  vim.bo[notif.buf].modifiable = false
+  if notif.highlight then
+    notif.highlight(notif.buf, NS)
+  end
+
+  local title = vim.trim(notif.icon .. " " .. notif.title)
+  local width = title == "" and 0 or vim.fn.strdisplaywidth(title) + 2
+  for _, line in ipairs(lines) do
+    width = math.max(width, vim.fn.strdisplaywidth(line) + 2)
+  end
+  width = dim(width, WIDTH, vim.o.columns)
+  local height = dim(#lines, HEIGHT, vim.o.lines)
+  notif.config = {
     relative = "editor",
     style = "minimal",
     border = "rounded",
-    title = " " .. single(title) .. " ",
-    title_pos = "left",
-    row = opts.row or math.floor((vim.o.lines - height - 3) / 2),
-    col = opts.toast and vim.o.columns - width - 3 or math.floor((vim.o.columns - width - 2) / 2),
+    title = title ~= "" and { { " " .. title .. " ", "WeldNotifyTitle" .. level } } or nil,
+    title_pos = title ~= "" and "center" or nil,
+    footer = #lines > height and { { (" \u{2193} %d lines "):format(#lines - height), "WeldNotify" .. level } } or "",
+    footer_pos = "right",
+    zindex = 100,
     width = width,
     height = height,
-    focusable = not opts.toast,
-    mouse = not opts.toast,
-    zindex = opts.toast and 60 or 70,
-  })
-  local wo = vim.wo[win]
-  wo.wrap, wo.scrolloff, wo.sidescrolloff = opts.toast == true, 0, 0
-  if opts.toast then
-    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:"
-      .. (opts.color or "FloatTitle")
+    col = vim.o.columns - width - 3,
+  }
+  notif.dirty = false
+end
+
+local function show(notif, row)
+  notif.config.row = row - 1
+  if notif.win and api.nvim_win_is_valid(notif.win) then
+    api.nvim_win_set_config(notif.win, notif.config)
   else
-    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle,CursorLine:WeldPickerSelection"
+    local config = vim.tbl_extend("force", notif.config, { noautocmd = true })
+    notif.win = api.nvim_open_win(notif.buf, false, config)
+    local level = "WeldNotify" .. LEVELS[notif.level].name
+    for name, value in pairs({
+      winblend = api.nvim_get_hl(0, { name = "Normal", link = false }).bg and 5 or 0,
+      wrap = false,
+      conceallevel = 2,
+      list = true,
+      listchars = "extends:\u{2026},tab:  ",
+      statuscolumn = " ",
+      winhighlight = ("Normal:%s,NormalNC:%s,FloatBorder:%s"):format(level, level, level),
+    }) do
+      api.nvim_set_option_value(name, value, { scope = "local", win = notif.win })
+    end
   end
-  return win, buf
+  notif.shown = notif.shown or now()
+  api.nvim__redraw({ win = notif.win, valid = false, flush = true, cursor = false })
 end
 
-local function close(win)
-  if api.nvim_win_is_valid(win) then
-    api.nvim_win_close(win, true)
-  end
-end
-
-local function bind(buf, modes, keys, fn)
-  for _, key in ipairs(keys) do
-    vim.keymap.set(modes, key, fn, { buffer = buf, silent = true, nowait = true })
-  end
-end
-
-local function dialog(lines, title, width, height, opts, callback)
-  local previous, mode = api.nvim_get_current_win(), api.nvim_get_mode().mode
-  vim.cmd.stopinsert()
-  local win, buf = float(lines, title, width, height, opts)
-  local function finish(...)
-    if not dialogs[win] then
-      return
-    end
-    dialogs[win] = nil
-    local focused = api.nvim_get_current_win() == win
-    if focused then
-      vim.cmd.stopinsert()
-    end
-    close(win)
-    if leaving then
-      return
-    end
-    if focused and api.nvim_win_is_valid(previous) then
-      api.nvim_set_current_win(previous)
-      if mode:match("^[it]") then
-        vim.cmd.startinsert()
-      end
-    end
-    callback(...)
-  end
-  dialogs[win] = finish
-  local function cancel()
-    finish(nil, nil)
-  end
-  bind(buf, { "i", "n" }, { "<Esc>", "<C-c>" }, cancel)
-  bind(buf, "n", { "q" }, cancel)
-  api.nvim_create_autocmd("WinClosed", { pattern = tostring(win), once = true, callback = vim.schedule_wrap(cancel) })
-  return win, buf, finish
-end
-
-local function input(opts, confirm)
-  opts = opts or {}
-  local value = opts.default or ""
-  local win, buf, finish = dialog({ value }, opts.prompt or "Input", 60, 1, { editable = true }, function(text)
-    confirm(text)
-  end)
-  bind(buf, { "i", "n" }, { "<CR>" }, function()
-    finish(api.nvim_buf_get_lines(buf, 0, 1, false)[1])
-  end)
-  api.nvim_win_set_cursor(win, { 1, #value })
-  vim.cmd("startinsert!")
-end
-
-local function select_item(items, opts, choose)
-  if #items == 0 then
-    return choose(nil, nil)
-  end
-  opts = opts or {}
-  local labels, width = {}, 44
-  for i, item in ipairs(items) do
-    labels[i] = single((opts.format_item or tostring)(item))
-    width = math.min(90, math.max(width, vim.fn.strdisplaywidth(labels[i]) + 4))
-  end
-  local max_h = math.max(1, math.min(#items, 14, vim.o.lines - vim.o.cmdheight - 8))
-  local height
-  width, height = dimensions(width, max_h)
-  local total_h = height + 5
-  local avail_h = math.max(total_h, vim.o.lines - vim.o.cmdheight - 1)
-  local row = math.max(0, math.min(math.floor((avail_h - total_h) / 2), avail_h - total_h))
-  local title = (opts.prompt or "Select") .. "  / filter"
-  local filter
-  local win, buf, finish = dialog({}, title, width, height, { row = row }, function(item, index)
-    if filter then
-      close(filter)
-    end
-    choose(item, index)
-  end)
-  vim.wo[win].cursorline = true
-  local indices, last_query = {}, nil
-  local function update(query)
-    if query == last_query or not api.nvim_win_is_valid(win) then
-      return
-    end
-    last_query = query
-    local lines = {}
-    indices = {}
-    local function append(i)
-      indices[#indices + 1] = i
-      lines[#lines + 1] = "  " .. labels[i]
-    end
-    if query == "" then
-      for i = 1, #items do
-        append(i)
-      end
+--- Expire old notifications and stack the others from the top, errors first.
+local function process()
+  local keep_all = vim.fn.getcmdpos() > 0
+  local time = now()
+  local notifs = {}
+  for id, notif in pairs(queue) do
+    local current = notif.buf and api.nvim_get_current_buf() == notif.buf
+    if
+      notif.shown
+      and notif.timeout ~= 0
+      and not keep_all
+      and not current
+      and not (notif.keep and notif.keep())
+      and notif.shown + notif.timeout <= time
+    then
+      M.hide(id)
     else
-      for _, match in ipairs(require("weld.bridge").fuzzy_rank(query, labels, #labels)) do
-        append(match.index)
-      end
-    end
-    if #lines == 0 then
-      lines[1] = "  No matches"
-    end
-    vim.bo[buf].modifiable = true
-    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modifiable = false
-    api.nvim_win_set_cursor(win, { 1, 0 })
-  end
-  -- TextChangedI can lag behind a rapid sequence of typed keys and Enter.
-  local function sync(target)
-    if target ~= buf then
-      update(api.nvim_buf_get_lines(target, 0, 1, false)[1])
+      notifs[#notifs + 1] = notif
     end
   end
-  local function controls(target, modes, done)
-    local function move(step)
-      return function()
-        sync(target)
-        local pos = api.nvim_win_get_cursor(win)[1]
-        if #indices > 0 then
-          api.nvim_win_set_cursor(win, { (pos - 1 + step) % #indices + 1, 0 })
-        end
+  table.sort(notifs, function(a, b)
+    if a.level ~= b.level then
+      return a.level > b.level
+    end
+    return a.added < b.added
+  end)
+
+  local used = { [1] = vim.o.showtabline > 0 and vim.o.tabline ~= "" }
+  local last = vim.o.lines - (vim.o.laststatus == 0 and 0 or 1) - vim.o.cmdheight
+  local function fits(row, height)
+    for r = row, row + height - 1 do
+      if used[r] or r > last then
+        return false
       end
     end
-    bind(target, modes, { "<C-j>", "<Down>" }, move(1))
-    bind(target, modes, { "<C-k>", "<Up>" }, move(-1))
-    bind(target, "n", { "j" }, move(1))
-    bind(target, "n", { "k" }, move(-1))
-    bind(target, modes, { "<CR>" }, function()
-      sync(target)
-      local i = indices[api.nvim_win_get_cursor(win)[1]]
-      if i then
-        done(i)
+    return true
+  end
+  for _, notif in ipairs(notifs) do
+    local old = notif.win and notif.config
+    if not old or notif.dirty or type(notif.opts) == "function" then
+      render(notif)
+    end
+    local height, row = notif.config.height + 2, notif.row or 1
+    while row <= last and not fits(row, height) do
+      row = row + 1
+    end
+    if row <= last then
+      for r = row, row + height - 1 do
+        used[r] = true
+      end
+      if notif.config ~= old or notif.row ~= row or not api.nvim_win_is_valid(notif.win) then
+        notif.row = row
+        show(notif, row)
+      end
+    elseif notif.win then -- no room: comes back when there is
+      notif.shown = nil
+      close_notif(notif)
+    end
+  end
+end
+
+local function start_refresh()
+  if refreshing then
+    return
+  end
+  refreshing = true
+  local running = false
+  refresh_timer:start(REFRESH, REFRESH, function()
+    if running then
+      return
+    end
+    running = true
+    vim.schedule(function()
+      running = false
+      if not next(queue) then
+        refreshing = false
+        return refresh_timer:stop()
+      end
+      if in_search() or leaving then
+        return
+      end
+      local ok, err = pcall(process)
+      -- E565/E11: windows cannot change right now, the next tick retries
+      if not ok and not err:find("E565") and not err:find("E11:") then
+        M.hide()
+        api.nvim_echo({ { "weld.ui: " .. err, "ErrorMsg" } }, true, {})
       end
     end)
-  end
-  local function pick(i)
-    finish(items[i], i)
-  end
-  local function search()
-    if filter then
-      return
-    end
-    local target, done
-    filter, target, done = dialog({ "" }, "Filter", width, 1, { editable = true, row = row + height + 2 }, function(i)
-      filter = nil
-      if i then
-        pick(i)
-      else
-        finish(nil, nil)
-      end
+  end)
+end
+
+---@param msg string
+---@param level? integer|string
+---@param opts? table title, id (or replace) to update a notification, icon, timeout (false = keep), keep, history
+---@return string|number? id
+function M.notify(msg, level, opts)
+  if vim.in_fast_event() then
+    return vim.schedule(function()
+      M.notify(msg, level, opts)
     end)
-    controls(target, { "i", "n" }, done)
-    api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
-      buffer = target,
-      callback = function()
-        sync(target)
-      end,
-    })
-    vim.cmd.startinsert()
   end
-  update("")
-  controls(buf, "n", pick)
-  bind(buf, "n", { "/" }, search)
-  if #items > 6 then
-    search()
-  end
-end
-
-local styles = {
-  [levels.ERROR] = { "", "DiagnosticError", "Error" },
-  [levels.WARN] = { "", "DiagnosticWarn", "Warning" },
-  [levels.INFO] = { "", "DiagnosticInfo", "Info" },
-  [levels.DEBUG] = { "", "DiagnosticHint", "Debug" },
-  [levels.TRACE] = { "", "DiagnosticHint", "Trace" },
-}
-
-local function remove(index)
-  local toast = table.remove(toasts, index)
-  if not toast.timer:is_closing() then
-    toast.timer:close()
-  end
-  close(toast.win)
-end
-
-function M.dismiss()
-  for i = #toasts, 1, -1 do
-    remove(i)
-  end
-end
-
-local function stack()
-  local row = 1
-  local max_bottom = vim.o.lines - vim.o.cmdheight - 1
-  for i = #toasts, 1, -1 do
-    local win = toasts[i].win
-    if not api.nvim_win_is_valid(win) or row + api.nvim_win_get_height(win) + 2 > max_bottom then
-      remove(i)
-    else
-      api.nvim_win_set_config(
-        win,
-        { relative = "editor", row = row, col = vim.o.columns - api.nvim_win_get_width(win) - 3 }
-      )
-      row = row + api.nvim_win_get_height(win) + 2
-    end
-  end
-end
-
-local function notify(msg, level, opts)
   if leaving then
     return
   end
-  if vim.in_fast_event() then
-    return vim.schedule(function()
-      notify(msg, level, opts)
-    end)
+  opts = opts or {}
+  local id = opts.id or (type(opts.replace) == "table" and opts.replace.id or opts.replace)
+  if not id then
+    next_id = next_id + 1
+    id = next_id
   end
-  level = level or levels.INFO
-  local style = styles[level] or styles[levels.INFO]
-  local title = single((opts or {}).title or style[3])
-  msg = tostring(msg)
-  history[#history + 1] = { timestamp = os.time(), level = level, title = title, msg = msg }
-  if #history > 100 then
-    table.remove(history, 1)
+  level = level_number(level)
+  local timeout = opts.timeout
+  local notif = vim.tbl_extend("force", opts, {
+    id = id,
+    msg = tostring(msg == nil and "" or msg):gsub("\r", ""),
+    title = tostring(opts.title or ""):gsub("\n", " "),
+    level = level,
+    icon = opts.icon or LEVELS[level].icon,
+    timeout = timeout == false and 0 or type(timeout) == "number" and timeout or TIMEOUT,
+    added = vim.uv.hrtime(),
+    time = os.time(),
+  })
+  notif.replace = nil
+  if opts.history ~= false then
+    history[id] = notif
   end
-  if #api.nvim_list_uis() == 0 then
-    api.nvim_echo({ { title .. ": " .. msg, style[2] } }, true, {})
-    return
+  if headless() then
+    local prefix = notif.title ~= "" and notif.title .. ": " or ""
+    api.nvim_echo({ { prefix .. notif.msg, "Diagnostic" .. LEVELS[level].name } }, true, {})
+    return id
   end
-  local raw_lines = vim.split(msg, "\n", { plain = true })
-  local lines = {}
-  local max_w = math.max(24, vim.fn.strdisplaywidth(title) + 5)
-  for i, line in ipairs(raw_lines) do
-    local padded = " " .. line .. " "
-    lines[i] = padded
-    max_w = math.max(max_w, vim.fn.strdisplaywidth(padded))
-  end
-  local width = dimensions(math.min(60, max_w), 1)
-  local height = 0
-  for _, line in ipairs(lines) do
-    height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
-    if height >= 6 then
-      break
+  local old = queue[id]
+  if old then
+    notif.added, notif.win, notif.buf, notif.row = old.added, old.win, old.buf, old.row
+    notif.shown = old.shown and now()
+    notif.config, notif.dirty = old.config, true
+    if old.level ~= level then
+      close_notif(old)
+      notif.win, notif.buf = nil, nil
     end
   end
-  local win =
-    float(lines, style[1] .. " " .. title, width, math.min(6, math.max(1, height)), { toast = true, color = style[2], row = 1 })
-  local ok_h, measured = pcall(api.nvim_win_text_height, win, {})
-  if ok_h and measured and measured.all then
-    local target_h = math.min(6, math.max(1, measured.all))
-    if target_h ~= api.nvim_win_get_height(win) then
-      pcall(api.nvim_win_set_height, win, target_h)
-    end
+  queue[id] = notif
+  start_refresh()
+  if is_blocking() and not in_search() then
+    pcall(process)
   end
-  local timer = vim.defer_fn(function()
-    for i, toast in ipairs(toasts) do
-      if toast.win == win then
-        remove(i)
-        stack()
-        break
-      end
-    end
-  end, level == levels.ERROR and 5000 or 3500)
-  toasts[#toasts + 1] = { win = win, timer = timer }
-  stack()
+  return id
 end
 
-function M.history()
-  local lines = {}
-  for i = #history, 1, -1 do
-    local entry = history[i]
-    local style = styles[entry.level] or styles[levels.INFO]
-    lines[#lines + 1] = os.date("%H:%M:%S", entry.timestamp) .. "  " .. style[1] .. "  " .. entry.title
-    for _, line in ipairs(vim.split(entry.msg, "\n", { plain = true })) do
-      lines[#lines + 1] = "  " .. line
+--- Newest first: {time, level, title, msg, icon}.
+function M.get_history()
+  local items = vim.tbl_values(history)
+  table.sort(items, function(a, b)
+    return a.added > b.added
+  end)
+  return items
+end
+
+local function set_highlights()
+  for _, level in pairs(LEVELS) do
+    local name = level.name
+    local source = (name == "Trace" or name == "Debug") and "NonText" or "Diagnostic" .. name
+    local hl = api.nvim_get_hl(0, { name = source, link = false })
+    api.nvim_set_hl(0, "WeldNotify" .. name, { fg = hl.fg })
+    api.nvim_set_hl(0, "WeldNotifyTitle" .. name, { fg = hl.fg, bold = true })
+  end
+end
+
+-- Input -------------------------------------------------------------------------------------------
+
+local input_state ---@type {buf: integer, completion?: string}?
+
+--- Run `fn` once the prompt's Insert mode is over; headless scripts expect their answer right away.
+local function after_insert(fn)
+  if headless() then
+    fn()
+  else
+    vim.schedule(fn)
+  end
+end
+
+---@param opts? {prompt?: string, default?: string, completion?: string, highlight?: fun(text: string): table[]}
+---@param on_confirm fun(value?: string)
+function M.input(opts, on_confirm)
+  opts = opts or {}
+  local parent, mode = api.nvim_get_current_win(), api.nvim_get_mode().mode
+  local prompt = vim.trim(opts.prompt or "Input"):gsub(":$", "")
+
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].buftype = "prompt"
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].filetype = "weld_input"
+  vim.bo[buf].completefunc = "v:lua.require'weld.ui'.complete"
+  vim.bo[buf].omnifunc = vim.bo[buf].completefunc
+  vim.fn.prompt_setprompt(buf, "")
+  input_state = { buf = buf, completion = opts.completion }
+
+  local function text()
+    return api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+  end
+  local function config()
+    local width = math.min(math.max(60, vim.fn.strdisplaywidth(text()) + 5), vim.o.columns - 2)
+    return {
+      relative = "editor",
+      style = "minimal",
+      border = "rounded",
+      title = " " .. prompt .. " ",
+      title_pos = "center",
+      height = 1,
+      width = width,
+      row = 2,
+      col = math.floor((vim.o.columns - width - 2) / 2),
+      zindex = math.max((api.nvim_win_get_config(parent).zindex or 50) + 1, 50),
+    }
+  end
+
+  api.nvim_buf_set_lines(buf, 0, -1, false, { ((opts.default or ""):gsub("\n", " ")) })
+  local win = api.nvim_open_win(buf, true, config())
+  for name, value in pairs({
+    statuscolumn = " %#DiagnosticHint#\u{f044} %* ",
+    winhighlight = "Normal:Normal,NormalFloat:Normal,FloatBorder:DiagnosticInfo,FloatTitle:DiagnosticInfo",
+    cursorline = false,
+    wrap = false,
+  }) do
+    api.nvim_set_option_value(name, value, { scope = "local", win = win })
+  end
+
+  local done = false
+  local function finish(value)
+    if done then
+      return
     end
-    lines[#lines + 1] = ""
+    done = true
+    if value and vim.trim(value) ~= "" then
+      vim.fn.histadd("@", value)
+    end
+    input_state = nil
+    vim.cmd.stopinsert()
+    if api.nvim_win_is_valid(win) then
+      api.nvim_win_close(win, true)
+    end
+    if leaving then
+      return
+    end
+    after_insert(function()
+      if api.nvim_win_is_valid(parent) then
+        api.nvim_set_current_win(parent)
+        if mode:sub(1, 1) == "i" then
+          vim.cmd.startinsert()
+        end
+      end
+      on_confirm(value)
+    end)
   end
-  if #lines == 0 then
-    lines[1] = "  No notifications"
+
+  local entry, draft = vim.fn.histnr("@") + 1, nil
+  local function browse(step)
+    return function()
+      local last = vim.fn.histnr("@")
+      local index = entry
+      repeat
+        index = index + step
+      until index < 1 or index > last or vim.fn.histget("@", index) ~= ""
+      if index < 1 or index > last + 1 then
+        return
+      end
+      if entry > last then
+        draft = text()
+      end
+      entry = index
+      local value = entry > last and draft or vim.fn.histget("@", entry)
+      api.nvim_buf_set_lines(buf, 0, -1, false, { value })
+      api.nvim_win_set_cursor(win, { 1, #value })
+    end
   end
-  local win = dialog(lines, "Notifications", 88, math.min(#lines, 24), {}, function() end)
-  vim.wo[win].wrap = true
+  local function map(modes, lhs, rhs, expr)
+    vim.keymap.set(modes, lhs, rhs, { buffer = buf, nowait = true, silent = true, expr = expr })
+  end
+  local function popup_or(key, fallback)
+    return function()
+      if vim.fn.pumvisible() == 1 then
+        return key
+      end
+      return fallback()
+    end
+  end
+  map(
+    "i",
+    "<Esc>",
+    popup_or("<C-e>", function()
+      return "<Esc>"
+    end),
+    true
+  )
+  map({ "i", "n" }, "<CR>", function()
+    if vim.fn.pumvisible() == 1 then
+      return api.nvim_feedkeys(vim.keycode("<C-y>"), "n", false)
+    end
+    finish(text())
+  end)
+  map(
+    "i",
+    "<Tab>",
+    popup_or("<C-n>", function()
+      return "<C-x><C-u>"
+    end),
+    true
+  )
+  map("i", "<C-w>", "<C-S-w>") -- buftype=prompt turns <C-w> into a window prefix
+  map({ "i", "n" }, "<Up>", browse(-1))
+  map({ "i", "n" }, "<Down>", browse(1))
+  map("i", "<C-c>", function()
+    finish()
+  end)
+  for _, lhs in ipairs({ "<Esc>", "q", "<C-c>" }) do
+    map("n", lhs, function()
+      finish()
+    end)
+  end
+
+  local function highlight()
+    if type(opts.highlight) ~= "function" then
+      return
+    end
+    api.nvim_buf_clear_namespace(buf, NS, 0, -1)
+    for _, hl in ipairs(opts.highlight(text())) do
+      api.nvim_buf_set_extmark(buf, NS, 0, hl[1], { end_col = hl[2], hl_group = hl[3], strict = false })
+    end
+  end
+  highlight()
+  api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
+    buffer = buf,
+    callback = function()
+      if api.nvim_win_is_valid(win) then
+        highlight()
+        vim.bo[buf].modified = false
+        api.nvim_win_set_config(win, config())
+        vim.fn.winrestview({ leftcol = 0 })
+      end
+    end,
+  })
+  api.nvim_create_autocmd("WinClosed", {
+    pattern = tostring(win),
+    once = true,
+    callback = function()
+      finish()
+    end,
+  })
+  api.nvim_win_set_cursor(win, { 1, #text() })
+  vim.cmd("startinsert!")
+end
+
+--- 'completefunc' of the input window.
+function M.complete(findstart, base)
+  if not input_state then
+    return findstart == 1 and -3 or {}
+  end
+  if findstart == 1 then
+    local text = api.nvim_buf_get_lines(input_state.buf, 0, 1, false)[1] or ""
+    return #text:gsub("%S+$", "")
+  end
+  local ok, results = pcall(vim.fn.getcompletion, base, input_state.completion or "")
+  return ok and results or {}
 end
 
 function M.setup()
-  vim.ui.input, vim.ui.select, vim.notify = input, select_item, notify
-  vim.keymap.set("n", "<leader>n", M.history, { desc = "Notification History" })
-  vim.keymap.set("n", "<leader>un", M.dismiss, { desc = "Dismiss Notifications" })
+  vim.ui.input, vim.notify = M.input, M.notify
+  vim.ui.select = function(...)
+    require("weld.picker").select(...)
+  end
+  vim.keymap.set("n", "<leader>n", function()
+    require("weld.picker").notifications(M.get_history())
+  end, { desc = "Notification History" })
+  vim.keymap.set("n", "<leader>un", function()
+    M.hide()
+  end, { desc = "Dismiss All Notifications" })
+
+  set_highlights()
   local group = api.nvim_create_augroup("WeldUI", { clear = true })
-  api.nvim_create_autocmd("VimResized", { group = group, callback = stack })
+  api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_highlights })
+  api.nvim_create_autocmd("VimResized", {
+    group = group,
+    callback = function()
+      for _, notif in pairs(queue) do
+        notif.dirty = true
+      end
+    end,
+  })
   api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()
       leaving = true
-      M.dismiss()
-      for _, finish in pairs(dialogs) do
-        finish()
-      end
+      refresh_timer:stop()
+      M.hide()
     end,
   })
 end

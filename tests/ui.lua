@@ -1,0 +1,476 @@
+-- Regression checks for the UI layer, driven through a real Neovim TUI.
+-- Run with: nvim --headless -u NONE -l tests/ui.lua
+
+local root = vim.fs.normalize(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h"))
+local dir = vim.fn.tempname()
+vim.fn.mkdir(dir, "p")
+local file = dir .. "/a.txt"
+vim.fn.writefile({ "one two three four", "beta gamma", "one (two) three", "delta", "one end" }, file)
+
+-- Yanks must never reach the real clipboard of whoever runs this. Loaded after the config, which picks its own
+-- provider inside tmux and over SSH.
+local clipboard = ([[lua dofile(%q) vim.g.loaded_clipboard_provider = nil
+  vim.cmd.runtime("autoload/provider/clipboard.vim")]]):format(root .. "/tests/clipboard.lua")
+
+-- A TUI on a pty (a UI attached over RPC cannot be driven from another Neovim).
+local sock = dir .. "/nvim.sock"
+local job = vim.fn.jobstart({
+  vim.v.progpath,
+  "--listen",
+  sock,
+  "-i",
+  "NONE",
+  "-n",
+  "-c",
+  clipboard,
+  "-u",
+  root .. "/nvim-config/init.lua",
+  file,
+}, { pty = true, width = 100, height = 30, cwd = dir, env = { XDG_STATE_HOME = dir, TERM = "xterm-256color" } })
+assert(
+  vim.wait(5000, function()
+    return vim.uv.fs_stat(sock) ~= nil
+  end, 20),
+  "nvim did not start"
+)
+local chan = vim.fn.sockconnect("pipe", sock, { rpc = true })
+local pid = vim.rpcrequest(chan, "nvim_call_function", "getpid", {})
+
+local function lua(code, ...)
+  -- a request to a Neovim that waits for the rest of a command would never return
+  assert(
+    vim.wait(3000, function()
+      return not vim.rpcrequest(chan, "nvim_get_mode").blocking
+    end, 5),
+    "Neovim is stuck in " .. vim.inspect(vim.rpcrequest(chan, "nvim_get_mode"))
+  )
+  return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... })
+end
+
+local function wait(what, fn)
+  assert(vim.wait(5000, fn, 20), "timed out: " .. what)
+end
+
+local function input(keys)
+  vim.rpcrequest(chan, "nvim_input", keys)
+end
+
+local function floats(ft)
+  return lua(
+    [[
+    local ret = {}
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      local buf = vim.api.nvim_win_get_buf(win)
+      local config = vim.api.nvim_win_get_config(win)
+      if config.relative ~= "" and not config.hide and vim.bo[buf].filetype:find(...) then
+        ret[#ret + 1] = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+      end
+    end
+    return table.concat(ret, "\n")
+    ]],
+    ft or "."
+  )
+end
+
+local function splits()
+  return lua([[
+    return #vim.tbl_filter(function(win)
+      return vim.api.nvim_win_get_config(win).relative == ""
+    end, vim.api.nvim_tabpage_list_wins(0))
+  ]])
+end
+
+local function line(n)
+  return lua("return vim.api.nvim_buf_get_lines(0, ... - 1, ..., false)[1]", n)
+end
+
+local function reset()
+  input("<Esc><Esc>")
+  vim.wait(100)
+  lua(
+    [[
+    vim.cmd("silent! only | silent! edit! " .. vim.fn.fnameescape(...) .. " | normal! gg0")
+  ]],
+    file
+  )
+  vim.wait(120)
+end
+
+local failed = 0
+local function check(name, fn)
+  reset()
+  local ok, err = pcall(fn)
+  if not ok then
+    failed = failed + 1
+  end
+  io.stdout:write((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ": " .. tostring(err)) .. "\n")
+  io.stdout:flush()
+end
+
+-- An RPC request to a blocked Neovim never returns: fail instead of hanging.
+local watchdog = assert(vim.uv.new_timer())
+watchdog:start(120000, 0, function()
+  io.stdout:write("FAIL  timed out\n")
+  io.stdout:flush()
+  vim.uv.kill(pid, "sigkill")
+  os.exit(1)
+end)
+
+wait("startup", function()
+  return lua("return vim.v.vim_did_enter") == 1
+end)
+vim.wait(500)
+assert(lua("return vim.fn['provider#clipboard#Executable']()") == "test", "the clipboard is not isolated")
+
+-- which-key ---------------------------------------------------------------------------------------
+
+check("popup appears for <leader> and <Esc> closes it", function()
+  input(" ")
+  wait("popup", function()
+    return floats("weld_whichkey"):find("Harpoon", 1, true) ~= nil
+  end)
+  input("<Esc>")
+  wait("closed", function()
+    return floats("weld_whichkey") == ""
+  end)
+end)
+
+check("unknown leader keys only close the popup", function()
+  for _, keys in ipairs({ " z", " fx", " gz" }) do
+    input(keys:sub(1, 1))
+    vim.wait(300)
+    input(keys:sub(2))
+    vim.wait(150)
+    assert(line(1) == "one two three four", keys .. " changed the buffer: " .. line(1))
+    input("<Esc>")
+  end
+  assert(floats("weld_whichkey") == "", "popup still open")
+end)
+
+check("fast typing reaches the mapping and the native keys", function()
+  input(" wv")
+  wait("split", function()
+    return splits() == 2
+  end)
+  input(" wr") -- not listed anywhere: proxied to <C-w>r
+  vim.wait(150)
+  assert(line(1) == "one two three four", "<leader>wr edited the buffer")
+  input(" wq")
+  wait("quit", function()
+    return splits() == 1
+  end)
+end)
+
+check("counts, registers, operators and dot-repeat", function()
+  input('w"adiw')
+  vim.wait(150)
+  assert(line(1) == "one  three four", line(1))
+  assert(lua("return vim.fn.getreg('a')") == "two", "register a")
+  input("w.")
+  vim.wait(150)
+  assert(line(1) == "one   four", line(1))
+  input("ggd2j")
+  vim.wait(150)
+  assert(line(1) == "delta", line(1))
+  input("u3gg")
+  vim.wait(150)
+  assert(lua("return vim.fn.line('.')") == 3, "3gg")
+  input("0gUiw")
+  vim.wait(150)
+  assert(line(3) == "ONE (two) three", line(3))
+end)
+
+check("slow operators go through the popup", function()
+  input("w")
+  input("d")
+  wait("operator popup", function()
+    return floats("weld_whichkey"):find("Next word", 1, true) ~= nil
+  end)
+  input("i")
+  wait("inside popup", function()
+    return floats("weld_whichkey"):find("inner word", 1, true) ~= nil
+  end)
+  input("w")
+  wait("deleted", function()
+    return line(1) == "one  three four"
+  end)
+  input("d")
+  vim.wait(300)
+  input("<Esc>")
+  vim.wait(100)
+  assert(vim.rpcrequest(chan, "nvim_get_mode").mode == "n" and line(1) == "one  three four", "<Esc> cancels")
+end)
+
+check("macros record and replay real keys", function()
+  input("qqdiwjq")
+  vim.wait(200)
+  assert(lua("return vim.fn.getreg('q')") == "diwj", lua("return vim.fn.keytrans(vim.fn.getreg('q'))"))
+  input("0@q@@")
+  vim.wait(300)
+  assert(line(2) == " gamma" and line(3) == " (two) three" and line(4) == "delta", line(3))
+end)
+
+check("window hydra keeps going until <Esc>", function()
+  input("<C-w> ")
+  wait("hydra", function()
+    return floats("weld_whichkey"):find("Split window", 1, true) ~= nil
+  end)
+  input("v")
+  vim.wait(300)
+  input("s")
+  wait("two splits", function()
+    return splits() == 3 and floats("weld_whichkey") ~= ""
+  end)
+  input("<Esc>")
+  wait("closed", function()
+    return floats("weld_whichkey") == ""
+  end)
+end)
+
+check("toggles show their live state", function()
+  input(" u")
+  wait("toggles", function()
+    return floats("weld_whichkey"):find("Disable Relative Number", 1, true) ~= nil
+  end)
+  input("L")
+  wait("toggled", function()
+    return lua("return not vim.wo.relativenumber")
+  end)
+  input(" u")
+  wait("other label", function()
+    return floats("weld_whichkey"):find("Enable Relative Number", 1, true) ~= nil
+  end)
+  input("L")
+end)
+
+-- noice -------------------------------------------------------------------------------------------
+
+local function mode()
+  return vim.rpcrequest(chan, "nvim_get_mode").mode
+end
+
+local function gone(ft)
+  wait(ft .. " closed", function()
+    return floats(ft) == ""
+  end)
+end
+
+check("the command line is a popup, search stays at the bottom", function()
+  input(":lua vim.g.answer = 42")
+  wait("popup", function()
+    return floats("weld_noice"):find("vim.g.answer = 42", 1, true) ~= nil
+  end)
+  local pos = lua("return require('weld.noice').cmdline_pos()")
+  assert(pos[1] > 1 and pos[1] < 10 and pos[2] > 10, vim.inspect(pos))
+  input("<CR>")
+  gone("weld_noice")
+  assert(lua("return vim.g.answer") == 42)
+
+  input("/gamma")
+  wait("search line", function()
+    return floats("weld_noice"):find("gamma", 1, true) ~= nil
+  end)
+  assert(lua("return require('weld.noice').cmdline_pos()")[1] == 30, "search is not on the last line")
+  input("<CR>")
+  gone("weld_noice")
+  assert(lua("return vim.fn.line('.')") == 2)
+end)
+
+check("confirm(), input() and :s///c wait for an answer", function()
+  input([[:let g:answer = confirm("Really?", "&Yes\n&No")<CR>]])
+  wait("confirm", function()
+    return floats("weld_noice"):find("Really?", 1, true) ~= nil
+  end)
+  input("n")
+  gone("weld_noice")
+  assert(lua("return vim.g.answer") == 2)
+
+  input([[:let g:answer = input("Name: ")<CR>]])
+  wait("input", function()
+    return floats("weld_noice") ~= "" and mode() == "c"
+  end)
+  input("weld<CR>")
+  gone("weld_noice")
+  assert(lua("return vim.g.answer") == "weld")
+
+  input(":%s/one/1/gc<CR>")
+  wait("replace prompt", function()
+    return floats("weld_noice"):find("replace with 1", 1, true) ~= nil
+  end)
+  input("ynq")
+  wait("replaced", function()
+    return mode() == "n"
+  end)
+  assert(line(1) == "1 two three four" and line(3) == "one (two) three", line(1) .. line(3))
+end)
+
+check("input() in an <expr> mapping falls back to the native command line", function()
+  lua([[vim.keymap.set("n", "gX", function() vim.g.answer = vim.fn.input("? ") return "x" end, { expr = true })]])
+  input("gX")
+  vim.wait(200)
+  input("ok<CR>")
+  wait("answered", function()
+    return line(1) == "ne two three four"
+  end)
+  assert(lua("return vim.g.answer") == "ok")
+  wait("popup again", function()
+    return lua("return vim.o.cmdheight") == 0
+  end)
+end)
+
+check("messages become notifications, long ones a split", function()
+  input([[:echo "hello there"<CR>]])
+  wait("notification", function()
+    return floats("weld_notif"):find("hello there", 1, true) ~= nil
+  end)
+  input(":nosuchcommand<CR>")
+  wait("error", function()
+    return floats("weld_notif"):find("E492", 1, true) ~= nil
+  end)
+  input([[:echo join(range(30), "\n")<CR>]])
+  wait("split", function()
+    return splits() == 2
+  end)
+end)
+
+check("showcmd and recording reach the statusline", function()
+  local function statusline()
+    return lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = 100 }).str")
+  end
+  assert(statusline():find("NORMAL", 1, true) and statusline():find("a.txt", 1, true), statusline())
+  input("qz")
+  wait("recording", function()
+    return statusline():find("recording @z", 1, true) ~= nil
+  end)
+  input("q")
+  wait("stopped", function()
+    return not statusline():find("recording", 1, true)
+  end)
+  lua([[vim.b.gitsigns_status_dict = { added = 3, changed = 0, removed = 12 }]])
+  assert(statusline():find("3", 1, true) and statusline():find("12", 1, true), statusline())
+end)
+
+check("LSP progress ends and disappears", function()
+  lua([[
+    vim.lsp.start({ name = "fake", cmd = function(dispatchers)
+      _G.fake = dispatchers
+      return {
+        request = function(method, _, cb) cb(nil, method == "initialize" and { capabilities = {} } or nil) return true, 1 end,
+        notify = function(method) if method == "exit" then dispatchers.on_exit(0, 0) end return true end,
+        is_closing = function() return false end,
+        terminate = function() end,
+      }
+    end })
+    _G.progress = function(value) fake.notification("$/progress", { token = 1, value = value }) end
+    progress({ kind = "begin", title = "Indexing", percentage = 50 })
+  ]])
+  wait("running", function()
+    return floats("weld_noice"):find("(50%)", 1, true) ~= nil
+  end)
+  lua([[progress({ kind = "end" })]])
+  wait("done", function()
+    return floats("weld_noice"):find("✔ Indexing", 1, true) ~= nil
+  end)
+  gone("weld_noice")
+end)
+
+check("an internal error gives the native command line back", function()
+  lua([[require("weld.noice")._guard(function() error("broken on purpose") end)()]])
+  wait("reported", function()
+    return floats("weld_notif"):find("broken on purpose", 1, true) ~= nil
+  end)
+  input(":let g:answer = 7<CR>")
+  wait("native", function()
+    return lua("return vim.g.answer") == 7
+  end)
+  assert(floats("weld_noice") == "" and lua("return vim.o.cmdheight") == 1)
+  input(":Noice enable<CR>")
+  wait("attached", function()
+    return lua("return vim.o.cmdheight") == 0
+  end)
+end)
+
+-- notifications, input, select --------------------------------------------------------------------
+
+check("notifications are replaced by id and dismissed", function()
+  lua([[
+    vim.notify("first", vim.log.levels.INFO, { id = "job" })
+    vim.notify("careful", vim.log.levels.WARN)
+    vim.uv.new_timer():start(0, 0, function() vim.notify("from a callback") end)
+  ]])
+  wait("shown", function()
+    local text = floats("weld_notif")
+    return text:find("first", 1, true) and text:find("careful", 1, true) and text:find("from a callback", 1, true)
+  end)
+  lua([[vim.notify("second", vim.log.levels.INFO, { id = "job" })]])
+  wait("replaced", function()
+    local text = floats("weld_notif")
+    return text:find("second", 1, true) and not text:find("first", 1, true)
+  end)
+  input(" un")
+  gone("weld_notif")
+  assert(lua("return #require('weld.ui').get_history()") >= 3)
+end)
+
+check("vim.ui.input and vim.ui.select", function()
+  lua([[vim.ui.input({ prompt = "Name", default = "we" }, function(value) vim.g.answer = value or "cancelled" end)]])
+  wait("input", function()
+    return floats("weld_input") == "we"
+  end)
+  input("ld<CR>")
+  wait("answer", function()
+    return lua("return vim.g.answer") == "weld" and mode() == "n"
+  end)
+  lua([[vim.ui.input({ prompt = "Name" }, function(value) vim.g.answer = value or "cancelled" end)]])
+  wait("input", function()
+    return mode() == "i"
+  end)
+  input("<Esc>")
+  vim.wait(100)
+  input("<Esc>")
+  wait("cancelled", function()
+    return lua("return vim.g.answer") == "cancelled"
+  end)
+  lua([[vim.ui.select({ "one", "two", "three" }, { prompt = "Pick" }, function(item) vim.g.answer = item end)]])
+  wait("select", function()
+    return mode() == "i"
+  end)
+  vim.wait(200)
+  input("tw")
+  vim.wait(300)
+  input("<CR>")
+  wait("picked", function()
+    return lua("return vim.g.answer") == "two"
+  end)
+end)
+
+-- icons and dashboard -----------------------------------------------------------------------------
+
+check("icons", function()
+  local function icon(...)
+    return lua("return { require('weld.icons').file(...) }", ...)
+  end
+  assert(icon("init.lua")[1] ~= icon("x.unknownext")[1])
+  assert(icon("x.unknownext")[3] == true and icon("init.lua")[3] == false)
+  assert(icon("Dockerfile")[1] == icon("anything", "dockerfile")[1], "file name and filetype disagree")
+end)
+
+check("dashboard", function()
+  lua("vim.cmd('WeldDashboard')")
+  local first = line(lua("return vim.fn.line('.')"))
+  assert(first:find("Find File", 1, true), first)
+  input("j")
+  vim.wait(100)
+  assert(line(lua("return vim.fn.line('.')")):find("New File", 1, true), "j skips to the next item")
+  input("n")
+  wait("new file", function()
+    return mode() == "i" and lua("return vim.bo.filetype") == ""
+  end)
+  assert(lua("return vim.wo.number"), "window options leak from the dashboard")
+end)
+
+vim.fn.jobstop(job)
+vim.fn.delete(dir, "rf")
+if failed > 0 then
+  vim.cmd("cquit")
+end
