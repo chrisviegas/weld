@@ -117,22 +117,35 @@ local function layout(items)
   return lines, marks, width
 end
 
+local IGNORE_KEYS = {
+  ["<Ignore>"] = true,
+  ["<FocusGained>"] = true,
+  ["<FocusLost>"] = true,
+  ["<MouseMove>"] = true,
+  ["<CursorHold>"] = true,
+}
+
 local function render(state, prefix)
   local items, exact = entries(state, prefix)
   if #items == 0 then
     M.close()
-    vim.notify("No mappings for " .. prefix)
-    return
+    return nil, false
   end
   local lines, marks, width = layout(items)
   local height = math.min(#lines, math.max(1, vim.o.lines - vim.o.cmdheight - 4))
   local config = {
-    relative = "editor", style = "minimal", border = "rounded",
+    relative = "editor",
+    style = "minimal",
+    border = "rounded",
+    focusable = false,
     title = { { " Keys  " .. (prefix == "" and "Buffer" or prefix) .. " ", "FloatTitle" } },
-    width = width, height = height, col = math.floor((vim.o.columns - width - 2) / 2),
-    row = math.max(0, vim.o.lines - height - vim.o.cmdheight - 3), noautocmd = true,
+    width = width,
+    height = height,
+    col = math.floor((vim.o.columns - width - 2) / 2),
+    row = math.max(0, vim.o.lines - height - vim.o.cmdheight - 3),
+    noautocmd = true,
   }
-  if not state.scratch then
+  if not state.scratch or not api.nvim_buf_is_valid(state.scratch) then
     state.scratch = api.nvim_create_buf(false, true)
     vim.bo[state.scratch].bufhidden = "wipe"
     vim.bo[state.scratch].filetype = "weld_whichkey"
@@ -145,49 +158,76 @@ local function render(state, prefix)
   for _, mark in ipairs(marks) do
     api.nvim_buf_set_extmark(buf, ns, unpack(mark))
   end
-  if state.win then
+  if state.win and api.nvim_win_is_valid(state.win) then
     config.noautocmd, config.style = nil, nil
     api.nvim_win_set_config(state.win, config)
   else
-    state.win = api.nvim_open_win(buf, true, config)
+    state.win = api.nvim_open_win(buf, false, config)
     vim.wo[state.win].wrap = false
-    vim.wo[state.win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder"
-    api.nvim_create_autocmd("WinLeave", {
-      buffer = buf, once = true,
-      callback = vim.schedule_wrap(function()
-        if active == state then M.close() end
-      end),
-    })
+    vim.wo[state.win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle"
   end
-  for _, map in ipairs(api.nvim_buf_get_keymap(buf, "n")) do
-    vim.keymap.del("n", map.lhs, { buffer = buf })
-  end
-  local function bind(key, callback)
-    vim.keymap.set("n", key, callback, { buffer = buf, nowait = true, silent = true })
-  end
-  local function execute(lhs)
-    M.close()
-    api.nvim_feedkeys(vim.keycode(lhs), "mi", false)
-  end
-  for _, item in ipairs(items) do
-    if item.group then
-      bind(item.key, function()
-        table.insert(state.stack, prefix)
-        render(state, item.lhs)
-      end)
+  return items, exact
+end
+
+local function wait_loop(state, prefix)
+  while active == state do
+    local items, exact = render(state, prefix)
+    if not items then
+      return
+    end
+    vim.cmd("redraw")
+
+    local by_key = {}
+    for _, item in ipairs(items) do
+      by_key[item.key] = item
+    end
+
+    local key
+    while true do
+      local ok, raw = pcall(vim.fn.getcharstr)
+      if not ok or type(raw) ~= "string" or raw == "" then
+        M.close()
+        return
+      end
+      key = vim.fn.keytrans(raw)
+      if not IGNORE_KEYS[key] then
+        break
+      end
+    end
+
+    if key == "<Esc>" or key == "<C-c>" then
+      M.close()
+      return
+    elseif key == "<BS>" then
+      local parent = table.remove(state.stack)
+      if parent then
+        prefix = parent
+      else
+        M.close()
+        return
+      end
+    elseif key == "<CR>" and exact and prefix ~= state.leader then
+      M.close()
+      vim.cmd("redraw")
+      api.nvim_feedkeys(vim.keycode(prefix), "mi", false)
+      return
     else
-      bind(item.key, function() execute(item.lhs) end)
+      local item = by_key[key]
+      if not item then
+        -- Never leak unmapped keys into normal mode (e.g. `q` recording a macro).
+        M.close()
+        return
+      elseif item.group then
+        table.insert(state.stack, prefix)
+        prefix = item.lhs
+      else
+        M.close()
+        vim.cmd("redraw")
+        api.nvim_feedkeys(vim.keycode(item.lhs), "mi", false)
+        return
+      end
     end
   end
-  if exact and prefix ~= state.leader then
-    bind("<CR>", function() execute(prefix) end)
-  end
-  bind("<Esc>", M.close)
-  bind("<C-c>", M.close)
-  bind("<BS>", function()
-    local parent = table.remove(state.stack)
-    if parent then render(state, parent) else M.close() end
-  end)
 end
 
 function M.show(prefix, opts)
@@ -202,7 +242,15 @@ function M.show(prefix, opts)
   end
   local state = { buf = api.nvim_get_current_buf(), leader = leader, stack = stack }
   active = state
-  render(state, prefix)
+  if opts and opts.no_wait then
+    render(state, prefix)
+    return
+  end
+  if #api.nvim_list_uis() > 0 or (opts and opts.wait) then
+    wait_loop(state, prefix)
+  else
+    render(state, prefix)
+  end
 end
 
 local function highlights()
