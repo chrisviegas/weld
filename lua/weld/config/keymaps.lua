@@ -56,6 +56,9 @@ function M.setup()
   map("n", "<C-k>", pane_nav("k"), { desc = "Go to upper window/pane" })
   map("n", "<C-l>", pane_nav("l"), { desc = "Go to right window/pane" })
   map("n", "<C-\\>", pane_nav("p"), { desc = "Go to previous tmux pane" })
+  for name, key in pairs({ Left = "h", Down = "j", Up = "k", Right = "l", Previous = "p" }) do
+    vim.api.nvim_create_user_command("TmuxNavigate" .. name, pane_nav(key), {})
+  end
   vim.api.nvim_create_autocmd("WinEnter", {
     group = vim.api.nvim_create_augroup("weld_pane_nav", { clear = true }),
     callback = function()

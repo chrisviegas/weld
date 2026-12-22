@@ -1092,6 +1092,7 @@ local commands = {
 function commands.pick()
   require("weld.picker").notifications(notifications())
 end
+commands.snacks = commands.pick
 
 function M.cmd(name)
   (commands[name] or commands.history)()

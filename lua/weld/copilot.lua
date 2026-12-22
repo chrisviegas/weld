@@ -275,6 +275,51 @@ local KEYS = {
   { "<M-[>", function() M.cycle(-1) return true end, "prev suggestion" },
 }
 
+local function status()
+  vim.notify(
+    string.format(
+      "Copilot: %s | clients=%d | bin=%s (executable=%d)",
+      M.is_enabled() and "ON" or "OFF",
+      #vim.lsp.get_clients({ name = "copilot" }),
+      M.binary(),
+      vim.fn.executable(M.binary())
+    ),
+    vim.log.levels.INFO,
+    { title = "weld" }
+  )
+end
+
+--- Runs a command of the language server, which only buffers it is attached to have.
+local function server_command(name)
+  return function()
+    if vim.fn.exists(":" .. name) == 2 then return vim.cmd(name) end
+    if M.is_enabled() or M.enable() then
+      vim.notify("Copilot is starting, run the command again in a moment", vim.log.levels.INFO, { title = "weld" })
+    end
+  end
+end
+
+-- `:Copilot <name> [<name>]` of copilot.lua. A group without a second name runs its default.
+local COMMANDS = {
+  enable = M.enable,
+  disable = M.disable,
+  toggle = M.toggle,
+  status = status,
+  auth = {
+    default = "signin",
+    signin = server_command("LspCopilotSignIn"),
+    signout = server_command("LspCopilotSignOut"),
+  },
+  panel = { default = "open", open = function() require("weld.copilot.panel").open() end },
+  suggestion = {
+    accept = M.accept,
+    accept_word = M.accept_word,
+    dismiss = M.dismiss,
+    next = function() M.cycle(1) end,
+    prev = function() M.cycle(-1) end,
+  },
+}
+
 function M.setup()
   vim.g.copilot_on = false
   local ok, err = pcall(patch_engine) -- private API: never let it take the whole startup down
@@ -316,40 +361,34 @@ function M.setup()
   vim.keymap.set("i", "<C-CR>", function() require("weld.copilot.panel").open() end,
     { silent = true, desc = "[copilot] (panel) open" })
 
-  -- Commands
-  vim.api.nvim_create_user_command("WeldCopilotToggle", M.toggle, { desc = "Toggle GitHub Copilot" })
-  vim.api.nvim_create_user_command("WeldCopilotEnable", M.enable, { desc = "Enable GitHub Copilot" })
-  vim.api.nvim_create_user_command("WeldCopilotDisable", M.disable, { desc = "Disable GitHub Copilot" })
-  vim.api.nvim_create_user_command("WeldCopilotStatus", function()
-    local clients = vim.lsp.get_clients({ name = "copilot" })
-    vim.notify(
-      string.format(
-        "Copilot: %s | clients=%d | bin=%s (executable=%d)",
-        M.is_enabled() and "ON" or "OFF",
-        #clients,
-        M.binary(),
-        vim.fn.executable(M.binary())
-      ),
-      vim.log.levels.INFO,
-      { title = "weld" }
-    )
-  end, { desc = "Show Copilot status" })
-
-  vim.api.nvim_create_user_command("WeldCopilotSignIn", function()
-    if not M.is_enabled() then
-      M.enable()
+  local names = {}
+  for name, action in pairs(COMMANDS) do
+    names[#names + 1] = name
+    for sub, run in pairs(type(action) == "table" and action or {}) do
+      if type(run) == "function" then names[#names + 1] = name .. " " .. sub end
     end
-    local clients = vim.lsp.get_clients({ name = "copilot" })
-    if #clients == 0 then
-      vim.notify("Copilot client starting — run :LspCopilotSignIn once attached.", vim.log.levels.INFO, {
-        title = "weld",
-      })
-      return
+  end
+  table.sort(names)
+  vim.api.nvim_create_user_command("Copilot", function(args)
+    local action = COMMANDS[args.fargs[1] or "status"]
+    if type(action) == "table" then action = action[args.fargs[2] or action.default] end
+    if type(action) ~= "function" then
+      return vim.notify("Copilot: no such command: " .. args.args, vim.log.levels.ERROR, { title = "weld" })
     end
-    if vim.fn.exists(":LspCopilotSignIn") == 2 then
-      vim.cmd("LspCopilotSignIn")
-    end
-  end, { desc = "Sign in GitHub Copilot" })
+    action()
+  end, {
+    nargs = "*",
+    desc = "GitHub Copilot",
+    complete = function(_, line)
+      local typed = line:match("Copilot!?%s+(.*)$") or ""
+      local ret = {}
+      for _, name in ipairs(names) do
+        local word = vim.startswith(name, typed) and name:sub(#typed:match("^(.-)%S*$") + 1)
+        if word and not word:find(" ") then ret[#ret + 1] = word end
+      end
+      return ret
+    end,
+  })
 end
 
 return M

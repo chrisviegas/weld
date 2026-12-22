@@ -104,6 +104,8 @@ check("copilot", function()
   assert(not copilot.is_enabled(), "Copilot must start OFF")
   assert(#vim.lsp.get_clients({ name = "copilot" }) == 0, "no copilot client should run on boot")
   assert(vim.fn.executable(copilot.binary()) == 1, "copilot binary not found")
+  assert(vim.deep_equal(vim.fn.getcompletion("Copilot au", "cmdline"), { "auth" }), "names complete")
+  assert(vim.deep_equal(vim.fn.getcompletion("Copilot auth s", "cmdline"), { "signin", "signout" }), "second names complete")
 end)
 
 -- 6. Picker & Live Grep UI + Resume
