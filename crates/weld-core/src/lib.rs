@@ -1,0 +1,280 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::sinks::UTF8;
+use grep_searcher::{BinaryDetection, SearcherBuilder};
+use ignore::WalkBuilder;
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32Str};
+use serde::{Deserialize, Serialize};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankedItem {
+    pub index: usize,
+    pub score: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GrepMatch {
+    pub path: String,
+    pub line: u64,
+    pub column: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FilesResult {
+    pub root: String,
+    pub files: Vec<String>,
+    pub truncated: bool,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GrepResult {
+    pub root: String,
+    pub pattern: String,
+    pub matches: Vec<GrepMatch>,
+    pub truncated: bool,
+    pub cancelled: bool,
+}
+
+/// Fuzzy-rank `items` against `query` using nucleo-matcher (smart case + path bonus).
+pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem> {
+    if limit == 0 || items.is_empty() {
+        return Vec::new();
+    }
+
+    if query.is_empty() {
+        return items
+            .iter()
+            .enumerate()
+            .take(limit)
+            .map(|(index, text)| RankedItem {
+                index,
+                score: 0,
+                text: text.clone(),
+            })
+            .collect();
+    }
+
+    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
+    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let mut utf32_buf = Vec::new();
+
+    let mut scored: Vec<RankedItem> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, text)| {
+            let haystack = Utf32Str::new(text, &mut utf32_buf);
+            let score = pattern.score(haystack, &mut matcher)?;
+            Some(RankedItem {
+                index,
+                score,
+                text: text.clone(),
+            })
+        })
+        .collect();
+
+    scored.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.text.len().cmp(&b.text.len()))
+            .then_with(|| a.index.cmp(&b.index))
+    });
+    scored.truncate(limit);
+    scored
+}
+
+/// Walk `root` respecting `.gitignore` and return relative paths, aborting promptly when `cancel` is set.
+pub fn list_files(root: &Path, max_results: usize, cancel: &AtomicBool) -> Result<FilesResult, String> {
+    if !root.exists() {
+        return Err(format!("root path does not exist: {}", root.display()));
+    }
+
+    let mut files = Vec::new();
+    let mut truncated = false;
+    let mut cancelled = false;
+
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build();
+
+    for entry in walker {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let Ok(entry) = entry else { continue };
+        let Some(ft) = entry.file_type() else { continue };
+        if !ft.is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .into_owned();
+        files.push(rel);
+        if max_results > 0 && files.len() >= max_results {
+            truncated = true;
+            break;
+        }
+    }
+
+    files.sort();
+    Ok(FilesResult {
+        root: root.to_string_lossy().into_owned(),
+        files,
+        truncated,
+        cancelled,
+    })
+}
+
+/// Regex grep across `.gitignore`-filtered files under `root`, with cooperative cancellation.
+pub fn grep_files(
+    root: &Path,
+    pattern: &str,
+    max_results: usize,
+    cancel: &AtomicBool,
+) -> Result<GrepResult, String> {
+    if !root.exists() {
+        return Err(format!("root path does not exist: {}", root.display()));
+    }
+    if pattern.is_empty() {
+        return Ok(GrepResult {
+            root: root.to_string_lossy().into_owned(),
+            pattern: String::new(),
+            matches: Vec::new(),
+            truncated: false,
+            cancelled: false,
+        });
+    }
+
+    let matcher = RegexMatcherBuilder::new()
+        .case_smart(true)
+        .build(pattern)
+        .map_err(|e| format!("invalid regex: {e}"))?;
+
+    let mut searcher = SearcherBuilder::new()
+        .binary_detection(BinaryDetection::quit(b'\x00'))
+        .line_number(true)
+        .build();
+
+    let mut matches = Vec::new();
+    let mut truncated = false;
+    let mut cancelled = false;
+
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build();
+
+    for entry in walker {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let Ok(entry) = entry else { continue };
+        let Some(ft) = entry.file_type() else { continue };
+        if !ft.is_file() {
+            continue;
+        }
+
+        let path: PathBuf = entry.into_path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+
+        let _ = searcher.search_path(
+            &matcher,
+            &path,
+            UTF8(|lnum, line| {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    return Ok(false);
+                }
+                let trimmed = line.trim_end_matches(['\r', '\n']);
+                let col = trimmed.find(pattern).map(|i| i + 1).unwrap_or(1);
+                matches.push(GrepMatch {
+                    path: rel.clone(),
+                    line: lnum,
+                    column: col,
+                    text: trimmed.to_string(),
+                });
+                if max_results > 0 && matches.len() >= max_results {
+                    truncated = true;
+                    return Ok(false);
+                }
+                Ok(true)
+            }),
+        );
+
+        if truncated || cancelled {
+            break;
+        }
+    }
+
+    Ok(GrepResult {
+        root: root.to_string_lossy().into_owned(),
+        pattern: pattern.to_string(),
+        matches,
+        truncated,
+        cancelled,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn fuzzy_rank_prefers_closer_match() {
+        let items = vec![
+            "crates/weld-core/src/lib.rs".to_string(),
+            "docs/01-lazyvim-native-inventory.md".to_string(),
+            "lua/weld/bridge.lua".to_string(),
+        ];
+        let ranked = fuzzy_rank("brdg", &items, 10);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].text, "lua/weld/bridge.lua");
+        assert!(ranked[0].score > 0);
+    }
+
+    #[test]
+    fn list_files_and_grep_work_and_respect_cancel() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("alpha.rs"), "fn hello_weld() {}\n").unwrap();
+        fs::write(dir.path().join("beta.txt"), "nothing here\n").unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let listed = list_files(dir.path(), 100, &cancel).unwrap();
+        assert_eq!(listed.files, vec!["alpha.rs", "beta.txt"]);
+        assert!(!listed.cancelled);
+
+        let found = grep_files(dir.path(), "hello_weld", 100, &cancel).unwrap();
+        assert_eq!(found.matches.len(), 1);
+        assert_eq!(found.matches[0].path, "alpha.rs");
+        assert_eq!(found.matches[0].line, 1);
+
+        cancel.store(true, Ordering::Relaxed);
+        let cancelled = list_files(dir.path(), 100, &cancel).unwrap();
+        assert!(cancelled.cancelled);
+    }
+}

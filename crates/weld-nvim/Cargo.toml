@@ -1,0 +1,15 @@
+[package]
+name = "weld-nvim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "weld_nvim"
+crate-type = ["cdylib"]
+
+[dependencies]
+crossbeam-channel = "0.5.17"
+mlua = { version = "=0.11.6", features = ["module", "luajit"] }
+rustix = { version = "1.1", features = ["event"] }
+weld-core = { path = "../weld-core" }

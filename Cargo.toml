@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/weld-core",
+    "crates/weld-nvim",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+# Keep unwind so std::panic::catch_unwind at FFI boundaries never aborts Neovim.
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+opt-level = 3
