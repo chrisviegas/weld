@@ -195,7 +195,7 @@ local function symbols()
     return
   end
   local trouble = package.loaded["weld.trouble"]
-  local ok, text = pcall(trouble and trouble.statusline or function() end)
+  local ok, text = pcall(trouble and trouble.statusline or function() end, "WeldStatusBg")
   return ok and text and text ~= "" and { text = text } or nil
 end
 

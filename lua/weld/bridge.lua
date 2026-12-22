@@ -174,10 +174,6 @@ function M.git_branch(path)
   return native.load().git_branch(path)
 end
 
-function M.scan_todos(text)
-  return native.load().scan_todos(text)
-end
-
 function M.store_read(path)
   return native.load().store_read(path)
 end

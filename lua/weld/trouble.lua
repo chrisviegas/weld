@@ -2484,12 +2484,6 @@ function M.setup()
   end
 end
 
--- tests/smoke.lua looks for the todo marks here; nothing else does.
-function M.highlight_buf(buf)
-  buf = buf == 0 and api.nvim_get_current_buf() or buf
-  require("weld.todo").highlight(buf, 0, api.nvim_buf_line_count(buf) - 1, true)
-end
-
 M._internal = { resolve = resolve, parse_command = parse_command, build_tree = build_tree, new_item = new_item, matches = matches }
 
 return M

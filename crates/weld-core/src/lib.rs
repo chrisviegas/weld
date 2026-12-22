@@ -27,7 +27,7 @@ pub use explorer::{
     DirEntryItem, GitStatusMap, TreeFindOptions, copy_path, git_status_tree, list_dir, remove_path,
     tree_find,
 };
-pub use git::{TodoMatch, git_branch, scan_todos};
+pub use git::git_branch;
 pub use lint::{LintDiagnostic, LintRequest, LintResult, run_lint};
 pub use markdown::render_markdown_html;
 pub use replace::{
@@ -36,7 +36,7 @@ pub use replace::{
 };
 pub use snippets::{SnippetEntry, query_snippets, snippets_for_ft};
 pub use store::{overwrite, read_optional, write_atomic};
-pub use theme::{DerivedColors, ThemeData, ThemePalette, load_theme};
+pub use theme::{ThemeData, ThemePalette, load_theme};
 pub use visuals::{ColorSpan, scan_colors};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

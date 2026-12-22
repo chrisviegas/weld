@@ -30,7 +30,7 @@ local function floating_wins()
   return out
 end
 
--- 1. Rust core bridge (fuzzy_rank, grep, files, replace, theme, git_branch, list_dir, scan_todos, store)
+-- 1. Rust core bridge (fuzzy_rank, grep, files, replace, theme, git_branch, list_dir, store)
 check("rust_core_bridge", function()
   local bridge = require("weld.bridge")
   local mod = require("weld.native").load()
@@ -45,8 +45,6 @@ check("rust_core_bridge", function()
   local entries = bridge.list_dir(root, false)
   assert(#entries > 3 and entries[1].is_dir == true, "rust list_dir failed")
 
-  local todos = bridge.scan_todos("-- TODO: rust speed\n-- FIXME(core): test")
-  assert(#todos == 2 and todos[1].tag == "TODO" and todos[2].tag == "FIXME", "rust scan_todos failed")
 
   local done, res
   bridge.submit_grep(root, "luaopen_weld_[a-z]+", 20, function(ev)
@@ -203,12 +201,11 @@ check("harpoon_sessions_trouble", function()
   vim.cmd.edit(root .. "/README.md")
   assert(harpoon.add() == 1 and #harpoon.list() == 1, "harpoon rust store failed")
 
-  local trouble = require("weld.trouble")
   vim.cmd("enew")
   api.nvim_buf_set_lines(0, 0, -1, false, { "-- TODO: weld smoke", "-- FIXME: check" })
-  trouble.highlight_buf(0)
+  require("weld.todo").highlight(0, 0, 1, true)
   local ns = api.nvim_get_namespaces()["weld_todo_hl"]
-  assert(#api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) >= 2, "trouble rust TODO marks missing")
+  assert(#api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) >= 2, "TODO marks missing")
   vim.cmd("bwipeout!")
 
   vim.fn.delete(tmp, "rf")

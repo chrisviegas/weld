@@ -18,7 +18,7 @@ use weld_core::{
     DirEntryItem, FileEdits, GitStatusMap, GrepResult, LintRequest, LintResult,
     ReplaceApplyResult, ReplaceOptions, ReplacePreviewResult, TreeFindOptions, VERSION,
     apply_edits, apply_replace, copy_path, fuzzy_rank, git_branch, git_status_tree, grep_files,
-    list_dir, load_theme, preview_replace, read_optional, remove_path, run_lint, scan_todos,
+    list_dir, load_theme, preview_replace, read_optional, remove_path, run_lint,
     tree_find, write_atomic,
 };
 
@@ -812,26 +812,6 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
                     }
                     out.set("palette", pal)?;
 
-                    let der = lua.create_table()?;
-                    der.set("bg_subtle", data.derived.bg_subtle)?;
-                    der.set("bg_surface", data.derived.bg_surface)?;
-                    der.set("bg_float", data.derived.bg_float)?;
-                    der.set("bg_accent", data.derived.bg_accent)?;
-                    der.set("border", data.derived.border)?;
-                    der.set("subtle", data.derived.subtle)?;
-                    der.set("comment_fg", data.derived.comment_fg)?;
-                    der.set("delimiter_fg", data.derived.delimiter_fg)?;
-                    der.set("bracket_fg", data.derived.bracket_fg)?;
-                    der.set("err_bg", data.derived.err_bg)?;
-                    der.set("warn_bg", data.derived.warn_bg)?;
-                    der.set("info_bg", data.derived.info_bg)?;
-                    der.set("hint_bg", data.derived.hint_bg)?;
-                    der.set("diff_add_bg", data.derived.diff_add_bg)?;
-                    der.set("diff_change_bg", data.derived.diff_change_bg)?;
-                    der.set("diff_delete_bg", data.derived.diff_delete_bg)?;
-                    der.set("diff_text_bg", data.derived.diff_text_bg)?;
-                    der.set("color_column", data.derived.color_column)?;
-                    out.set("derived", der)?;
                     Ok(out)
                 })
             })?,
@@ -854,25 +834,6 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
             "git_branch",
             lua.create_function(|_, path: String| {
                 guard_lua(|| Ok(git_branch(std::path::Path::new(&path))))
-            })?,
-        )?;
-
-        exports.set(
-            "scan_todos",
-            lua.create_function(|lua, text: String| {
-                guard_lua(|| {
-                    let hits = scan_todos(&text);
-                    let out = lua.create_table_with_capacity(hits.len(), 0)?;
-                    for (i, h) in hits.into_iter().enumerate() {
-                        let row = lua.create_table()?;
-                        row.set("line", h.line)?;
-                        row.set("col", h.col)?;
-                        row.set("end_col", h.end_col)?;
-                        row.set("tag", h.tag)?;
-                        out.raw_set(i + 1, row)?;
-                    }
-                    Ok(out)
-                })
             })?,
         )?;
 
