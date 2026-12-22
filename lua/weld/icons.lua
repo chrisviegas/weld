@@ -78,7 +78,7 @@ local FILETYPES = {
 󰒓:a2ps,cfengine,config,eterm,fvwm2m4,ldapconf,limits,mailcap,named,pamconf,rc,sensors,virata
 󰫮:aflex,amiga,antlr,autoit,ayacc 󰫯:bc,bindzone,bst :bicep 󰫰:ch,chatito,cl,cmod,cpon,csdl,cterm,cweb
 󰫱:dcd,deb822sources,dep3patch,desc,dtd 󰫲:edif,eviews 󰆼:esdl 󰫳:fgl,form,framescript,func 󰫴:gel,glsl,gp,gretl,group
-󰟓:gosum 󰫵:hamster,hastepreproc,hoon 󱡀:harpoon :hyprlang 󰫶:ist 󰫷:jal,jam,jargon
+󰟓:gosum 󰫵:hamster,hastepreproc,hoon 󱡀:harpoon,weld_harpoon :hyprlang 󰫶:ist 󰫷:jal,jam,jargon
 󰫹:lace,lifelines,lite,lnkmap,lout,lscript :llvm 󰫺:mermaid,mf,mgl,mib,modsim3,monk,mupad :minipick 󰫻:nroff
 󰫼:objdump,ondir :org 󰫾:qb64 󰫿:raml,rapid,rng,rpcgen,rpl 󱘗:ron
 󰬀:salt,shaderslang,sisu,slpreg,slrnsc,snobol4,soy,specman,sway,sysml 󰬁:tar,tli,trace32 󰢱:teal :tiasm 󰬂:upstart
@@ -131,11 +131,11 @@ local FILETYPES = {
 󰚲:htmlangular 󰌝:htmlm4 󰫶:idl 󰬷:javacc 󰌞:javascript.glimmer :jinja 󰫸:kix 󰫹:lc 󰇮:mail,pine 󰲓:maple 󰫺:mix,mmix,modula3
 󰈸:mojo 󰫻:nastran,nickel 󰱑:neotest-output-panel,neotest-summary 󱤊:pascal 󰈚:pbtxt 󰐪:pcap,ptcap 󰫽:pccts,pcmk,pli,promela
 󰈦:pdf 󰆼:proc :proto 󰘧:racket 󰪶:registry 󰴭:ruby 󰟬:sass,scss :scala 󰬀:sdl,sgml,smith,sparql,spyce,surface 󰟥:sed
-󱒒:sindacmp 󰟽:sl 󰄨:smcl :starlark 󰝫:stata 󰔏:tak 󰛓:tcl 󰬁:tf 󰜥:tilde 󰙅:trouble 󰛦:typescript.glimmer :xs]],
+󱒒:sindacmp 󰟽:sl 󰄨:smcl :starlark 󰝫:stata 󰔏:tak 󰛓:tcl 󰬁:tf 󰜥:tilde 󰙅:trouble,weld_trouble 󰛦:typescript.glimmer :xs]],
   Yellow = [[
 󰭁:8th 󰫮:abnf,aidl,antlr4,authzed,autohotkey 󰀵:applescript 󰪶:asciidoc 󰫯:b,bp 󱉟:bib 󰾡:bpftrace 󰹳:change 󰞸:corn 󰫰:cqlang
 󰝚:cue 󰒓:cvsrc,esmtprc,lftp,litestep,nanorc,ora,pamenv,screen,squid,wget 󰙲:cynpp 󰫱:dafny,debsources,djot,docbk
-󰙅:dirpager,neo-tree,neo-tree-popup :dotenv :eelixir 󱕫:eiffel :epuppet 󰫲:euphoria4 󰫳:faust,fusion :fennel
+󰙅:dirpager,neo-tree,neo-tree-popup,weld_explorer,weld_explorer_popup :dotenv :eelixir 󱕫:eiffel :epuppet 󰫲:euphoria4 󰫳:faust,fusion :fennel
 :gdscript 󰊢:gitattributes 󰫴:groff,gsp 󰫵:haste,hylo 󰋘:hex 󰓎:hollywood 󰌝:htmlcheetah 󰫶:ishd 󰌞:javascript
 󱨎:jjdescription 󰘦:json,jsonc,jsonl 󰫷:jsonnet 󰫹:leex,lsl 󰪂:leo 󰫺:m4,moo 󰗚:man,manual :mininotify,mininotify-history
 󰫻:n1ql,ncf :nim 󱊈:nqc :openscad 󰍔:pandoc 󰌇:pem :postscr 󰜆:prescribe :prolog 󱘻:prql 󰫽:pyrex 󰌠:python 󰫿:racc,rcs
