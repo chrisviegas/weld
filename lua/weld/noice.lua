@@ -148,6 +148,19 @@ local function show(name, lines, config, opts)
     views[name] = view
     vim.bo[view.buf].filetype = "weld_noice"
   end
+  if view.win then
+    if not vim.deep_equal(config, view.config) and config.relative then
+      api.nvim_win_set_config(view.win, config)
+    end
+  else
+    local win_config = vim.tbl_extend("force", { noautocmd = not opts.enter or nil }, config)
+    view.win = api.nvim_open_win(view.buf, opts.enter or false, win_config)
+    local wo = vim.tbl_extend("force", { wrap = false, foldenable = false, scrolloff = 0, sidescrolloff = 0 }, opts.wo)
+    for option, value in pairs(wo) do
+      api.nvim_set_option_value(option, value, { scope = "local", win = view.win })
+    end
+  end
+  -- After opening the window: Neovim draws it empty the other way round when `:q` asks to save
   view.lines = lines
   vim.bo[view.buf].modifiable = true
   api.nvim_buf_clear_namespace(view.buf, NS, 0, -1)
@@ -162,18 +175,6 @@ local function show(name, lines, config, opts)
   )
   vim.bo[view.buf].modifiable = false
   highlight(view.buf, NS, lines)
-  if view.win then
-    if not vim.deep_equal(config, view.config) and config.relative then
-      api.nvim_win_set_config(view.win, config)
-    end
-  else
-    local win_config = vim.tbl_extend("force", { noautocmd = not opts.enter or nil }, config)
-    view.win = api.nvim_open_win(view.buf, opts.enter or false, win_config)
-    local wo = vim.tbl_extend("force", { wrap = false, foldenable = false, scrolloff = 0, sidescrolloff = 0 }, opts.wo)
-    for option, value in pairs(wo) do
-      api.nvim_set_option_value(option, value, { scope = "local", win = view.win })
-    end
-  end
   view.config = config
   return view
 end

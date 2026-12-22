@@ -78,7 +78,7 @@ local FILETYPES = {
 󰒓:a2ps,cfengine,config,eterm,fvwm2m4,ldapconf,limits,mailcap,named,pamconf,rc,sensors,virata
 󰫮:aflex,amiga,antlr,autoit,ayacc 󰫯:bc,bindzone,bst :bicep 󰫰:ch,chatito,cl,cmod,cpon,csdl,cterm,cweb
 󰫱:dcd,deb822sources,dep3patch,desc,dtd 󰫲:edif,eviews 󰆼:esdl 󰫳:fgl,form,framescript,func 󰫴:gel,glsl,gp,gretl,group
-󰟓:gosum 󰫵:hamster,hastepreproc,hoon 󱡀:harpoon,weld_harpoon :hyprlang 󰫶:ist 󰫷:jal,jam,jargon
+󰟓:gosum 󰫵:hamster,hastepreproc,hoon 󱡀:harpoon :hyprlang 󰫶:ist 󰫷:jal,jam,jargon
 󰫹:lace,lifelines,lite,lnkmap,lout,lscript :llvm 󰫺:mermaid,mf,mgl,mib,modsim3,monk,mupad :minipick 󰫻:nroff
 󰫼:objdump,ondir :org 󰫾:qb64 󰫿:raml,rapid,rng,rpcgen,rpl 󱘗:ron
 󰬀:salt,shaderslang,sisu,slpreg,slrnsc,snobol4,soy,specman,sway,sysml 󰬁:tar,tli,trace32 󰢱:teal :tiasm 󰬂:upstart

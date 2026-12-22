@@ -305,6 +305,21 @@ check("confirm(), input() and :s///c wait for an answer", function()
   assert(line(1) == "1 two three four" and line(3) == "one (two) three", line(1) .. line(3))
 end)
 
+check("closing a changed file shows the question on the screen", function()
+  input("x:q<CR>")
+  wait("question", function()
+    return lua([[
+      return vim.iter(vim.fn.range(1, vim.o.lines)):any(function(row)
+        return vim.iter(vim.fn.range(1, vim.o.columns)):map(function(col)
+          return vim.fn.screenstring(row, col)
+        end):join(""):find("Save changes to", 1, true) ~= nil
+      end)
+    ]])
+  end)
+  input("c")
+  gone("weld_noice")
+end)
+
 check("input() in an <expr> mapping falls back to the native command line", function()
   lua([[vim.keymap.set("n", "gX", function() vim.g.answer = vim.fn.input("? ") return "x" end, { expr = true })]])
   input("gX")
