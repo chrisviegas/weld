@@ -485,13 +485,11 @@ mod tests {
     }
     #[test]
     fn friendly_snippets() {
-        let dir = PathBuf::from("/home/viegas/.local/share/nvim/lazy/friendly-snippets");
-        if dir.exists() {
-            let all = snippets_for_ft(&[dir], "rust");
-            assert!(
-                all.iter()
-                    .any(|e| e.source.contains("rust") && !e.body.is_empty())
-            );
-        }
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vendor/friendly-snippets"));
+        let all = snippets_for_ft(&[dir], "rust");
+        assert!(
+            all.iter()
+                .any(|e| e.source.contains("rust") && !e.body.is_empty())
+        );
     }
 }

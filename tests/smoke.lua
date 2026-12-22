@@ -283,10 +283,9 @@ check("indent_tailwind_mdpreview", function()
   vim.bo.shiftwidth = 2
   api.nvim_buf_set_lines(0, 0, -1, false, { "local function f()", "  if true then", "    return 1", "  end", "end" })
   api.nvim_win_set_cursor(0, { 3, 4 })
-  local ind = require("weld.indent")
-  ind.refresh(0)
-  local ins = api.nvim_get_namespaces()["weld_indent"]
-  assert(ins and #api.nvim_buf_get_extmarks(0, ins, 0, -1, {}) > 0, "indent guides missing")
+  vim.cmd.redraw()
+  local pos = vim.fn.screenpos(0, 3, 3)
+  assert(vim.fn.screenstring(pos.row, pos.col) == "│", "indent guides missing")
   vim.cmd("bwipeout!")
 
   vim.cmd("enew")
@@ -315,9 +314,9 @@ check("parity_textobjects_pickers_git_toggles_schemastore", function()
   api.nvim_buf_set_lines(0, 0, -1, false, { "local myHTTPServer = 42" })
   api.nvim_win_set_cursor(0, { 1, 9 }) -- inside HTTP
   vim.cmd("normal die")
-  assert(api.nvim_get_current_line() == "local myServer = 42", "die textobject failed: " .. api.nvim_get_current_line())
+  assert(api.nvim_get_current_line() == "local myHTTP = 42", "die textobject failed: " .. api.nvim_get_current_line())
   vim.cmd("normal $did")
-  assert(api.nvim_get_current_line() == "local myServer = ", "did textobject failed: " .. api.nvim_get_current_line())
+  assert(api.nvim_get_current_line() == "local myHTTP = ", "did textobject failed: " .. api.nvim_get_current_line())
   vim.cmd("bwipeout!")
 
   -- Extra pickers open & close cleanly

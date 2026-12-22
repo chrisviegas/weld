@@ -186,6 +186,7 @@ check("slow operators go through the popup", function()
   wait("operator popup", function()
     return floats("weld_whichkey"):find("Next word", 1, true) ~= nil
   end)
+  vim.wait(400) -- `i` is a mapping and a group: only past 'timeoutlen' does it open the popup
   input("i")
   wait("inside popup", function()
     return floats("weld_whichkey"):find("inner word", 1, true) ~= nil

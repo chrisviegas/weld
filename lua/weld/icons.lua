@@ -144,40 +144,40 @@ local FILETYPES = {
 }
 
 local LSP_KINDS = {
-  Array = { "", "WeldIconCyan" },
-  Boolean = { "󰨙", "WeldIconYellow" },
-  Class = { "", "WeldIconYellow" },
-  Color = { "", "WeldIconMagenta" },
-  Constant = { "󰏿", "WeldIconYellow" },
-  Constructor = { "", "WeldIconYellow" },
-  Enum = { "", "WeldIconYellow" },
-  EnumMember = { "", "WeldIconCyan" },
-  Event = { "", "WeldIconYellow" },
-  Field = { "", "WeldIconAzure" },
-  File = { "", "WeldIconMuted" },
-  Folder = { "", "WeldIconBlue" },
-  Function = { "󰊕", "WeldIconBlue" },
-  Interface = { "", "WeldIconCyan" },
-  Key = { "", "WeldIconMagenta" },
-  Keyword = { "", "WeldIconMagenta" },
-  Method = { "󰊕", "WeldIconBlue" },
-  Module = { "", "WeldIconMagenta" },
-  Namespace = { "󰦮", "WeldIconMagenta" },
-  Null = { "", "WeldIconMuted" },
-  Number = { "󰎠", "WeldIconYellow" },
-  Object = { "", "WeldIconCyan" },
-  Operator = { "", "WeldIconCyan" },
-  Package = { "", "WeldIconYellow" },
-  Property = { "", "WeldIconAzure" },
-  Reference = { "", "WeldIconCyan" },
-  Snippet = { "󱄽", "WeldIconGreen" },
-  String = { "", "WeldIconGreen" },
-  Struct = { "󰆼", "WeldIconYellow" },
-  Text = { "", "WeldIconMuted" },
-  TypeParameter = { "", "WeldIconMagenta" },
-  Unit = { "", "WeldIconYellow" },
-  Value = { "", "WeldIconYellow" },
-  Variable = { "󰀫", "WeldIconAccent" },
+  Array = "",
+  Boolean = "󰨙",
+  Class = "",
+  Color = "",
+  Constant = "󰏿",
+  Constructor = "",
+  Enum = "",
+  EnumMember = "",
+  Event = "",
+  Field = "",
+  File = "",
+  Folder = "",
+  Function = "󰊕",
+  Interface = "",
+  Key = "",
+  Keyword = "",
+  Method = "󰊕",
+  Module = "",
+  Namespace = "󰦮",
+  Null = "",
+  Number = "󰎠",
+  Object = "",
+  Operator = "",
+  Package = "",
+  Property = "",
+  Reference = "",
+  Snippet = "󱄽",
+  String = "",
+  Struct = "󰆼",
+  Text = "",
+  TypeParameter = "",
+  Unit = "",
+  Value = "",
+  Variable = "󰀫",
 }
 
 local DEFAULT = { "\u{f0214}", "WeldIconGrey" }
@@ -254,8 +254,8 @@ function M.file(path, ft)
 end
 
 function M.lsp_kind(kind)
-  local icon = LSP_KINDS[kind] or { "\u{f078b}", "WeldIconRed" }
-  return icon[1], icon[2]
+  local hl = "BlinkCmpKind" .. (kind or "")
+  return LSP_KINDS[kind] or "\u{f078b}", vim.fn.hlexists(hl) == 1 and hl or "BlinkCmpKind"
 end
 
 function M.setup()

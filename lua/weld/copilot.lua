@@ -302,11 +302,11 @@ function M.setup()
     end,
   })
 
-  require("weld.toggles").toggle("<leader>ac", {
+  require("weld.toggles").new({
     name = "Copilot",
     get = M.is_enabled,
     set = function(on) return on and M.enable() or not on and M.disable() end,
-  })
+  }):map("<leader>ac")
   vim.keymap.set("i", "<C-CR>", function() require("weld.copilot.panel").open() end,
     { silent = true, desc = "[copilot] (panel) open" })
 

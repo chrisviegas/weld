@@ -497,7 +497,6 @@
   "cinscopedecls": "public,protected,private",
   "cinwords": "if,else,while,do,for,switch",
   "clipboard": "unnamedplus",
-  "cmdheight": "0",
   "cmdwinheight": "7",
   "colorcolumn": "80",
   "comments": ":---,:--",

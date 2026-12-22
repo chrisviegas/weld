@@ -20,6 +20,11 @@ local function eq(want, got, what)
 end
 
 local tests = {}
+local startup_error = vim.v.errmsg
+
+function tests.startup()
+  eq("", startup_error, "error while starting")
+end
 
 function tests.toggles()
   edit("a.txt", { "one", "two" })

@@ -2,6 +2,7 @@
 local M = {}
 local api, fn = vim.api, vim.fn
 local dirs
+local BUNDLED = fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h") .. "/vendor/friendly-snippets"
 
 function M.get_dirs()
   local result = {}
@@ -9,7 +10,7 @@ function M.get_dirs()
     fn.stdpath("config") .. "/snippets",
     fn.expand("~/.config/nvim/snippets"),
     fn.stdpath("data") .. "/weld/snippets",
-    fn.expand("~/.local/share/nvim/lazy/friendly-snippets"),
+    BUNDLED,
   }) do
     if fn.isdirectory(dir) == 1 and not vim.list_contains(result, dir) then
       result[#result + 1] = dir
