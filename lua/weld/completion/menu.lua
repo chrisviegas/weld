@@ -416,7 +416,9 @@ function M.show_docs(item)
   local detail = type(item.detail) == "string" and vim.split(item.detail, "[\r\n]+", { trimempty = true }) or {}
   local doc = item.documentation
   if type(doc) == "string" then doc = { kind = "plaintext", value = doc } end
-  local body = doc and vim.lsp.util.convert_input_to_markdown_lines(doc) or {}
+  -- as noice.nvim: Neovim's own conversion puts blank lines between the @param entries
+  local body = type(doc) == "table" and vim.split(doc.value or "", "\n") or {}
+  if type(doc) == "table" and doc.kind == "plaintext" and doc.value ~= "" then body = vim.list_extend(vim.list_extend({ "```" }, body), { "```" }) end
   if #body == 1 and body[1] == "" then body = {} end
   if #detail + #body == 0 then return M.close_docs() end
   if docs.item ~= item or not is_open(docs) then

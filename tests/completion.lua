@@ -100,7 +100,8 @@ local function run()
 
   typing("lua", "", "icomp{menu}")
   wait("documentation", [[vim.iter(vim.api.nvim_list_wins()):any(function(win)
-    return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), -2, -1, false)[1]:match("^docs of")
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
+    return vim.iter(lines):any(function(line) return line:match("^docs of") ~= nil end)
   end)]])
 
   -- Command line: nothing preselected, <Tab> inserts, options and Lua fields keep their prefix.
