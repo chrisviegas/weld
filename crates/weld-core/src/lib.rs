@@ -14,6 +14,7 @@ pub mod explorer;
 pub mod git;
 pub mod lint;
 pub mod markdown;
+pub mod picker;
 pub mod replace;
 pub mod snippets;
 pub mod store;
@@ -53,14 +54,6 @@ pub struct GrepMatch {
     /// 1-based exclusive UTF-8 byte column of the end of the match.
     pub end_column: usize,
     pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FilesResult {
-    pub root: String,
-    pub files: Vec<String>,
-    pub truncated: bool,
-    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -143,56 +136,6 @@ pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem
     scored
 }
 
-/// Walk `root` respecting `.gitignore` and return relative paths, aborting promptly when `cancel` is set.
-pub fn list_files(root: &Path, max_results: usize, cancel: &AtomicBool) -> Result<FilesResult, String> {
-    if !root.exists() {
-        return Err(format!("root path does not exist: {}", root.display()));
-    }
-
-    let mut files = Vec::new();
-    let mut truncated = false;
-    let mut cancelled = false;
-
-    let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .filter_entry(|entry| entry.file_name() != ".git")
-        .build();
-
-    for entry in walker {
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-            break;
-        }
-        let Ok(entry) = entry else { continue };
-        let Some(ft) = entry.file_type() else { continue };
-        if !ft.is_file() {
-            continue;
-        }
-        let rel = entry
-            .path()
-            .strip_prefix(root)
-            .unwrap_or(entry.path())
-            .to_string_lossy()
-            .into_owned();
-        files.push(rel);
-        if max_results > 0 && files.len() >= max_results {
-            truncated = true;
-            break;
-        }
-    }
-
-    files.sort();
-    Ok(FilesResult {
-        root: root.to_string_lossy().into_owned(),
-        files,
-        truncated,
-        cancelled,
-    })
-}
-
 /// Regex grep across `.gitignore`-filtered files under `root`, with cooperative cancellation.
 pub fn grep_files(
     root: &Path,
@@ -228,8 +171,7 @@ pub fn grep_files(
     let mut cancelled = false;
 
     let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .git_ignore(true)
+                .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
         .filter_entry(|entry| entry.file_name() != ".git")
@@ -326,16 +268,12 @@ mod tests {
     }
 
     #[test]
-    fn list_files_and_grep_work_and_respect_cancel() {
+    fn grep_works_and_respects_cancel() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("alpha.rs"), "fn Hello_Weld() {}\n").unwrap();
         fs::write(dir.path().join("beta.txt"), "nothing here\n").unwrap();
 
         let cancel = AtomicBool::new(false);
-        let listed = list_files(dir.path(), 100, &cancel).unwrap();
-        assert_eq!(listed.files, vec!["alpha.rs", "beta.txt"]);
-        assert!(!listed.cancelled);
-
         // Smart-case regex match finds exact 1-based byte columns even when case differs.
         let found = grep_files(dir.path(), "hello_[a-z]+", 100, &cancel).unwrap();
         assert_eq!(found.matches.len(), 1);
@@ -345,7 +283,7 @@ mod tests {
         assert_eq!(found.matches[0].end_column, 14);
 
         cancel.store(true, Ordering::Relaxed);
-        let cancelled = list_files(dir.path(), 100, &cancel).unwrap();
+        let cancelled = grep_files(dir.path(), "hello", 100, &cancel).unwrap();
         assert!(cancelled.cancelled);
     }
 }

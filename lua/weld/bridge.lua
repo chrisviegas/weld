@@ -24,7 +24,9 @@ local function drain_batch()
     remaining = more
     for _, ev in ipairs(events) do
       local cb = callbacks[ev.id]
-      callbacks[ev.id] = nil
+      if not ev.progress then
+        callbacks[ev.id] = nil
+      end
       if cb then
         local ok, err = pcall(cb, ev)
         if not ok then
@@ -102,8 +104,10 @@ local function safe_submit(fn, cb, ...)
   return id_or_err
 end
 
-function M.submit_files(root, max_results, cb)
-  return safe_submit(function(mod, r, m) return mod.submit_files(r, m) end, cb, root, max_results)
+-- `method` is a job of the picker corpus: submit_files, submit_grep or submit_match.
+-- `cb` runs on every progress event (`ev.progress`) and once more when the job ends.
+function M.submit_picker(corpus, method, opts, cb)
+  return safe_submit(function() return corpus[method](corpus, opts) end, cb)
 end
 
 function M.submit_grep(root, pattern, max_results, cb)

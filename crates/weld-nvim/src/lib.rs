@@ -1,3 +1,5 @@
+mod picker;
+
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::panic::{self, AssertUnwindSafe};
@@ -12,9 +14,9 @@ use mlua::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::{read, write};
 use weld_core::{
-    FilesResult, GitStatusMap, GrepResult, LintRequest, LintResult, ReplaceApplyResult,
+    GitStatusMap, GrepResult, LintRequest, LintResult, ReplaceApplyResult,
     ReplaceOptions, ReplacePreviewResult, VERSION, apply_replace, fuzzy_rank, git_branch,
-    git_status_tree, grep_files, list_dir, list_files, load_theme, preview_replace, read_optional,
+    git_status_tree, grep_files, list_dir, load_theme, preview_replace, read_optional,
     run_lint, scan_todos, write_atomic,
 };
 
@@ -23,10 +25,6 @@ const EVENT_QUEUE_CAP: usize = 256;
 const WORKER_THREADS: usize = 4;
 
 enum JobKind {
-    ListFiles {
-        root: PathBuf,
-        max_results: usize,
-    },
     Grep {
         root: PathBuf,
         pattern: String,
@@ -38,6 +36,7 @@ enum JobKind {
         root: PathBuf,
     },
     Lint(LintRequest),
+    Picker(picker::Task),
 }
 
 struct Job {
@@ -47,12 +46,15 @@ struct Job {
 }
 
 enum EventPayload {
-    Files(FilesResult),
     Grep(GrepResult),
     ReplacePreview(ReplacePreviewResult),
     ReplaceApply(ReplaceApplyResult),
     GitStatusTree(GitStatusMap),
     Lint(LintResult),
+    /// Picker progress (`done = false`) or completion.
+    Picker {
+        done: bool,
+    },
     Error(String),
 }
 
@@ -107,12 +109,6 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
                         let job_id = job.id;
                         let cancel = Arc::clone(&job.cancel);
                         let outcome = panic::catch_unwind(AssertUnwindSafe(|| match job.kind {
-                            JobKind::ListFiles { root, max_results } => {
-                                match list_files(&root, max_results, &cancel) {
-                                    Ok(r) => EventPayload::Files(r),
-                                    Err(e) => EventPayload::Error(e),
-                                }
-                            }
                             JobKind::Grep {
                                 root,
                                 pattern,
@@ -136,6 +132,19 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
                                 Ok(r) => EventPayload::Lint(r),
                                 Err(e) => EventPayload::Error(e),
                             },
+                            JobKind::Picker(task) => {
+                                // Progress may be dropped when the queue is full: `done` never is.
+                                let progress = || {
+                                    let payload = EventPayload::Picker { done: false };
+                                    if tx.try_send(JobEvent { id: job_id, payload }).is_ok() {
+                                        signal_eventfd(&efd_clone);
+                                    }
+                                };
+                                match task.run(&cancel, &progress) {
+                                    Ok(()) => EventPayload::Picker { done: true },
+                                    Err(e) => EventPayload::Error(e),
+                                }
+                            }
                         }));
 
                         if let Ok(mut map) = active_clone.lock() {
@@ -235,14 +244,6 @@ fn event_to_lua(lua: &Lua, ev: JobEvent) -> LuaResult<LuaTable> {
     let tbl = lua.create_table()?;
     tbl.set("id", ev.id)?;
     match ev.payload {
-        EventPayload::Files(res) => {
-            tbl.set("kind", "files")?;
-            tbl.set("ok", true)?;
-            tbl.set("root", res.root)?;
-            tbl.set("files", res.files)?;
-            tbl.set("truncated", res.truncated)?;
-            tbl.set("cancelled", res.cancelled)?;
-        }
         EventPayload::Grep(res) => {
             tbl.set("kind", "grep")?;
             tbl.set("ok", true)?;
@@ -323,6 +324,11 @@ fn event_to_lua(lua: &Lua, ev: JobEvent) -> LuaResult<LuaTable> {
                 diags.raw_set(i + 1, row)?;
             }
             tbl.set("diagnostics", diags)?;
+        }
+        EventPayload::Picker { done } => {
+            tbl.set("kind", "picker")?;
+            tbl.set("ok", true)?;
+            tbl.set("progress", !done)?;
         }
         EventPayload::Error(msg) => {
             tbl.set("kind", "error")?;
@@ -424,17 +430,7 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
             })?,
         )?;
 
-        exports.set(
-            "submit_files",
-            lua.create_function(|_, (root, max_results): (String, Option<usize>)| {
-                guard_lua(|| {
-                    submit_job(JobKind::ListFiles {
-                        root: PathBuf::from(root),
-                        max_results: max_results.unwrap_or(50_000),
-                    })
-                })
-            })?,
-        )?;
+        picker::export(lua, &exports)?;
 
         exports.set(
             "submit_grep",
