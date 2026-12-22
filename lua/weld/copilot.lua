@@ -1,15 +1,10 @@
--- Native GitHub Copilot integration built on Neovim 0.12 `vim.lsp.inline_completion`.
--- Preserves user muscle memory from `~/.config/nvim/lua/plugins/copilot.lua`:
---   - OFF by default on every Neovim start (`vim.g.copilot_on = false`), zero requests until toggled.
---   - `<leader>ac` toggles Copilot ON/OFF.
---   - `<Tab>` accepts inline completion (coordinating with pumvisible and `vim.snippet`).
---   - `<C-Right>` accepts the next word of the inline completion.
---   - `<M-]>` / `<M-[>` cycles next / previous suggestion.
---   - `<C-]>` dismisses the current suggestion.
+-- Derived from copilot.lua (MIT, Zach Birenbaum)
+-- GitHub Copilot over Neovim's native `vim.lsp.inline_completion`, configured like
+-- `~/.config/nvim/lua/plugins/copilot.lua`: OFF on every start, no request until `<leader>ac`.
 
 local M = {}
 
-local function resolve_binary()
+function M.binary()
   local cfg = vim.lsp.config["copilot"]
   if cfg and type(cfg.cmd) == "table" and type(cfg.cmd[1]) == "string" then
     return cfg.cmd[1]
@@ -21,79 +16,205 @@ function M.is_enabled()
   return vim.g.copilot_on == true
 end
 
-function M.binary()
-  return resolve_binary()
+-- The native engine (`vim.lsp.inline_completion`) shows, requests and applies suggestions; these
+-- helpers give it copilot.lua's behaviour where the two differ.
+local DEBOUNCE = 75
+
+local function completion_open()
+  local completion = package.loaded["weld.completion"]
+  return vim.fn.pumvisible() == 1 or (completion and completion.is_open()) or false
 end
 
-local function lcp_len(a, b)
-  local i, la, lb = 1, #a, #b
-  while i <= la and i <= lb and a:sub(i, i) == b:sub(i, i) do
-    i = i + 1
-  end
-  return i - 1
+local function completor()
+  return require("vim.lsp._capability").all.inline_completion.active[vim.api.nvim_get_current_buf()]
 end
 
---- Compute a modified inline-completion item containing only the next word after the cursor.
----@param item vim.lsp.inline_completion.Item
----@return vim.lsp.inline_completion.Item?
-local function slice_next_word(item)
-  if not item or type(item.insert_text) ~= "string" then
-    return item
+--- Fit the current suggestion to what was typed since it arrived, dropping it when it no longer
+--- continues the line. `tail` is how much text after the suggestion start it does not replace.
+local function sync(self)
+  local item = self.current
+  if not item then return false end
+  if type(item.insert_text) ~= "string" or not item.range then return true end
+  local srow, scol, erow, ecol = item.range:to_extmark()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  local typed = line:sub(scol + 1, col)
+  item.typed = item.typed or typed
+  item.tail = item.tail or (self.line_len or #line) - ecol
+  if srow ~= row - 1 or col < scol
+    or (typed ~= item.typed and not vim.startswith(item.insert_text, typed))
+  then
+    self:hide()
+    self.current = nil
+    return false
+  end
+  if erow == srow and #line - item.tail ~= ecol then
+    item.range = vim.range.lsp(self.bufnr, {
+      start = { line = srow, character = scol },
+      ["end"] = { line = srow, character = math.max(col, #line - item.tail) },
+    }, "utf-8")
+  end
+  return true
+end
+
+local function patch_engine()
+  require("vim.lsp.inline_completion")
+  local engine = require("vim.lsp._capability").all.inline_completion
+  local handler, show = engine.handler, engine.show
+
+  -- Inline text pushes what follows (diagnostics, the rest of the line) aside instead of covering it.
+  function engine:show(hint)
+    show(self, hint)
+    local ns = vim.api.nvim_create_namespace("nvim.lsp.inline_completion")
+    local id, row, col, mark = unpack(vim.api.nvim_buf_get_extmarks(self.bufnr, ns, 0, -1, { details = true })[1] or {})
+    local text = id and mark.virt_text[1][1]
+    if not text or text:find("%c") then return end
+    if not mark.virt_lines or #mark.virt_lines == 0 then
+      -- The end of the suggestion may already be there, like a closing bracket.
+      local after = vim.api.nvim_buf_get_lines(self.bufnr, row, row + 1, false)[1]:sub(col + 1)
+      while after ~= "" and text:sub(-1) == after:sub(-1) do text, after = text:sub(1, -2), after:sub(1, -2) end
+      mark.virt_text[1][1] = text
+    end
+    vim.api.nvim_buf_set_extmark(self.bufnr, ns, row, col, {
+      id = id, virt_text = mark.virt_text, virt_lines = mark.virt_lines, virt_text_pos = "inline", hl_mode = "combine",
+    })
   end
 
-  local text = item.insert_text
-  local bufnr = vim.api.nvim_get_current_buf()
-  local cursor = vim.api.nvim_win_get_cursor(0)
-  local cursor_row = cursor[1] - 1
-  local cursor_col = cursor[2]
-
-  local prefix_len = 0
-  if item.range then
-    local start_row, start_col = item.range:to_extmark()
-    local line_text = vim.api.nvim_buf_get_lines(bufnr, start_row, start_row + 1, false)[1] or ""
-    local first_line = text:match("^([^\n]*)") or text
-    prefix_len = lcp_len(line_text:sub(start_col + 1), first_line)
-    if start_row == cursor_row then
-      prefix_len = math.min(prefix_len, math.max(0, cursor_col - start_col))
+  -- Same as the native one plus the indentation settings, which the server otherwise takes as 4 spaces.
+  function engine:request(kind)
+    if vim.api.nvim_get_current_buf() ~= self.bufnr then return end
+    for client_id in pairs(self.client_state) do
+      local client = assert(vim.lsp.get_client_by_id(client_id))
+      local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+      params.context = { triggerKind = kind }
+      params.formattingOptions = { tabSize = vim.fn.shiftwidth(), insertSpaces = vim.bo.expandtab }
+      client:request("textDocument/inlineCompletion", params, function(...) self:handler(...) end, self.bufnr)
     end
   end
 
-  if prefix_len >= #text then
-    return nil
+  function engine:automatic_request()
+    if self.skip_move then
+      self.skip_move = nil
+      return
+    end
+    self.cycle = nil
+    if completion_open() then return self:abort() end
+    if sync(self) then self:show() end
+    self:reset_timer()
+    self.timer = vim.defer_fn(function()
+      self:request(vim.lsp.protocol.InlineCompletionTriggerKind.Automatic)
+    end, DEBOUNCE)
   end
 
-  local prefix = text:sub(1, prefix_len)
-  local rest = text:sub(prefix_len + 1)
-
-  -- Take next word (leading horizontal spaces + word, or newline + leading indent, or single punctuation run).
-  local chunk = rest:match("^[ \t]*[%w_]+")
-    or rest:match("^\r?\n[ \t]*")
-    or rest:match("^[ \t]*[^%s%w_]+")
-    or rest:match("^[ \t]+")
-    or rest:sub(1, 1)
-
-  if not chunk or chunk == "" then
-    return item
+  function engine:handler(err, result, ctx)
+    local count = self.cycle
+    local state = self.client_state[ctx.client_id]
+    if not state or vim.api.nvim_get_current_buf() ~= self.bufnr or completion_open()
+      or ctx.version ~= vim.lsp.util.buf_versions[self.bufnr]
+    then
+      return
+    end
+    self.line_len = #vim.api.nvim_get_current_line()
+    if not count or not self.current or not state.items then
+      handler(self, err, result, ctx)
+      if sync(self) then self:show() end
+      return
+    end
+    -- Answer to a cycling request: add what is new, then move.
+    self.cycle = nil
+    local seen = {}
+    for _, item in ipairs(state.items) do seen[item.insertText] = true end
+    for _, item in ipairs(result and (result.items or result) or {}) do
+      if not seen[item.insertText] then
+        seen[item.insertText] = true
+        table.insert(state.items, item)
+      end
+    end
+    state.items.cycled = true
+    M.cycle(count)
   end
+end
 
-  -- Only adjust end_col of range to cursor when accepting partially, so text after cursor isn't wiped.
-  local new_item = vim.tbl_extend("force", {}, item)
-  new_item.insert_text = prefix .. chunk
-  new_item.command = nil
-  if item.range then
-    local start_row, start_col = item.range:to_extmark()
-    -- Build a replacement up to cursor position only, preserving rest of line if any.
-    local end_row, end_col = start_row, start_col + prefix_len
-    new_item.range = vim.range.lsp(bufnr, {
-      start = { line = start_row, character = start_col },
-      ["end"] = { line = end_row, character = end_col },
+--- Move between suggestions; the first move asks the server for the alternatives.
+function M.cycle(count)
+  local self = completor()
+  if not self then return end
+  local item = self.current
+  if not item or item.partial then
+    self:abort()
+    self.cycle = nil
+    return self:request(vim.lsp.protocol.InlineCompletionTriggerKind.Automatic)
+  end
+  local _, state = next(self.client_state)
+  if not state.items.cycled then
+    self.cycle = count
+    self:request(vim.lsp.protocol.InlineCompletionTriggerKind.Invoked)
+    return self:show(" (1/…)")
+  end
+  local total = self:count_items()
+  local index = (item._index - 1 + count) % total + 1
+  self:select(index)
+  if sync(self) then
+    self.current.hint = (" (%d/%d)"):format(index, total)
+    self:show(self.current.hint)
+  end
+end
+
+--- Accept the visible suggestion. Returns false when there is none.
+function M.accept()
+  local self = vim.g.copilot_on and completor()
+  if not self or not sync(self) then return false end
+  self.skip_move = true
+  return vim.lsp.inline_completion.get({
+    on_accept = function(item)
+      vim.cmd("let &undolevels = &undolevels") -- undo breakpoint
+      return item
+    end,
+  })
+end
+
+function M.accept_word()
+  local self = vim.g.copilot_on and completor()
+  if not self or not sync(self) then return false end
+  local item = self.current
+  if type(item.insert_text) ~= "string" or not item.range then return M.accept() end
+  local _, scol = item.range:to_extmark()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local rest = item.insert_text:sub(col - scol + 1)
+  local _, last = rest:find("%s*%p*[^%s%p]*%s*")
+  if last >= #rest then return M.accept() end
+  vim.schedule(function()
+    if self.current ~= item or vim.api.nvim_get_current_buf() ~= self.bufnr then return end
+    vim.cmd("let &undolevels = &undolevels")
+    local lines = vim.split(rest:sub(1, last), "\n", { plain = true })
+    self.skip_move = true
+    vim.api.nvim_buf_set_text(0, row - 1, col, row - 1, col, lines)
+    row, col = row + #lines - 1, (#lines == 1 and col or 0) + #lines[#lines]
+    vim.api.nvim_win_set_cursor(0, { row, col })
+    if #lines > 1 then
+      scol = 0
+      item.insert_text = lines[#lines] .. rest:sub(last + 1)
+    end
+    item.partial, item.typed = true, nil
+    item.range = vim.range.lsp(self.bufnr, {
+      start = { line = row - 1, character = scol },
+      ["end"] = { line = row - 1, character = math.max(col, #vim.api.nvim_get_current_line() - item.tail) },
     }, "utf-8")
-  end
-  return new_item
+    self:reset_timer()
+    self:show(item.hint)
+  end)
+  return true
+end
+
+function M.dismiss()
+  local self = vim.g.copilot_on and completor()
+  if not self or not self.current then return false end
+  self:abort()
+  return true
 end
 
 function M.enable()
-  local bin = resolve_binary()
+  local bin = M.binary()
   if vim.fn.executable(bin) ~= 1 then
     vim.notify(
       "Copilot binary not found (`"
@@ -107,10 +228,7 @@ function M.enable()
 
   vim.g.copilot_on = true
   vim.lsp.enable("copilot", true)
-  if vim.lsp.inline_completion then
-    vim.lsp.inline_completion.enable(true)
-  end
-  vim.notify("Copilot: ON", vim.log.levels.INFO, { title = "weld" })
+  vim.lsp.inline_completion.enable(true)
   vim.cmd.redrawstatus()
   return true
 end
@@ -123,9 +241,7 @@ end
 
 function M.disable()
   vim.g.copilot_on = false
-  if vim.lsp.inline_completion then
-    vim.lsp.inline_completion.enable(false)
-  end
+  vim.lsp.inline_completion.enable(false)
   local clients = vim.lsp.get_clients({ name = "copilot" })
   for _, client in ipairs(clients) do
     for buf in pairs(client.attached_buffers or {}) do M.clear_commands(buf) end
@@ -135,7 +251,6 @@ function M.disable()
   for _, client in ipairs(clients) do
     if not client.is_stopped or not client:is_stopped() then client:stop() end
   end
-  vim.notify("Copilot: OFF", vim.log.levels.INFO, { title = "weld" })
   vim.cmd.redrawstatus()
   return true
 end
@@ -147,113 +262,53 @@ function M.toggle()
   return M.enable()
 end
 
-function M.dismiss()
-  if not vim.lsp.inline_completion then
-    return false
-  end
-  return vim.lsp.inline_completion.get({
-    on_accept = function()
-      return nil
-    end,
-  })
-end
+local KEYS = {
+  { "<C-Right>", M.accept_word, "accept suggestion (word)" },
+  { "<C-]>", M.dismiss, "dismiss suggestion" },
+  { "<M-]>", function() M.cycle(1) return true end, "next suggestion" },
+  { "<M-[>", function() M.cycle(-1) return true end, "prev suggestion" },
+}
 
 function M.setup()
-  -- Always reset to OFF on Neovim start (matches user's copilot.lua config).
   vim.g.copilot_on = false
-  if vim.lsp.inline_completion then
-    vim.lsp.inline_completion.enable(false)
-  end
+  local ok, err = pcall(patch_engine) -- private API: never let it take the whole startup down
+  if not ok then vim.notify("Copilot: " .. tostring(err), vim.log.levels.WARN, { title = "weld" }) end
 
   local group = vim.api.nvim_create_augroup("weld_copilot", { clear = true })
-
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(args)
       local client = vim.lsp.get_client_by_id(args.data.client_id)
-      if not client or client.name ~= "copilot" then
-        return
-      end
-      if not vim.g.copilot_on then
-        pcall(function()
-          client:stop()
+      if not client or client.name ~= "copilot" then return end
+      if not vim.g.copilot_on then return client:stop() end
+      if not vim.bo[args.buf].buflisted then
+        return vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(args.buf) then vim.lsp.buf_detach_client(args.buf, client.id) end
         end)
-        return
       end
-      if
-        vim.lsp.inline_completion
-        and client:supports_method(vim.lsp.protocol.Methods.textDocument_inlineCompletion, args.buf)
-      then
-        vim.lsp.inline_completion.enable(true, { bufnr = args.buf })
+      -- `<Tab>` belongs to weld.completion, which tries snippet stops first.
+      for _, key in ipairs(KEYS) do
+        vim.keymap.set("i", key[1], function() return key[2]() and "" or key[1] end,
+          { buffer = args.buf, expr = true, silent = true, desc = "[copilot] " .. key[3] })
       end
     end,
   })
-
-  -- Hide inline suggestion while popup completion menu is visible.
-  vim.api.nvim_create_autocmd("CompleteChanged", {
+  vim.api.nvim_create_autocmd("LspDetach", {
     group = group,
-    callback = function()
-      if vim.g.copilot_on and vim.fn.pumvisible() == 1 then
-        M.dismiss()
-      end
+    callback = function(args)
+      local client = vim.lsp.get_client_by_id(args.data.client_id)
+      if not client or client.name ~= "copilot" then return end
+      for _, key in ipairs(KEYS) do pcall(vim.keymap.del, "i", key[1], { buffer = args.buf }) end
     end,
   })
 
-  -- Toggle keymap
-  vim.keymap.set("n", "<leader>ac", M.toggle, { desc = "Toggle Copilot" })
-
-  -- Insert-mode inline completion + snippet coordination
-  vim.keymap.set("i", "<Tab>", function()
-    if vim.fn.pumvisible() == 0 and vim.g.copilot_on and vim.lsp.inline_completion then
-      if vim.lsp.inline_completion.get() then
-        return ""
-      end
-    end
-    if vim.snippet and vim.snippet.active({ direction = 1 }) then
-      vim.schedule(function()
-        vim.snippet.jump(1)
-      end)
-      return ""
-    end
-    return "<Tab>"
-  end, { expr = true, silent = true, desc = "Accept Copilot / jump snippet / Tab" })
-
-  vim.keymap.set("i", "<S-Tab>", function()
-    if vim.snippet and vim.snippet.active({ direction = -1 }) then
-      vim.schedule(function()
-        vim.snippet.jump(-1)
-      end)
-      return ""
-    end
-    return "<S-Tab>"
-  end, { expr = true, silent = true, desc = "Jump snippet back / Shift-Tab" })
-
-  vim.keymap.set("i", "<C-Right>", function()
-    if vim.fn.pumvisible() == 0 and vim.g.copilot_on and vim.lsp.inline_completion then
-      if vim.lsp.inline_completion.get({ on_accept = slice_next_word }) then
-        return ""
-      end
-    end
-    return "<C-Right>"
-  end, { expr = true, silent = true, desc = "Copilot accept next word" })
-
-  vim.keymap.set("i", "<M-]>", function()
-    if vim.g.copilot_on and vim.lsp.inline_completion then
-      vim.lsp.inline_completion.select({ count = 1 })
-    end
-  end, { silent = true, desc = "Copilot next suggestion" })
-
-  vim.keymap.set("i", "<M-[>", function()
-    if vim.g.copilot_on and vim.lsp.inline_completion then
-      vim.lsp.inline_completion.select({ count = -1 })
-    end
-  end, { silent = true, desc = "Copilot prev suggestion" })
-
-  vim.keymap.set("i", "<C-]>", function()
-    if vim.g.copilot_on then
-      M.dismiss()
-    end
-  end, { silent = true, desc = "Copilot dismiss suggestion" })
+  require("weld.toggles").toggle("<leader>ac", {
+    name = "Copilot",
+    get = M.is_enabled,
+    set = function(on) return on and M.enable() or not on and M.disable() end,
+  })
+  vim.keymap.set("i", "<C-CR>", function() require("weld.copilot.panel").open() end,
+    { silent = true, desc = "[copilot] (panel) open" })
 
   -- Commands
   vim.api.nvim_create_user_command("WeldCopilotToggle", M.toggle, { desc = "Toggle GitHub Copilot" })
@@ -266,8 +321,8 @@ function M.setup()
         "Copilot: %s | clients=%d | bin=%s (executable=%d)",
         M.is_enabled() and "ON" or "OFF",
         #clients,
-        resolve_binary(),
-        vim.fn.executable(resolve_binary())
+        M.binary(),
+        vim.fn.executable(M.binary())
       ),
       vim.log.levels.INFO,
       { title = "weld" }

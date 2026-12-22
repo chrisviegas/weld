@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TrySendError};
 use mlua::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::{read, write};
+use weld_core::complete;
 use weld_core::{
     FilesResult, GitStatusMap, GrepResult, LintRequest, LintResult, ReplaceApplyResult,
     ReplaceOptions, ReplacePreviewResult, VERSION, apply_replace, fuzzy_rank, git_branch,
@@ -71,6 +72,76 @@ struct Runtime {
 }
 
 static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
+
+#[derive(Default)]
+struct CompletionState {
+    lists: HashMap<String, Vec<complete::CompletionEntry>>,
+    frecency: Option<complete::Frecency>,
+}
+
+static COMPLETION: Mutex<Option<CompletionState>> = Mutex::new(None);
+
+fn with_completion<R>(f: impl FnOnce(&mut CompletionState) -> R) -> R {
+    // A panic while ranking leaves only cached lists behind, so a poisoned lock is still usable.
+    let mut state = COMPLETION.lock().unwrap_or_else(|e| e.into_inner());
+    f(state.get_or_insert_default())
+}
+
+/// Item fields as Lua strings. Pushing a `&str` key is a protected call, which dominates with
+/// thousands of items.
+struct ItemKeys([LuaString; 9]);
+
+impl ItemKeys {
+    fn new(lua: &Lua) -> LuaResult<Self> {
+        let key = |name| lua.create_string(name);
+        Ok(Self([
+            key("label")?,
+            key("filterText")?,
+            key("sortText")?,
+            key("insertText")?,
+            key("textEdit")?,
+            key("newText")?,
+            key("kind")?,
+            key("score_offset")?,
+            key("source")?,
+        ]))
+    }
+
+    fn entry(&self, item: &LuaTable) -> complete::CompletionEntry {
+        let [
+            label,
+            filter,
+            sort,
+            insert,
+            edit,
+            new_text,
+            kind,
+            offset,
+            source,
+        ] = &self.0;
+        // Servers send `null` and the odd invalid UTF-8.
+        let text = |table: &LuaTable, key: &LuaString| match table.raw_get::<Option<String>>(key) {
+            Ok(value) => value,
+            Err(_) => table
+                .raw_get::<LuaString>(key)
+                .ok()
+                .map(|s| s.to_string_lossy()),
+        };
+        let number = |key: &LuaString| item.raw_get::<Option<i32>>(key).ok().flatten().unwrap_or(0);
+        let edit = item.raw_get::<Option<LuaTable>>(edit).ok().flatten();
+        complete::CompletionEntry {
+            label: text(item, label).unwrap_or_default(),
+            filter_text: text(item, filter),
+            sort_text: text(item, sort),
+            insert_text: edit
+                .and_then(|edit| text(&edit, new_text))
+                .or_else(|| text(item, insert)),
+            kind: number(kind) as u32,
+            score_offset: number(offset),
+            source: text(item, source).unwrap_or_default(),
+        }
+    }
+}
 
 fn signal_eventfd(fd: &OwnedFd) {
     let val = 1u64.to_ne_bytes();
@@ -384,6 +455,18 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
             })?,
         )?;
         exports.set(
+            "snippets_preload",
+            lua.create_function(|_, dirs: Vec<String>| {
+                guard_lua(|| {
+                    let dirs: Vec<_> = dirs.into_iter().map(PathBuf::from).collect();
+                    std::thread::spawn(move || {
+                        let _ = panic::catch_unwind(|| weld_core::snippets_for_ft(&dirs, "all"));
+                    });
+                    Ok(())
+                })
+            })?,
+        )?;
+        exports.set(
             "query_snippets",
             lua.create_function(
                 |lua, (dirs, ft, prefix, limit): (Vec<String>, String, String, Option<usize>)| {
@@ -647,6 +730,134 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
                     write_atomic(std::path::Path::new(&path), &content)
                         .map_err(LuaError::runtime)?;
                     Ok(true)
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_set",
+            lua.create_function(|lua, (id, items): (String, LuaTable)| {
+                guard_lua(|| {
+                    let keys = ItemKeys::new(lua)?;
+                    let entries = items
+                        .sequence_values::<LuaTable>()
+                        .map(|item| item.map(|item| keys.entry(&item)))
+                        .collect::<LuaResult<Vec<_>>>()?;
+                    with_completion(|state| state.lists.insert(id, entries));
+                    Ok(())
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_rank",
+            lua.create_function(
+                |lua,
+                 (line, col, ids, nearby, limit): (
+                    LuaString,
+                    usize,
+                    Vec<String>,
+                    LuaString,
+                    usize,
+                )| {
+                    guard_lua(|| {
+                        let found = with_completion(|state| {
+                            let lists: Vec<&[complete::CompletionEntry]> = ids
+                                .iter()
+                                .map(|id| state.lists.get(id).map_or(&[][..], Vec::as_slice))
+                                .collect();
+                            complete::rank(
+                                &lists,
+                                &line.to_string_lossy(),
+                                col,
+                                &nearby.to_string_lossy(),
+                                state.frecency.as_ref(),
+                            )
+                        });
+                        let out = lua.create_table_with_capacity(found.len().min(limit), 0)?;
+                        for (i, m) in found.into_iter().take(limit).enumerate() {
+                            let row = lua.create_table()?;
+                            row.raw_set(1, m.list + 1)?;
+                            row.raw_set(2, m.index + 1)?;
+                            row.raw_set(3, m.score)?;
+                            row.raw_set(4, m.exact)?;
+                            out.raw_set(i + 1, row)?;
+                        }
+                        Ok(out)
+                    })
+                },
+            )?,
+        )?;
+
+        exports.set(
+            "complete_offsets",
+            lua.create_function(|_, (line, col, label): (LuaString, usize, LuaString)| {
+                guard_lua(|| {
+                    Ok(complete::matched_offsets(
+                        &line.to_string_lossy(),
+                        col,
+                        &label.to_string_lossy(),
+                    ))
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_keyword",
+            lua.create_function(|_, (line, col): (LuaString, usize)| {
+                guard_lua(|| Ok(complete::keyword_range(&line.to_string_lossy(), col)))
+            })?,
+        )?;
+
+        exports.set(
+            "complete_edit_range",
+            lua.create_function(|lua, (item, line, col): (LuaTable, LuaString, usize)| {
+                guard_lua(|| {
+                    let entry = ItemKeys::new(lua)?.entry(&item);
+                    Ok(complete::edit_range(&entry, &line.to_string_lossy(), col))
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_words",
+            lua.create_function(|_, text: LuaString| {
+                guard_lua(|| {
+                    let text = text.to_string_lossy();
+                    Ok(complete::words(&text)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>())
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_frecency",
+            lua.create_function(|_, path: String| {
+                guard_lua(|| {
+                    let loaded = complete::Frecency::load(std::path::Path::new(&path));
+                    with_completion(|state| state.frecency = Some(loaded));
+                    Ok(())
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "complete_access",
+            lua.create_function(|lua, (path, item): (String, LuaTable)| {
+                guard_lua(|| {
+                    let entry = ItemKeys::new(lua)?.entry(&item);
+                    // The write is synced to disk; keep that off the main loop.
+                    thread::spawn(move || {
+                        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                            let mut frecency =
+                                complete::Frecency::load(std::path::Path::new(&path));
+                            let _ = frecency.access(&entry);
+                            with_completion(|state| state.frecency = Some(frecency));
+                        }));
+                    });
+                    Ok(())
                 })
             })?,
         )?;

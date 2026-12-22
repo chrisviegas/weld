@@ -1,3 +1,4 @@
+-- Snippet variables derived from blink.cmp (MIT, Liam Dyer); expansion from LazyVim (Apache-2.0, Folke Lemaitre)
 local M = {}
 local api, fn = vim.api, vim.fn
 local dirs
@@ -17,81 +18,150 @@ function M.get_dirs()
   return result
 end
 
-local fallback = {
-  lua = {
-    { prefix = "fn", body = "function ${1:name}($2)\n\t$0\nend", description = "Function", source = "weld" },
-    { prefix = "pr", body = "print($1)$0", description = "Print", source = "weld" },
-  },
-  python = {
-    { prefix = "def", body = "def ${1:name}($2):\n\t$0", description = "Function", source = "weld" },
-  },
-}
+local declared
 
-local function native(method, ...)
-  local ok, bridge = pcall(require, "weld.bridge")
-  if ok and bridge[method] then
-    local success, entries = pcall(bridge[method], M.get_dirs(), ...)
-    if success and type(entries) == "table" then return entries end
+--- Files each filetype declares: { [filetype] = { [path] = true } }.
+local function snippet_files()
+  if declared then return declared end
+  declared = {}
+  local function add(language, path)
+    declared[language] = declared[language] or {}
+    declared[language][vim.fs.normalize(path)] = true
   end
+  for _, dir in ipairs(M.get_dirs()) do
+    local ok, package = pcall(function()
+      return vim.json.decode(table.concat(fn.readfile(dir .. "/package.json"), "\n"))
+    end)
+    if ok then
+      for _, item in ipairs(vim.tbl_get(package, "contributes", "snippets") or {}) do
+        for _, language in ipairs(type(item.language) == "table" and item.language or { item.language }) do
+          add(language, dir .. "/" .. item.path)
+        end
+      end
+    else
+      for name in vim.fs.dir(dir) do add(fn.fnamemodify(name, ":r"), dir .. "/" .. name) end
+    end
+  end
+  return declared
 end
 
+local lists = {}
+
+--- Snippets declared for the filetype and for all of them.
 function M.list(ft)
   ft = ft or vim.bo.filetype
-  return native("snippets_for_ft", ft) or vim.deepcopy(fallback[ft] or {})
-end
-
-function M.query(ft, prefix, limit)
-  ft, prefix, limit = ft or vim.bo.filetype, prefix or "", limit or 100
-  local result = native("query_snippets", ft, prefix, limit)
-  if result then return result end
-  result = {}
-  for _, entry in ipairs(M.list(ft)) do
-    if #result >= limit then break end
-    if vim.startswith(entry.prefix, prefix) then result[#result + 1] = entry end
+  if lists[ft] then return lists[ft] end
+  local entries = require("weld.bridge").snippets_for_ft(M.get_dirs(), ft)
+  local files = snippet_files()
+  -- The catalog also returns related languages and built-ins, which only make sense without any collection.
+  if next(files) then
+    local own, all = files[ft] or {}, files.all or {}
+    local shared, specific = {}, {}
+    for _, entry in ipairs(entries) do
+      local path = vim.fs.normalize(entry.source)
+      if all[path] then shared[#shared + 1] = entry elseif own[path] then specific[#specific + 1] = entry end
+    end
+    entries = vim.list_extend(shared, specific)
   end
-  return result
+  lists[ft] = entries
+  return entries
 end
 
-function M.expand(entry)
-  local body = type(entry) == "table" and entry.body or entry
+local function workspace_file()
+  local path = api.nvim_buf_get_name(0)
+  for _, dir in ipairs(vim.lsp.buf.list_workspace_folders()) do
+    if vim.startswith(path, dir) then return dir, path:sub(#dir + 2) end
+  end
+  return fn.expand("%:p:h"), fn.expand("%:p:t")
+end
+
+local function comment(part)
+  local before, after = vim.bo.commentstring:match("^(.-)%%s(.*)$")
+  before, after = vim.trim(before or ""), vim.trim(after or "")
+  if part == 1 then return (before ~= "" and after == "") and before or "//" end
+  if after == "" then return part == 2 and "/*" or "*/" end
+  return part == 2 and before or after
+end
+
+local function random(format, limit)
+  return format:format(math.random(limit))
+end
+
+-- vim.snippet resolves the remaining TM_* ones, which depend on the line, when it expands.
+local VARIABLES = {
+  CLIPBOARD = function() return fn.getreg(vim.v.register) end,
+  RELATIVE_FILEPATH = function() return select(2, workspace_file()) end,
+  WORKSPACE_FOLDER = function() return (workspace_file()) end,
+  WORKSPACE_NAME = function() return (workspace_file()):match("[^/]*$") end,
+  CURRENT_SECONDS_UNIX = function() return tostring(os.time()) end,
+  CURRENT_TIMEZONE_OFFSET = function() return (os.date("%z"):gsub("(%d%d)$", ":%1")) end,
+  RANDOM = function() return random("%06d", 999999) end,
+  RANDOM_HEX = function() return random("%06x", 16777215) end,
+  UUID = function()
+    return (("xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx"):gsub("[xy]", function(c)
+      return ("%x"):format(c == "x" and math.random(0, 15) or math.random(8, 11))
+    end))
+  end,
+  LINE_COMMENT = function() return comment(1) end,
+  BLOCK_COMMENT_START = function() return comment(2) end,
+  BLOCK_COMMENT_END = function() return comment(3) end,
+}
+for name, format in pairs({
+  YEAR = "%Y", YEAR_SHORT = "%y", MONTH = "%m", MONTH_NAME = "%B", MONTH_NAME_SHORT = "%b", DATE = "%d",
+  DAY_NAME = "%A", DAY_NAME_SHORT = "%a", HOUR = "%H", MINUTE = "%M", SECOND = "%S",
+}) do
+  VARIABLES["CURRENT_" .. name] = function() return os.date(format) end
+end
+for name, format in pairs({
+  FILENAME = "%:t", FILENAME_BASE = "%:t:r", DIRECTORY = "%:p:h", FILEPATH = "%:p",
+}) do
+  VARIABLES["TM_" .. name] = function() return fn.expand(format) end
+end
+VARIABLES.TM_SELECTED_TEXT = function() return fn.trim(fn.getreg(vim.v.register), "\n", 2) end
+
+--- Fill in the variables of a snippet body.
+function M.variables(body)
+  if not body:find("%$[{%u]") then return body end
+  local function value(name)
+    local get = VARIABLES[name]
+    return get and (get():gsub("[\\$}]", "\\%0"))
+  end
+  return (body:gsub("%${([%u_]+)}", value):gsub("%$([%u_]+)", value))
+end
+
+--- Text of a snippet, also when placeholders nest in ways the native parser rejects.
+local function placeholders(snippet, replace)
+  return (snippet:gsub("%$%b{}", function(text)
+    local index, default = text:match("^%${(%d+):(.+)}$")
+    return index and replace(index, default) or text
+  end))
+end
+
+local function preview(snippet)
+  local ok, parsed = pcall(vim.lsp._snippet_grammar.parse, snippet)
+  if ok then return tostring(parsed) end
+  return (placeholders(snippet, function(_, default) return preview(default) end):gsub("%$0", ""))
+end
+
+local function flatten(snippet)
+  local texts = {}
+  return placeholders(snippet, function(index, default)
+    texts[index] = texts[index] or preview(default)
+    return ("${%s:%s}"):format(index, texts[index])
+  end)
+end
+
+function M.expand(body)
+  -- vim.snippet does not nest sessions: keep jumping through the outer one.
+  local session = vim.snippet.active() and vim.snippet._session or nil
   local ok, err = pcall(vim.snippet.expand, body)
-  if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
-  return ok
-end
-
-local function prefix_at_cursor()
-  return fn.matchstr(api.nvim_get_current_line():sub(1, fn.col(".") - 1), [[\k*$]])
-end
-
-local function replace(entry)
-  local row, col = unpack(api.nvim_win_get_cursor(0))
-  local start = col - #entry.prefix
-  if start < 0 or api.nvim_get_current_line():sub(start + 1, col) ~= entry.prefix then return false end
-  api.nvim_buf_set_text(0, row - 1, start, row - 1, col, { "" })
-  api.nvim_win_set_cursor(0, { row, start })
-  if M.expand(entry) then return true end
-  api.nvim_buf_set_text(0, row - 1, start, row - 1, start, { entry.prefix })
-  api.nvim_win_set_cursor(0, { row, col })
-  return false
-end
-
-local function complete(exact_only)
-  local prefix = prefix_at_cursor()
-  if exact_only and prefix == "" then return false end
-  local items = {}
-  for _, entry in ipairs(M.query(vim.bo.filetype, prefix)) do
-    if prefix ~= "" and entry.prefix == prefix then return replace(entry) end
-    items[#items + 1] = {
-      word = entry.prefix, menu = entry.description, info = entry.body, dup = 1,
-      kind = " Snippet", kind_hlgroup = "WeldIconGreen", user_data = { weld_snippet = entry },
-    }
+  if not ok then
+    ok = pcall(vim.snippet.expand, flatten(body))
+    local message = ok and "Failed to parse snippet,\nbut was able to fix it automatically." or "Failed to parse snippet.\n" .. tostring(err)
+    vim.notify(message .. "\n" .. body, ok and vim.log.levels.WARN or vim.log.levels.ERROR, { title = "vim.snippet" })
   end
-  if not exact_only and #items > 0 then fn.complete(fn.col(".") - #prefix, items) end
-  return false
-end
-
-function M.try_expand_at_cursor()
-  return complete(true)
+  if session then vim.snippet._session = session end
+  return ok
 end
 
 function M.pick()
@@ -100,7 +170,7 @@ function M.pick()
   for _, entry in ipairs(M.list(ft)) do
     local text = entry.prefix .. "  " .. (entry.description or "")
     items[#items + 1] = {
-      text = text, display = " " .. text, entry = entry,
+      text = text, display = " " .. text, entry = entry,
       preview_lines = vim.split(entry.body, "\n", { plain = true }),
       preview_title = entry.prefix, preview_ft = ft,
     }
@@ -110,7 +180,7 @@ function M.pick()
     on_open = function(session) session:set_items(items) end,
     on_confirm = function(item)
       vim.schedule(function()
-        if api.nvim_get_current_buf() == buf then M.expand(item.entry) end
+        if api.nvim_get_current_buf() == buf then M.expand(M.variables(item.entry.body)) end
       end)
     end,
   })
@@ -120,28 +190,6 @@ function M.setup(opts)
   dirs = opts and opts.dirs
   api.nvim_create_user_command("WeldSnippets", M.pick, {})
   vim.keymap.set("n", "<leader>sP", M.pick, { desc = "Snippets" })
-  vim.keymap.set("i", "<C-x><C-s>", function() complete(false) end, { desc = "Complete snippet" })
-  api.nvim_create_autocmd("CompleteDone", {
-    group = api.nvim_create_augroup("WeldSnippets", { clear = true }),
-    callback = function()
-      local data = vim.v.completed_item.user_data
-      if vim.v.event.reason == "accept" and type(data) == "table" and data.weld_snippet then
-        replace(data.weld_snippet)
-      end
-    end,
-  })
-  -- Copilot already implements both insert-mode jumps and inline acceptance.
-  for key, direction in pairs({ ["<Tab>"] = 1, ["<S-Tab>"] = -1 }) do
-    local function jump()
-      if vim.snippet.active({ direction = direction }) then
-        return ("<Cmd>lua vim.snippet.jump(%d)<CR>"):format(direction)
-      end
-      return key
-    end
-    local options = { expr = true, silent = true, desc = "Jump snippet tabstop" }
-    vim.keymap.set("s", key, jump, options)
-    if vim.tbl_isempty(fn.maparg(key, "i", false, true)) then vim.keymap.set("i", key, jump, options) end
-  end
 end
 
 return M

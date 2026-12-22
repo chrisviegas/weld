@@ -196,4 +196,12 @@ function M.query_snippets(search_dirs, filetype, prefix, limit)
   return native.load().query_snippets(search_dirs, filetype, prefix, limit)
 end
 
+-- Completion engine: complete_{set,rank,offsets,keyword,edit_range,words,frecency,access}.
+for _, name in ipairs({ "set", "rank", "offsets", "keyword", "edit_range", "words", "frecency", "access" }) do
+  local export = "complete_" .. name
+  M[export] = function(...)
+    return native.load()[export](...)
+  end
+end
+
 return M
