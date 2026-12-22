@@ -37,7 +37,12 @@ local function render(s)
   s.tick = api.nvim_buf_get_changedtick(buf)
   s.lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   local text = table.concat(s.lines, "\n")
-  if vim.bo[buf].endofline and text ~= "" then
+  -- The buffer API returns { "" } for both an empty file and one blank line.
+  if text == "" and vim.bo[buf].endofline then
+    local stat = not vim.bo[buf].modified and vim.uv.fs_stat(s.name)
+    local bytes = stat and stat.size or api.nvim_buf_call(buf, function() return vim.fn.wordcount().bytes end)
+    if bytes > 0 then text = "\n" end
+  elseif vim.bo[buf].endofline then
     text = text .. "\n"
   end
   s.text = text
@@ -306,6 +311,9 @@ function M.setup()
   map("<leader>ghr", M.reset_hunk, "Reset hunk")
   map("<leader>ghS", function()
     local s = states[buffer()]
+    if s and vim.bo[s.buf].modified then
+      return vim.notify("Save buffer before staging entire file", vim.log.levels.WARN)
+    end
     if s then write(s, { "--literal-pathspecs", "add", "--", s.path }) end
   end, "Stage file")
   map("<leader>ghu", function()

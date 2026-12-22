@@ -66,40 +66,60 @@ end
 
 function M.render()
   local win = vim.g.statusline_winid
+  if not win or not api.nvim_win_is_valid(win) then
+    return ""
+  end
+
+  local wo = vim.wo[win]
+  local show_num = wo.number
+  local show_rel = wo.relativenumber
+  local show_fold = wo.foldenable and wo.foldmethod ~= "manual"
   local virtnum = vim.v.virtnum
 
   if virtnum ~= 0 then
-    return "%s%=   "
+    if not (show_num or show_rel) and not show_fold then
+      return "%s"
+    end
+    return "%s%=" .. (show_fold and "   " or " ")
   end
 
   local lnum = vim.v.lnum
   local relnum = vim.v.relnum
-  local wo = vim.wo[win]
-  local show_num = wo.number
-  local show_rel = wo.relativenumber
 
   local num_str = ""
   if show_num or show_rel then
     if relnum == 0 then
-      num_str = "%#CursorLineNr#" .. (show_num and lnum or 0)
+      num_str = "%#CursorLineNr#" .. (show_num and lnum or 0) .. " "
     else
-      num_str = "%#LineNr#" .. (show_rel and relnum or lnum)
+      num_str = "%#LineNr#" .. (show_rel and relnum or lnum) .. " "
     end
   end
 
-  local fold_str = "  "
-  if wo.foldenable then
-    local fl = fn.foldlevel(lnum)
+  local fold_str = ""
+  if show_fold then
+    fold_str = "  "
+    -- Evaluate foldlevel/foldclosed inside `win` (capture via upvalues since nvim_win_call returns 1 value).
+    local closed, fl, prev_fl = -1, 0, 0
+    api.nvim_win_call(win, function()
+      fl = fn.foldlevel(lnum)
+      if fl > 0 then
+        closed = fn.foldclosed(lnum)
+        prev_fl = lnum > 1 and fn.foldlevel(lnum - 1) or 0
+      end
+    end)
     if fl > 0 then
-      if fn.foldclosed(lnum) == lnum then
+      if closed == lnum then
         fold_str = "%@v:lua.require'weld.statuscolumn'.toggle_fold@%#FoldColumn# %T"
-      elseif fl > fn.foldlevel(lnum - 1) then
+      elseif fl > prev_fl then
         fold_str = "%@v:lua.require'weld.statuscolumn'.toggle_fold@%#FoldColumn# %T"
       end
     end
   end
 
-  return "%s%=" .. num_str .. " " .. fold_str
+  if num_str == "" and fold_str == "" then
+    return "%s"
+  end
+  return "%s%=" .. num_str .. fold_str
 end
 
 function M.setup()

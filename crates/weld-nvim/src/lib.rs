@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError};
+use crossbeam_channel::{Receiver, SendTimeoutError, Sender, TrySendError};
 use mlua::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::{read, write};
@@ -66,7 +67,7 @@ struct Runtime {
     event_rx: Receiver<JobEvent>,
     next_id: AtomicU64,
     active: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
-    shutting_down: AtomicBool,
+    shutting_down: Arc<AtomicBool>,
 }
 
 static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
@@ -91,12 +92,14 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
         let (event_tx, event_rx) = crossbeam_channel::bounded::<JobEvent>(EVENT_QUEUE_CAP);
         let active: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let shutting_down = Arc::new(AtomicBool::new(false));
 
         for idx in 0..WORKER_THREADS {
             let rx = job_rx.clone();
             let tx = event_tx.clone();
             let efd_clone = Arc::clone(&efd);
             let active_clone = Arc::clone(&active);
+            let shutdown_clone = Arc::clone(&shutting_down);
             thread::Builder::new()
                 .name(format!("weld-worker-{idx}"))
                 .spawn(move || {
@@ -144,11 +147,25 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
                             Err(_) => EventPayload::Error("worker panicked".to_string()),
                         };
 
-                        let _ = tx.try_send(JobEvent {
+                        // Backpressure delivery: never silently drop accepted job events when queue is full.
+                        let mut pending = JobEvent {
                             id: job_id,
                             payload,
-                        });
-                        signal_eventfd(&efd_clone);
+                        };
+                        while !shutdown_clone.load(Ordering::Acquire) {
+                            match tx.send_timeout(pending, Duration::from_millis(25)) {
+                                Ok(()) => {
+                                    signal_eventfd(&efd_clone);
+                                    break;
+                                }
+                                Err(SendTimeoutError::Timeout(ev)) => {
+                                    pending = ev;
+                                    // Re-signal eventfd so main loop drains pending items.
+                                    signal_eventfd(&efd_clone);
+                                }
+                                Err(SendTimeoutError::Disconnected(_)) => break,
+                            }
+                        }
                     }
                 })
                 .map_err(|e| format!("failed to spawn worker thread: {e}"))?;
@@ -160,7 +177,7 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
             event_rx,
             next_id: AtomicU64::new(1),
             active,
-            shutting_down: AtomicBool::new(false),
+            shutting_down,
         })
     });
 

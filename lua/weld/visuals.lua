@@ -193,26 +193,27 @@ local function render_hex(buf, start_lnum, end_lnum)
   end
 end
 
-local function get_insert_cursor_row(buf)
-  local mode = api.nvim_get_mode().mode
-  if mode:sub(1, 1) ~= "i" then
-    return nil
-  end
-  if api.nvim_get_current_buf() ~= buf then
-    return nil
-  end
-  return api.nvim_win_get_cursor(0)[1] - 1
-end
-
-local function render_markdown(buf, start_lnum, end_lnum)
+local function render_markdown(buf, start_lnum, end_lnum, explicit_cursor_row)
   api.nvim_buf_clear_namespace(buf, NS_MD, 0, -1)
   if not enabled or vim.bo[buf].filetype ~= "markdown" or end_lnum < start_lnum then
     return
   end
 
   local win = fn.bufwinid(buf)
-  local rule_width = (win ~= -1 and api.nvim_win_is_valid(win)) and math.max(20, api.nvim_win_get_width(win) - 6) or 60
-  local cursor_row = get_insert_cursor_row(buf)
+  local has_win = win ~= -1 and api.nvim_win_is_valid(win)
+  local can_conceal = has_win and (vim.wo[win].conceallevel > 0)
+  local rule_width = 60
+  if has_win then
+    local win_w = api.nvim_win_get_width(win)
+    local info = fn.getwininfo(win)[1]
+    local textoff = (info and info.textoff) or 0
+    rule_width = math.max(10, win_w - textoff)
+  end
+
+  local cursor_row = explicit_cursor_row
+  if cursor_row == nil and api.nvim_get_current_buf() == buf then
+    cursor_row = api.nvim_win_get_cursor(0)[1] - 1
+  end
 
   -- Scan from line 1 to end_lnum to track fenced code block state accurately
   local all_lines = api.nvim_buf_get_lines(buf, 0, end_lnum, false)
@@ -234,7 +235,7 @@ local function render_markdown(buf, start_lnum, end_lnum)
         in_fence = false
         fence_char = nil
       end
-      if visible and row ~= cursor_row then
+      if visible then
         api.nvim_buf_set_extmark(buf, NS_MD, row, 0, {
           line_hl_group = "WeldMdCodeFence",
         })
@@ -245,20 +246,26 @@ local function render_markdown(buf, start_lnum, end_lnum)
           line_hl_group = "WeldMdCodeBg",
         })
       end
-    elseif visible and row ~= cursor_row and #line <= MAX_LINE_LEN then
+    elseif visible and #line <= MAX_LINE_LEN then
       -- Headings (# .. ######)
-      local hashes = line:match("^(#+)%s+")
+      local hashes, spaces = line:match("^(#+)(%s+)")
       if hashes and #hashes <= 6 then
         local level = #hashes
-        api.nvim_buf_set_extmark(buf, NS_MD, row, 0, {
-          end_row = row,
-          end_col = level + 1,
-          conceal = "",
-          virt_text = { { HEADING_ICONS[level], "WeldMdH" .. level .. "Icon" } },
-          virt_text_pos = "inline",
-          line_hl_group = "WeldMdH" .. level,
-        })
-      else
+        if can_conceal and row ~= cursor_row then
+          api.nvim_buf_set_extmark(buf, NS_MD, row, 0, {
+            end_row = row,
+            end_col = #hashes + #spaces,
+            conceal = "",
+            virt_text = { { HEADING_ICONS[level], "WeldMdH" .. level .. "Icon" } },
+            virt_text_pos = "inline",
+            line_hl_group = "WeldMdH" .. level,
+          })
+        else
+          api.nvim_buf_set_extmark(buf, NS_MD, row, 0, {
+            line_hl_group = "WeldMdH" .. level,
+          })
+        end
+      elseif can_conceal and row ~= cursor_row then
         -- Horizontal rule (--- / *** / ___)
         if line:match("^%s*%-%-%-+%s*$") or line:match("^%s*%*%*%*+%s*$") or line:match("^%s*___+%s*$") then
           api.nvim_buf_set_extmark(buf, NS_MD, row, 0, {
@@ -304,7 +311,7 @@ local function render_markdown(buf, start_lnum, end_lnum)
   end
 end
 
-function M.refresh(buf)
+function M.refresh(buf, cursor_row)
   buf = buf or api.nvim_get_current_buf()
   if not is_valid_normal_buf(buf) then
     if buf and api.nvim_buf_is_valid(buf) then
@@ -323,7 +330,7 @@ function M.refresh(buf)
   local start_lnum, end_lnum = get_visible_range(buf)
   render_hex(buf, start_lnum, end_lnum)
   if vim.bo[buf].filetype == "markdown" then
-    render_markdown(buf, start_lnum, end_lnum)
+    render_markdown(buf, start_lnum, end_lnum, cursor_row)
   else
     api.nvim_buf_clear_namespace(buf, NS_MD, 0, -1)
   end
@@ -406,11 +413,23 @@ function M.setup()
     end,
   })
 
-  api.nvim_create_autocmd({ "InsertEnter", "CursorMovedI" }, {
+  api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "InsertEnter" }, {
     group = AUGROUP,
     callback = function(ev)
       if vim.bo[ev.buf].filetype == "markdown" then
-        M.refresh(ev.buf)
+        local crow = api.nvim_get_current_buf() == ev.buf and (api.nvim_win_get_cursor(0)[1] - 1) or nil
+        M.refresh(ev.buf, crow)
+      end
+    end,
+  })
+
+  api.nvim_create_autocmd("OptionSet", {
+    group = AUGROUP,
+    pattern = "conceallevel",
+    callback = function()
+      local buf = api.nvim_get_current_buf()
+      if vim.bo[buf].filetype == "markdown" then
+        M.refresh(buf)
       end
     end,
   })

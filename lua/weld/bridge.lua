@@ -39,6 +39,10 @@ local function drain_batch()
   elseif poll_handle and not poll_handle:is_closing() then
     poll_handle:start("r", function(err)
       if err then
+        vim.schedule(function()
+          vim.notify("weld bridge poll error: " .. tostring(err), vim.log.levels.WARN, { title = "weld" })
+          drain_batch()
+        end)
         return
       end
       if poll_handle and not poll_handle:is_closing() then
@@ -61,6 +65,10 @@ function M.start()
 
   poll_handle:start("r", function(err)
     if err then
+      vim.schedule(function()
+        vim.notify("weld bridge poll error: " .. tostring(err), vim.log.levels.WARN, { title = "weld" })
+        drain_batch()
+      end)
       return
     end
     if poll_handle and not poll_handle:is_closing() then
@@ -79,46 +87,43 @@ function M.start()
   return mod
 end
 
-function M.submit_files(root, max_results, cb)
+local function safe_submit(fn, cb, ...)
   local mod = M.start()
-  local id = mod.submit_files(root, max_results)
-  callbacks[id] = cb
-  return id
+  local ok, id_or_err = pcall(fn, mod, ...)
+  if not ok then
+    if cb then
+      vim.schedule(function()
+        pcall(cb, { ok = false, error = tostring(id_or_err), kind = "error" })
+      end)
+    end
+    return nil
+  end
+  callbacks[id_or_err] = cb
+  return id_or_err
+end
+
+function M.submit_files(root, max_results, cb)
+  return safe_submit(function(mod, r, m) return mod.submit_files(r, m) end, cb, root, max_results)
 end
 
 function M.submit_grep(root, pattern, max_results, cb)
-  local mod = M.start()
-  local id = mod.submit_grep(root, pattern, max_results)
-  callbacks[id] = cb
-  return id
+  return safe_submit(function(mod, r, p, m) return mod.submit_grep(r, p, m) end, cb, root, pattern, max_results)
 end
 
 function M.submit_replace_preview(opts, cb)
-  local mod = M.start()
-  local id = mod.submit_replace_preview(opts)
-  callbacks[id] = cb
-  return id
+  return safe_submit(function(mod, o) return mod.submit_replace_preview(o) end, cb, opts)
 end
 
 function M.submit_replace_apply(opts, cb)
-  local mod = M.start()
-  local id = mod.submit_replace_apply(opts)
-  callbacks[id] = cb
-  return id
+  return safe_submit(function(mod, o) return mod.submit_replace_apply(o) end, cb, opts)
 end
 
 function M.submit_git_status_tree(root, cb)
-  local mod = M.start()
-  local id = mod.submit_git_status_tree(root)
-  callbacks[id] = cb
-  return id
+  return safe_submit(function(mod, r) return mod.submit_git_status_tree(r) end, cb, root)
 end
 
 function M.submit_lint(opts, cb)
-  local mod = M.start()
-  local id = mod.submit_lint(opts)
-  callbacks[id] = cb
-  return id
+  return safe_submit(function(mod, o) return mod.submit_lint(o) end, cb, opts)
 end
 
 function M.cancel(job_id)

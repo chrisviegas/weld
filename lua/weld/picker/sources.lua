@@ -634,14 +634,17 @@ function M.commands(opts)
             local desc = info.definition or ""
             local prefix = ":" .. name .. " "
             local display = desc ~= "" and (prefix .. desc) or (":" .. name)
+            local hls = {
+              { 0, desc ~= "" and #prefix or #display, "WeldPickerPrompt" },
+            }
+            if desc ~= "" then
+              hls[#hls + 1] = { #prefix, #display, "WeldPickerDir" }
+            end
             items[#items + 1] = {
               text = name,
               display = display,
               match_offset = 1, -- skip leading ':'
-              highlights = {
-                { 0, #prefix, "WeldPickerPrompt" },
-                { #prefix, #display, "WeldPickerDir" },
-              },
+              highlights = hls,
               preview_title = ":" .. name,
               preview_lines = {
                 "Command:    :" .. name,

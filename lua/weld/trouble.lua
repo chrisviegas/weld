@@ -26,7 +26,7 @@ local SEVERITY_META = {
   [vim.diagnostic.severity.ERROR] = { icon = " ", hl = "DiagnosticError" },
   [vim.diagnostic.severity.WARN] = { icon = " ", hl = "DiagnosticWarn" },
   [vim.diagnostic.severity.INFO] = { icon = " ", hl = "DiagnosticInfo" },
-  [vim.diagnostic.severity.HINT] = { icon = "󰌵 ", hl = "DiagnosticHint" },
+  [vim.diagnostic.severity.HINT] = { icon = " ", hl = "DiagnosticHint" },
 }
 
 local SKIP_FILETYPES = {
@@ -157,6 +157,44 @@ local function stop_todo_timer(buf)
   end
 end
 
+local function is_in_comment(buf, row, col)
+  local ts_active = vim.treesitter.highlighter and vim.treesitter.highlighter.active[buf] ~= nil
+  if ts_active then
+    local ok, captures = pcall(vim.treesitter.get_captures_at_pos, buf, row, col)
+    if ok and type(captures) == "table" then
+      for _, cap in ipairs(captures) do
+        if type(cap.capture) == "string" and cap.capture:lower():find("comment", 1, true) then
+          return true
+        end
+      end
+      return false
+    end
+  end
+  local syn = vim.bo[buf].syntax
+  if syn and syn ~= "" then
+    local ok_syn, in_comment = pcall(function()
+      return vim.api.nvim_buf_call(buf, function()
+        local stack = vim.fn.synstack(row + 1, col + 1)
+        if type(stack) == "table" and #stack > 0 then
+          for _, id in ipairs(stack) do
+            local name = vim.fn.synIDattr(id, "name")
+            if type(name) == "string" and name:lower():find("comment", 1, true) then
+              return true
+            end
+          end
+          return false
+        end
+        local name = vim.fn.synIDattr(vim.fn.synID(row + 1, col + 1, 1), "name")
+        return type(name) == "string" and name:lower():find("comment", 1, true) ~= nil
+      end)
+    end)
+    if ok_syn then
+      return in_comment == true
+    end
+  end
+  return true
+end
+
 function M.highlight_buf(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then
@@ -175,12 +213,20 @@ function M.highlight_buf(buf)
 
   local lines = vim.api.nvim_buf_get_lines(buf, 0, count, false)
   local ok_scan, hits = pcall(require("weld.bridge").scan_todos, table.concat(lines, "\n"))
-  if not ok_scan or type(hits) ~= "table" then
+  if not ok_scan or type(hits) ~= "table" or #hits == 0 then
     return
+  end
+  if vim.treesitter.highlighter and vim.treesitter.highlighter.active[buf] ~= nil then
+    pcall(function()
+      local parser = vim.treesitter.get_parser(buf)
+      if parser then
+        parser:parse()
+      end
+    end)
   end
   for _, h in ipairs(hits) do
     local meta = KEYWORD_META[h.tag]
-    if meta then
+    if meta and is_in_comment(buf, h.line, h.col) then
       local line = lines[h.line + 1] or ""
       pcall(vim.api.nvim_buf_set_extmark, buf, NS_TODO, h.line, h.col, {
         end_col = h.end_col,
@@ -315,7 +361,7 @@ local function render_panel()
   end
 
   pcall(function()
-    vim.wo[win].statusline = string.format(" %%#FloatTitle# %s %%#Comment#%s %%= q close · r refresh ", title, header_status)
+    vim.wo[win].winbar = string.format(" %%#FloatTitle# %s %%#Comment#%s %%= q close · r refresh ", title, header_status)
   end)
 
   if panel.loading and #panel.items == 0 then
@@ -660,6 +706,7 @@ function M.open(mode, opts)
     vim.wo[win].signcolumn = "no"
     vim.wo[win].foldcolumn = "0"
     vim.wo[win].spell = false
+    vim.wo[win].winhighlight = "CursorLine:WeldPickerSelection"
 
     panel.win = win
     panel.buf = buf
@@ -733,6 +780,7 @@ function M.pick_todos(opts)
     title = title,
     root = root,
     mode = "static",
+    initial_query = opts.query,
     on_open = function(session)
       session:set_loading(true)
       local gen = session.gen
@@ -789,7 +837,13 @@ function M.pick_todos(opts)
       end)
       session:track_job(job_id)
     end,
-  }, { name = "todos", opts = opts })
+  }, {
+    name = "todos",
+    opts = vim.deepcopy(opts),
+    resume_fn = function(resume_opts)
+      return M.pick_todos(resume_opts)
+    end,
+  })
 end
 
 function M.setup(opts)

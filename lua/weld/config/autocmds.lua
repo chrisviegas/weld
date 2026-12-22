@@ -25,6 +25,10 @@ function M.apply_visual_overrides()
     bg = vim.o.background == "light" and "#d6d0ca" or "#3b3432",
     ctermbg = vim.o.background == "light" and 252 or 237,
   })
+  -- When weld-omarchy is active, weld.theme owns transparency (including transparent=false).
+  if vim.g.colors_name == "weld-omarchy" then
+    return
+  end
   for _, name in ipairs(TRANSPARENT_GROUPS) do
     local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
     if ok and type(hl) == "table" then
@@ -35,6 +39,20 @@ function M.apply_visual_overrides()
 end
 
 function M.setup()
+  -- Detect Docker Compose files accurately so `docker_compose_language_service` attaches.
+  vim.filetype.add({
+    filename = {
+      ["docker-compose.yml"] = "yaml.docker-compose",
+      ["docker-compose.yaml"] = "yaml.docker-compose",
+      ["compose.yml"] = "yaml.docker-compose",
+      ["compose.yaml"] = "yaml.docker-compose",
+    },
+    pattern = {
+      ["docker%-compose%..*%.ya?ml"] = "yaml.docker-compose",
+      ["compose%..*%.ya?ml"] = "yaml.docker-compose",
+    },
+  })
+
   -- Reload files changed externally
   vim.api.nvim_create_autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
     group = augroup("checktime"),
@@ -87,6 +105,9 @@ function M.setup()
     callback = function(event)
       vim.bo[event.buf].buflisted = false
       vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(event.buf) then
+          return
+        end
         vim.keymap.set("n", "q", function()
           vim.cmd("close")
           pcall(vim.api.nvim_buf_delete, event.buf, { force = true })

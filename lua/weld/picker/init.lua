@@ -84,11 +84,15 @@ end
 
 function M.resume()
   local last = ui.get_last_state()
-  if not last or not last.name then
+  if not last or (not last.name and type(last.resume_fn) ~= "function") then
     vim.notify("weld picker: nothing to resume", vim.log.levels.INFO, { title = "weld" })
     return nil
   end
   local opts = vim.deepcopy(last.opts or {})
+  if type(last.resume_fn) == "function" then
+    opts.query = last.query or ""
+    return last.resume_fn(opts)
+  end
   if last.name == "grep" then
     opts.search = last.query or ""
   else

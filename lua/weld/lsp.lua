@@ -138,11 +138,17 @@ local function action(kind)
   end
 end
 
+local installed = {}
+
 local function attach(client, buf)
+  installed[buf] = installed[buf] or {}
   client.server_capabilities.documentHighlightProvider = false
   local function map(key, fn, desc, method, mode)
     if not method or client:supports_method("textDocument/" .. method, buf) then
-      vim.keymap.set(mode or "n", key, fn, { buffer = buf, desc = desc, silent = true })
+      for _, m in ipairs(type(mode) == "table" and mode or { mode or "n" }) do
+        vim.keymap.set(m, key, fn, { buffer = buf, desc = desc, silent = true })
+        installed[buf][m .. key] = { mode = m, key = key, rhs = fn }
+      end
     end
   end
   local function signature()
@@ -183,7 +189,7 @@ local function attach(client, buf)
     rename_file(buf)
   end, "Rename file")
   local function format()
-    lsp.buf.format({ async = false, timeout_ms = 3000 })
+    require("weld.format").format({ bufnr = buf, async = true })
   end
   map("<leader>cf", format, "Format file", "formatting")
   map("<leader>cf", format, "Format selection", "rangeFormatting", "v")
@@ -216,8 +222,35 @@ function M.setup(opts)
   lsp.config("*", { capabilities = { workspace = { fileOperations = { willRename = true, didRename = true } } } })
   -- Native hints default to off. Never reset a user's toggle when another client attaches.
   local excluded = { python = true, javascript = true, typescript = true, go = true }
+  local group = api.nvim_create_augroup("WeldLsp", { clear = true })
+  api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    callback = function(ev) installed[ev.buf] = nil end,
+  })
+  api.nvim_create_autocmd("LspDetach", {
+    group = group,
+    callback = function(ev)
+      local buf = ev.buf
+      local previous = installed[buf]
+      if not previous then return end
+      installed[buf] = nil
+      for _, client in ipairs(lsp.get_clients({ bufnr = buf })) do
+        if client.id ~= ev.data.client_id then attach(client, buf) end
+      end
+      api.nvim_buf_call(buf, function()
+        for id, map in pairs(previous) do
+          if not (installed[buf] and installed[buf][id]) then
+            local current = vim.fn.maparg(map.key, map.mode, false, true)
+            if current.buffer == 1 and (current.callback or current.rhs) == map.rhs then
+              vim.keymap.del(map.mode, map.key, { buffer = buf })
+            end
+          end
+        end
+      end)
+    end,
+  })
   api.nvim_create_autocmd("LspAttach", {
-    group = api.nvim_create_augroup("WeldLsp", { clear = true }),
+    group = group,
     callback = function(ev)
       local client = lsp.get_client_by_id(ev.data.client_id)
       if not client then

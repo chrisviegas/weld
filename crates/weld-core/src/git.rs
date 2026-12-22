@@ -43,10 +43,9 @@ pub fn git_branch(start: &Path) -> Option<String> {
     let line = head.lines().next()?.trim();
     if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
         Some(branch.to_string())
-    } else if line.len() >= 8 {
-        Some(line[..8].to_string())
     } else if !line.is_empty() {
-        Some(line.to_string())
+        let short: String = line.chars().take(8).collect();
+        Some(short)
     } else {
         None
     }

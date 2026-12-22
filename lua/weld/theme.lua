@@ -9,6 +9,12 @@ local TRANSPARENT_GROUPS = {
   "NormalNC",
   "NormalFloat",
   "FloatBorder",
+  "FloatTitle",
+  "WeldPickerBorder",
+  "DiagnosticSignError",
+  "DiagnosticSignWarn",
+  "DiagnosticSignInfo",
+  "DiagnosticSignHint",
   "Pmenu",
   "Terminal",
   "EndOfBuffer",
@@ -70,8 +76,14 @@ local function build_highlights(p, d, is_light, transparent)
   local diff_delete_bg = d.diff_delete_bg
   local diff_text_bg = d.diff_text_bg
 
-  local normal_bg = transparent and nil or bg
-  local float_bg = transparent and nil or bg_float
+  local normal_bg = nil
+  local float_bg = nil
+  local folded_bg = nil
+  if not transparent then
+    normal_bg = bg
+    float_bg = bg_float
+    folded_bg = bg_subtle
+  end
 
   local groups = {
     -- Editor chrome
@@ -101,7 +113,7 @@ local function build_highlights(p, d, is_light, transparent)
     StatusLine = { fg = fg, bg = bg_surface },
     StatusLineNC = { fg = muted, bg = bg_subtle },
     WinSeparator = { fg = border },
-    Folded = { fg = muted, bg = transparent and nil or bg_subtle },
+    Folded = { fg = muted, bg = folded_bg },
     FoldColumn = { fg = subtle, bg = normal_bg },
     MatchParen = { fg = bright_yellow, bg = bg_accent, bold = true },
     NonText = { fg = subtle },
@@ -321,13 +333,19 @@ local function start_watchers()
   end
 end
 
-function M.apply()
+function M.apply(opts)
+  opts = opts or {}
   local loaded = require("weld.bridge").load_theme(state.path)
   local palette = loaded.palette
   state.palette = palette
   state.source = loaded.source
 
   local is_light = loaded.is_light == true
+  if opts.background == "light" then
+    is_light = true
+  elseif opts.background == "dark" then
+    is_light = false
+  end
 
   if vim.g.colors_name then
     vim.cmd("hi clear")
@@ -340,7 +358,9 @@ function M.apply()
   vim.o.background = is_light and "light" or "dark"
   vim.g.colors_name = "weld-omarchy"
 
-  local highlights = build_highlights(palette, loaded.derived, is_light, state.transparent)
+  local derived = vim.deepcopy(loaded.derived)
+  derived.color_column = is_light and "#d6d0ca" or "#3b3432"
+  local highlights = build_highlights(palette, derived, is_light, state.transparent)
   for group, spec in pairs(highlights) do
     vim.api.nvim_set_hl(0, group, spec)
   end

@@ -124,12 +124,32 @@ return {
       telemetryLevel = "off",
     },
   },
-  on_attach = function(client, bufnr)
+  on_attach = function(_, bufnr)
+    local group = vim.api.nvim_create_augroup("WeldCopilotCommands", { clear = false })
+    vim.api.nvim_clear_autocmds({ group = group, buffer = bufnr })
+    local function attached(exclude)
+      for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr, name = "copilot" })) do
+        if client.id ~= exclude then return client end
+      end
+    end
+    vim.api.nvim_create_autocmd("LspDetach", {
+      group = group,
+      buffer = bufnr,
+      callback = function(ev)
+        local client = vim.lsp.get_client_by_id(ev.data.client_id)
+        if client and client.name == "copilot" and not attached(client.id) then
+          require("weld.copilot").clear_commands(bufnr)
+          return true
+        end
+      end,
+    })
     vim.api.nvim_buf_create_user_command(bufnr, "LspCopilotSignIn", function()
-      sign_in(bufnr, client)
+      local client = attached()
+      if client then sign_in(bufnr, client) end
     end, { desc = "Sign in GitHub Copilot" })
     vim.api.nvim_buf_create_user_command(bufnr, "LspCopilotSignOut", function()
-      sign_out(bufnr, client)
+      local client = attached()
+      if client then sign_out(bufnr, client) end
     end, { desc = "Sign out GitHub Copilot" })
   end,
 }

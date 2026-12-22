@@ -37,7 +37,15 @@ local function get_dir()
 end
 
 local function sanitize(str)
-  return (str:gsub("[/\\:]", "%%"))
+  return (str:gsub("[%%/\\:@]", function(ch)
+    return string.format("%%%02X", string.byte(ch))
+  end))
+end
+
+local function unsanitize(str)
+  return (str:gsub("%%(%x%x)", function(hex)
+    return string.char(tonumber(hex, 16))
+  end))
 end
 
 local function detect_git_branch(cwd)
@@ -53,7 +61,7 @@ local function session_file(opts)
   if use_branch then
     local branch = detect_git_branch(cwd)
     if branch then
-      base = base .. "__" .. sanitize(branch)
+      base = base .. "@@" .. sanitize(branch)
     end
   end
   return get_dir() .. "/" .. base .. ".vim"
@@ -107,7 +115,16 @@ end
 
 local function parse_session_name(filename)
   local stem = filename:gsub("%.vim$", "")
-  local cwd_part, branch_part = stem:match("^(.-)__(.+)$")
+  local sep = stem:find("@@", 1, true)
+  if sep then
+    local cwd_part = stem:sub(1, sep - 1)
+    local branch_part = stem:sub(sep + 2)
+    return unsanitize(cwd_part), unsanitize(branch_part)
+  end
+  if stem:find("%%%x%x") then
+    return unsanitize(stem), nil
+  end
+  local cwd_part, branch_part = stem:match("^(.*)__(.+)$")
   if not cwd_part then
     cwd_part = stem
   end

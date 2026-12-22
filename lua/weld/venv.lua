@@ -45,6 +45,28 @@ function M.discover(root)
   return found
 end
 
+local environments = {}
+local saved
+
+local function sync_environment()
+  if not next(environments) then return end
+  local path = environments[require("weld.root").get()]
+  if saved and saved.active == path and vim.env.VIRTUAL_ENV == path then return end
+  if saved then
+    vim.env.VIRTUAL_ENV, vim.env.PATH = saved.venv, saved.path
+    saved = nil
+  end
+  if not path then return end
+  saved = { active = path, venv = vim.env.VIRTUAL_ENV, path = vim.env.PATH }
+  local bin = path .. "/bin"
+  local old = saved.venv and saved.venv .. "/bin"
+  local entries = { bin }
+  for _, entry in ipairs(vim.split(saved.path or "", ":", { plain = true })) do
+    if entry ~= bin and entry ~= old then table.insert(entries, entry) end
+  end
+  vim.env.VIRTUAL_ENV, vim.env.PATH = path, table.concat(entries, ":")
+end
+
 function M.activate(venv_path)
   local path = uv.fs_realpath(venv_path)
   if not valid(path) then
@@ -52,24 +74,20 @@ function M.activate(venv_path)
     return false
   end
   local bin = path .. "/bin"
-  local old = vim.env.VIRTUAL_ENV and vim.env.VIRTUAL_ENV .. "/bin"
-  local entries = { bin }
-  for _, entry in ipairs(vim.split(vim.env.PATH or "", ":", { plain = true })) do
-    if entry ~= bin and entry ~= old then
-      table.insert(entries, entry)
-    end
-  end
-  vim.env.VIRTUAL_ENV, vim.env.PATH = path, table.concat(entries, ":")
+  local root = require("weld.root").get()
+  environments[root] = path
+  sync_environment()
 
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
-    if client.name == "basedpyright" or client.name == "pyright" then
+  for _, client in ipairs(vim.lsp.get_clients()) do
+    if (client.name == "basedpyright" or client.name == "pyright")
+      and client.root_dir and vim.fs.normalize(client.root_dir) == root then
       -- Both servers re-read workspace/configuration on notification.
       client.settings = vim.tbl_deep_extend("force", client.settings or {}, {
         python = { pythonPath = bin .. "/python" },
       })
       client.config.settings = client.settings
       if client:notify("workspace/didChangeConfiguration", { settings = client.settings }) == false then
-        vim.cmd.lsp({ args = { "restart", client.name } })
+        vim.notify("Could not update " .. client.name .. " for " .. root, vim.log.levels.WARN)
       end
     end
   end
@@ -97,6 +115,16 @@ function M.select()
 end
 
 function M.setup()
+  vim.api.nvim_create_autocmd({ "BufEnter", "BufFilePost", "DirChanged", "LspAttach", "LspDetach" }, {
+    group = vim.api.nvim_create_augroup("WeldVenv", { clear = true }),
+    callback = function(ev)
+      if ev.event == "LspDetach" then
+        vim.schedule(sync_environment)
+      else
+        sync_environment()
+      end
+    end,
+  })
   vim.keymap.set("n", "<leader>cv", M.select, { desc = "Select Python VirtualEnv" })
   vim.api.nvim_create_user_command("WeldVenv", M.select, {})
 end

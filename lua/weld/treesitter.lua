@@ -14,11 +14,14 @@ local function language(buf)
 end
 
 local function start(buf)
-  if not eligible(buf) or language(buf) == "" then return end
+  if vim.b[buf].weld_ts_disabled == true or not eligible(buf) or language(buf) == "" then return end
   if not pcall(ts.start, buf, language(buf)) or not ts.highlighter.active[buf] then return end
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     local wo = vim.wo[win][0]
-    wo.foldlevel = 99
+    if not vim.w[win].weld_fold_init then
+      wo.foldlevel = 99
+      vim.w[win].weld_fold_init = true
+    end
     wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
     wo.foldmethod = "expr"
   end
@@ -159,6 +162,9 @@ local function cursor()
 end
 
 local function move(kind, forward, finish)
+  if kind == "class" and not finish and vim.wo.diff then
+    return vim.cmd("normal! " .. vim.v.count1 .. (forward and "]c" or "[c"))
+  end
   local here, targets, seen = cursor(), {}, {}
   for _, r in ipairs(matches(kind, kind == "parameter")) do
     local pos = finish and r.last or r.s

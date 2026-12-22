@@ -34,7 +34,12 @@ local function float(lines, title, width, height, opts)
   })
   local wo = vim.wo[win]
   wo.wrap, wo.scrolloff, wo.sidescrolloff = opts.toast == true, 0, 0
-  wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,CursorLine:PmenuSel,FloatTitle:" .. (opts.color or "Title")
+  if opts.toast then
+    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:"
+      .. (opts.color or "FloatTitle")
+  else
+    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle,CursorLine:WeldPickerSelection"
+  end
   return win, buf
 end
 
@@ -108,9 +113,12 @@ local function select_item(items, opts, choose)
     labels[i] = single((opts.format_item or tostring)(item))
     width = math.min(90, math.max(width, vim.fn.strdisplaywidth(labels[i]) + 4))
   end
+  local max_h = math.max(1, math.min(#items, 14, vim.o.lines - vim.o.cmdheight - 8))
   local height
-  width, height = dimensions(width, math.min(#items, 14))
-  local row = math.max(0, math.floor((vim.o.lines - height - 5) / 2))
+  width, height = dimensions(width, max_h)
+  local total_h = height + 5
+  local avail_h = math.max(total_h, vim.o.lines - vim.o.cmdheight - 1)
+  local row = math.max(0, math.min(math.floor((avail_h - total_h) / 2), avail_h - total_h))
   local title = (opts.prompt or "Select") .. "  / filter"
   local filter
   local win, buf, finish = dialog({}, title, width, height, { row = row }, function(item, index)
@@ -234,9 +242,10 @@ end
 
 local function stack()
   local row = 1
+  local max_bottom = vim.o.lines - vim.o.cmdheight - 1
   for i = #toasts, 1, -1 do
     local win = toasts[i].win
-    if not api.nvim_win_is_valid(win) or row + api.nvim_win_get_height(win) + 2 > vim.o.lines - 1 then
+    if not api.nvim_win_is_valid(win) or row + api.nvim_win_get_height(win) + 2 > max_bottom then
       remove(i)
     else
       api.nvim_win_set_config(
@@ -269,9 +278,15 @@ local function notify(msg, level, opts)
     api.nvim_echo({ { title .. ": " .. msg, style[2] } }, true, {})
     return
   end
-  local lines = vim.split(msg, "\n", { plain = true })
-  local width =
-    dimensions(math.min(60, math.max(24, vim.fn.strdisplaywidth(title) + 5, vim.fn.strdisplaywidth(lines[1]) + 2)), 1)
+  local raw_lines = vim.split(msg, "\n", { plain = true })
+  local lines = {}
+  local max_w = math.max(24, vim.fn.strdisplaywidth(title) + 5)
+  for i, line in ipairs(raw_lines) do
+    local padded = " " .. line .. " "
+    lines[i] = padded
+    max_w = math.max(max_w, vim.fn.strdisplaywidth(padded))
+  end
+  local width = dimensions(math.min(60, max_w), 1)
   local height = 0
   for _, line in ipairs(lines) do
     height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
@@ -280,7 +295,14 @@ local function notify(msg, level, opts)
     end
   end
   local win =
-    float(lines, style[1] .. " " .. title, width, math.min(height, 6), { toast = true, color = style[2], row = 1 })
+    float(lines, style[1] .. " " .. title, width, math.min(6, math.max(1, height)), { toast = true, color = style[2], row = 1 })
+  local ok_h, measured = pcall(api.nvim_win_text_height, win, {})
+  if ok_h and measured and measured.all then
+    local target_h = math.min(6, math.max(1, measured.all))
+    if target_h ~= api.nvim_win_get_height(win) then
+      pcall(api.nvim_win_set_height, win, target_h)
+    end
+  end
   local timer = vim.defer_fn(function()
     for i, toast in ipairs(toasts) do
       if toast.win == win then

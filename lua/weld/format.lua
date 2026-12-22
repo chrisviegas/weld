@@ -37,10 +37,12 @@ local extensions = {
 local function commands(buf, info)
   local ft = vim.bo[buf].filetype
   local file = api.nvim_buf_get_name(buf)
+  local goimports = file ~= "" and { "goimports", "-srcdir", file } or { "goimports" }
   if file == "" then
     file = "stdin." .. (extensions[ft] or ft)
   end
   local definitions = {
+    goimports = goimports,
     ruff_fix = { "ruff", "check", "--fix", "--exit-zero", "--stdin-filename", file, "-" },
     ruff_format = { "ruff", "format", "--stdin-filename", file, "-" },
     prettier = { "prettier", "--stdin-filepath", file },
@@ -82,7 +84,18 @@ local function apply(buf, original, output)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     views[win] = api.nvim_win_call(win, vim.fn.winsaveview)
   end
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  -- Normalize the final newline to match the line-oriented buffer API.
+  output = table.concat(lines, "\n") .. "\n"
+  local hunks = vim.text.diff(original, output, { result_type = "indices" })
+  for i = #hunks, 1, -1 do
+    local a, removed, b, added = unpack(hunks[i])
+    local first = removed == 0 and a or a - 1
+    local replacement = added == 0 and {} or vim.list_slice(lines, b, b + added - 1)
+    if i < #hunks then
+      api.nvim_buf_call(buf, function() vim.cmd.undojoin() end)
+    end
+    api.nvim_buf_set_lines(buf, first, first + removed, false, replacement)
+  end
   for win, view in pairs(views) do
     if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
       api.nvim_win_call(win, function()
@@ -106,19 +119,38 @@ function M.format(opts)
     return #vim.lsp.get_clients({ bufnr = buf, method = "textDocument/" .. method }) > 0
   end
   local mode = api.nvim_get_mode().mode
-  local visual = mode == "v" or mode == "V"
-  local range = (opts.range or visual) and supports("rangeFormatting")
-  if visual and not range then
+  local range = opts.range
+  if not range and buf == api.nvim_get_current_buf() and (mode == "v" or mode == "V" or mode == "\22") then
+    local regions = vim.fn.getregionpos(vim.fn.getpos("v"), vim.fn.getpos("."), {
+      type = mode, exclusive = vim.o.selection == "exclusive",
+    })
+    local function span(first, last)
+      local finish = last[3] - (vim.o.selection == "exclusive" and 0 or 1)
+      return { start = { first[2], math.max(0, first[3] - 1) }, ["end"] = { last[2], math.max(0, finish) } }
+    end
+    if mode == "\22" and #regions > 1 then
+      range = vim.tbl_map(function(pair) return span(pair[1], pair[2]) end, regions)
+    else
+      range = span(regions[1][1], regions[#regions][2])
+    end
     vim.cmd("normal! \27")
   end
+  if range then
+    if not supports(range[1] and "rangesFormatting" or "rangeFormatting") then
+      return vim.notify("Range formatting not supported for this filetype", vim.log.levels.WARN)
+    end
+    return vim.lsp.buf.format({ bufnr = buf, timeout_ms = 2500, range = range })
+  end
   local pipeline = commands(buf)
-  if opts.lsp or range or #pipeline == 0 then
-    if range or supports("formatting") then
-      vim.lsp.buf.format({ bufnr = buf, timeout_ms = 2500, range = range and opts.range or nil })
+  if opts.lsp or #pipeline == 0 then
+    if supports("formatting") then
+      vim.lsp.buf.format({ bufnr = buf, timeout_ms = 2500 })
     end
     return
   end
 
+  local file = api.nvim_buf_get_name(buf)
+  local cwd = (file ~= "" and vim.fs.dirname(file)) or vim.uv.cwd()
   local tick = api.nvim_buf_get_changedtick(buf)
   local original = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
   local deadline = vim.uv.hrtime() + (opts.timeout_ms or 3000) * 1e6
@@ -147,7 +179,7 @@ function M.format(opts)
     local ok, job = pcall(
       vim.system,
       cmd,
-      { stdin = input, text = true, timeout = remaining },
+      { cwd = cwd, stdin = input, text = true, timeout = remaining },
       opts.async and vim.schedule_wrap(finish) or nil
     )
     if not ok then
@@ -199,17 +231,6 @@ function M.setup()
   vim.keymap.set({ "n", "v" }, "<leader>cF", function()
     M.format({ lsp = true })
   end, { desc = "Format via LSP" })
-  -- weld.lsp also installs buffer-local format mappings during attach.
-  api.nvim_create_autocmd("LspAttach", {
-    group = group,
-    callback = function(ev)
-      vim.schedule(function()
-        if api.nvim_buf_is_loaded(ev.buf) then
-          vim.keymap.set({ "n", "v" }, "<leader>cf", manual, { buffer = ev.buf, desc = "Format buffer or selection" })
-        end
-      end)
-    end,
-  })
   api.nvim_create_user_command("WeldFormat", manual, {})
   api.nvim_create_user_command("WeldFormatInfo", M.info, {})
 end

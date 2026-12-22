@@ -122,6 +122,7 @@ function M.setup()
     end,
     set = function(state)
       local buf = vim.api.nvim_get_current_buf()
+      vim.b[buf].weld_ts_disabled = not state
       if state then
         pcall(vim.treesitter.start, buf)
       else
@@ -137,11 +138,7 @@ function M.setup()
       return vim.o.background == "dark"
     end,
     set = function(state)
-      vim.o.background = state and "dark" or "light"
-      local ok, autocmds = pcall(require, "weld.config.autocmds")
-      if ok and type(autocmds.apply_visual_overrides) == "function" then
-        autocmds.apply_visual_overrides()
-      end
+      require("weld.theme").apply({ background = state and "dark" or "light" })
     end,
   })
 

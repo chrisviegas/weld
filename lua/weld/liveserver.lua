@@ -321,6 +321,9 @@ local function handle_request(s, client, raw_request)
 
   local clean_target = target:match("^([^?#]*)") or ""
   if clean_target == RELOAD_ENDPOINT then
+    if head_only then
+      return send_response(s, client, 200, "text/event-stream", "", true)
+    end
     return handle_sse(s, client)
   end
 
@@ -489,7 +492,7 @@ local function ensure_leave_autocmd()
   api.nvim_create_autocmd("VimLeavePre", {
     group = api.nvim_create_augroup("WeldLiveServerLeave", { clear = true }),
     callback = function()
-      M.stop()
+      M.stop({ silent = true })
     end,
   })
 end
@@ -509,7 +512,8 @@ function M.status()
   }
 end
 
-function M.stop()
+function M.stop(opts)
+  opts = opts or {}
   if not state then
     return false
   end
@@ -536,7 +540,9 @@ function M.stop()
 
   safe_close(s.server)
 
-  vim.notify(string.format("Live Server stopped (%s)", s.url), vim.log.levels.INFO, { title = "weld" })
+  if not opts.silent then
+    vim.notify(string.format("Live Server stopped (%s)", s.url), vim.log.levels.INFO, { title = "weld" })
+  end
   return true
 end
 

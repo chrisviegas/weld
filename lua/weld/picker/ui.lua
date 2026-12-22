@@ -23,7 +23,7 @@ function M.setup_highlights()
   highlights_initialized = true
 
   local links = {
-    WeldPickerPrompt = "Title",
+    WeldPickerPrompt = "FloatTitle",
     WeldPickerBorder = "FloatBorder",
     WeldPickerMatch = "IncSearch",
     WeldPickerDir = "Comment",
@@ -118,7 +118,7 @@ local function compute_layout(want_preview)
 
   if show_preview then
     local left_outer = math.max(24, math.floor(total_w * 0.45))
-    local gap = 1
+    local gap = 0
     local right_outer = math.max(24, total_w - left_outer - gap)
     local left_w = math.max(10, left_outer - 2)
     local right_w = math.max(10, right_outer - 2)
@@ -645,7 +645,7 @@ function Session:on_prompt_change()
   self._query_initialized = true
   self.query = query
 
-  if last_state and self.source_name then
+  if last_state and (self.source_name or self.source_resume_fn) then
     last_state.query = query
   end
 
@@ -695,6 +695,7 @@ function Session:confirm(cmd)
     return
   end
 
+  local was_insert = vim.api.nvim_get_mode().mode:sub(1, 1) == "i"
   local spec = self.spec
   local orig_win = self.orig_win
   local abs_path = resolve_path(item, spec.root)
@@ -729,12 +730,26 @@ function Session:confirm(cmd)
   end
 
   if item.line and item.line >= 1 then
-    local total = vim.api.nvim_buf_line_count(0)
-    local lnum = math.max(1, math.min(item.line, total))
-    local line_str = vim.api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ""
-    local col0 = math.max(0, math.min((item.col or 1) - 1, math.max(0, #line_str - 1)))
-    pcall(vim.api.nvim_win_set_cursor, 0, { lnum, col0 })
-    pcall(vim.cmd, "normal! zz")
+    local target_win = vim.api.nvim_get_current_win()
+    local function place_cursor()
+      if not vim.api.nvim_win_is_valid(target_win) then
+        return
+      end
+      local buf = vim.api.nvim_win_get_buf(target_win)
+      local total = vim.api.nvim_buf_line_count(buf)
+      local lnum = math.max(1, math.min(item.line, total))
+      local line_str = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ""
+      local col0 = math.max(0, math.min((item.col or 1) - 1, math.max(0, #line_str - 1)))
+      pcall(vim.api.nvim_win_set_cursor, target_win, { lnum, col0 })
+      pcall(vim.api.nvim_win_call, target_win, function()
+        vim.cmd("normal! zz")
+      end)
+    end
+    place_cursor()
+    if was_insert then
+      -- Re-apply after Neovim finishes exiting Insert mode so the -1 col shift doesn't stick.
+      vim.schedule(place_cursor)
+    end
   end
 end
 
@@ -776,11 +791,12 @@ function Session:close()
   end
   self.closed = true
 
-  if self.source_name then
+  if self.source_name or self.source_resume_fn then
     last_state = {
       name = self.source_name,
       opts = self.source_opts,
       query = self.query or "",
+      resume_fn = self.source_resume_fn,
     }
   end
 
@@ -859,6 +875,8 @@ function M.open(spec, meta)
     vim.bo[preview_buf].modifiable = false
   end
 
+  local picker_winhl = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle,CursorLine:WeldPickerSelection"
+
   local results_win = vim.api.nvim_open_win(results_buf, false, layout.results)
   vim.wo[results_win].cursorline = true
   vim.wo[results_win].wrap = false
@@ -866,7 +884,7 @@ function M.open(spec, meta)
   vim.wo[results_win].relativenumber = false
   vim.wo[results_win].signcolumn = "no"
   vim.wo[results_win].foldcolumn = "0"
-  vim.wo[results_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,CursorLine:WeldPickerSelection,FloatBorder:WeldPickerBorder"
+  vim.wo[results_win].winhighlight = picker_winhl
 
   local preview_win = nil
   if layout.show_preview and preview_buf then
@@ -876,16 +894,16 @@ function M.open(spec, meta)
     vim.wo[preview_win].relativenumber = false
     vim.wo[preview_win].signcolumn = "no"
     vim.wo[preview_win].foldcolumn = "0"
-    vim.wo[preview_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:WeldPickerBorder"
+    vim.wo[preview_win].winhighlight = picker_winhl
   end
 
   local prompt_win = vim.api.nvim_open_win(prompt_buf, true, layout.prompt)
   vim.wo[prompt_win].wrap = false
   vim.wo[prompt_win].number = false
   vim.wo[prompt_win].relativenumber = false
-  vim.wo[prompt_win].signcolumn = "yes:2"
+  vim.wo[prompt_win].signcolumn = "yes:1"
   vim.wo[prompt_win].foldcolumn = "0"
-  vim.wo[prompt_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:WeldPickerBorder"
+  vim.wo[prompt_win].winhighlight = picker_winhl
 
   local session = setmetatable({
     closed = false,
@@ -913,15 +931,17 @@ function M.open(spec, meta)
     spec = spec,
     source_name = meta.name,
     source_opts = meta.opts,
+    source_resume_fn = meta.resume_fn,
   }, Session)
 
   active_session = session
 
-  if meta.name then
+  if meta.name or meta.resume_fn then
     last_state = {
       name = meta.name,
       opts = meta.opts,
       query = spec.initial_query or "",
+      resume_fn = meta.resume_fn,
     }
   end
 
@@ -998,15 +1018,36 @@ function M.open(spec, meta)
       if session.closed then
         return
       end
-      local new_layout = compute_layout(spec.preview ~= false and session.preview_win ~= nil)
+      local new_layout = compute_layout(spec.preview ~= false)
       if session.prompt_win and vim.api.nvim_win_is_valid(session.prompt_win) then
         pcall(vim.api.nvim_win_set_config, session.prompt_win, new_layout.prompt)
       end
       if session.results_win and vim.api.nvim_win_is_valid(session.results_win) then
         pcall(vim.api.nvim_win_set_config, session.results_win, new_layout.results)
       end
-      if session.preview_win and vim.api.nvim_win_is_valid(session.preview_win) and new_layout.preview then
-        pcall(vim.api.nvim_win_set_config, session.preview_win, new_layout.preview)
+      if new_layout.preview then
+        if not session.preview_buf or not vim.api.nvim_buf_is_valid(session.preview_buf) then
+          session.preview_buf = make_scratch_buf("weld_picker_preview")
+          vim.bo[session.preview_buf].modifiable = false
+        end
+        if not session.preview_win or not vim.api.nvim_win_is_valid(session.preview_win) then
+          session.preview_win = vim.api.nvim_open_win(session.preview_buf, false, new_layout.preview)
+          vim.wo[session.preview_win].wrap = false
+          vim.wo[session.preview_win].number = true
+          vim.wo[session.preview_win].relativenumber = false
+          vim.wo[session.preview_win].signcolumn = "no"
+          vim.wo[session.preview_win].foldcolumn = "0"
+          vim.wo[session.preview_win].winhighlight = picker_winhl
+          session:render_preview_now()
+        else
+          pcall(vim.api.nvim_win_set_config, session.preview_win, new_layout.preview)
+        end
+      else
+        session.preview_timer = stop_timer(session.preview_timer)
+        if session.preview_win and vim.api.nvim_win_is_valid(session.preview_win) then
+          pcall(vim.api.nvim_win_close, session.preview_win, true)
+        end
+        session.preview_win = nil
       end
       session:update_prompt_title()
     end,

@@ -20,8 +20,10 @@ local LOGO = {
 }
 
 local saved_win_opts = {}
+local default_win_opts = nil
 local stdin_read = false
 local setup_done = false
+local win_autocmds_registered = false
 
 local function safe_call(fn_cb, label)
   local ok, err = pcall(fn_cb)
@@ -62,6 +64,7 @@ local function save_and_clear_win_opts(win)
       wrap = vim.wo[win].wrap,
       spell = vim.wo[win].spell,
     }
+    default_win_opts = vim.deepcopy(saved_win_opts[win])
   end
 
   vim.wo[win].number = false
@@ -415,8 +418,51 @@ local function should_open_on_start()
   return first == ""
 end
 
+local function ensure_window_autocmds()
+  if win_autocmds_registered then
+    return
+  end
+  win_autocmds_registered = true
+
+  api.nvim_create_autocmd("WinNew", {
+    group = AUGROUP,
+    callback = function()
+      local win = api.nvim_get_current_win()
+      local buf = api.nvim_win_get_buf(win)
+      if vim.bo[buf].filetype == "weld_dashboard" and default_win_opts and not saved_win_opts[win] then
+        saved_win_opts[win] = vim.deepcopy(default_win_opts)
+      end
+    end,
+  })
+
+  api.nvim_create_autocmd({ "BufWinEnter", "BufEnter" }, {
+    group = AUGROUP,
+    callback = function()
+      local win = api.nvim_get_current_win()
+      if not api.nvim_win_is_valid(win) then
+        return
+      end
+      local cur_buf = api.nvim_win_get_buf(win)
+      if vim.bo[cur_buf].filetype ~= "weld_dashboard" and saved_win_opts[win] then
+        restore_win_opts(win)
+      end
+    end,
+  })
+
+  api.nvim_create_autocmd("WinClosed", {
+    group = AUGROUP,
+    callback = function(ev)
+      local closed_win = tonumber(ev.match)
+      if closed_win then
+        saved_win_opts[closed_win] = nil
+      end
+    end,
+  })
+end
+
 function M.open()
   refresh_highlights()
+  ensure_window_autocmds()
 
   local win = api.nvim_get_current_win()
   local cur_buf = api.nvim_get_current_buf()
@@ -439,11 +485,23 @@ function M.open()
   render(buf, win)
   bind_keymaps(buf)
 
-  api.nvim_create_autocmd("BufLeave", {
+  api.nvim_create_autocmd("BufWinLeave", {
     group = AUGROUP,
     buffer = buf,
-    callback = function()
-      restore_win_opts(api.nvim_get_current_win())
+    callback = function(ev)
+      local left_buf = ev.buf
+      vim.schedule(function()
+        for w, _ in pairs(saved_win_opts) do
+          if not api.nvim_win_is_valid(w) then
+            saved_win_opts[w] = nil
+          else
+            local wbuf = api.nvim_win_get_buf(w)
+            if wbuf ~= left_buf and vim.bo[wbuf].filetype ~= "weld_dashboard" then
+              restore_win_opts(w)
+            end
+          end
+        end
+      end)
     end,
   })
 
@@ -452,6 +510,7 @@ end
 
 function M.setup()
   refresh_highlights()
+  ensure_window_autocmds()
   if setup_done then
     return M
   end

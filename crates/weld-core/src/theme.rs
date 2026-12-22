@@ -78,7 +78,7 @@ impl Default for ThemePalette {
 
 fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
     let h = hex.strip_prefix('#')?;
-    if h.len() != 6 {
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&h[0..2], 16).ok()?;
@@ -188,7 +188,7 @@ pub fn load_theme(path: &Path) -> ThemeData {
         bg_accent: blend(accent, bg, if is_light { 0.18 } else { 0.24 }),
         border: blend(fg, bg, if is_light { 0.24 } else { 0.28 }),
         subtle: blend(fg, bg, if is_light { 0.32 } else { 0.34 }),
-        comment_fg: blend(muted, fg, if is_light { 0.15 } else { 0.10 }),
+        comment_fg: blend(fg, muted, if is_light { 0.15 } else { 0.10 }),
         delimiter_fg: blend(fg, muted, 0.50),
         bracket_fg: blend(fg, muted, 0.65),
         err_bg: blend(red, bg, if is_light { 0.10 } else { 0.14 }),

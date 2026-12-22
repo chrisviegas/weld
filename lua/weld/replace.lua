@@ -85,9 +85,13 @@ local function close_session(s)
   end
   s.closed = true
   s.timer = stop_timer(s.timer)
-  if s.job_id then
-    pcall(bridge.cancel, s.job_id)
-    s.job_id = nil
+  if s.preview_job_id then
+    pcall(bridge.cancel, s.preview_job_id)
+    s.preview_job_id = nil
+  end
+  if s.apply_job_id then
+    pcall(bridge.cancel, s.apply_job_id)
+    s.apply_job_id = nil
   end
   if s.augroup then
     pcall(api.nvim_del_augroup_by_id, s.augroup)
@@ -116,12 +120,19 @@ local function read_form(s)
     return "", "", ""
   end
   local lines = api.nvim_buf_get_lines(s.form_buf, 0, -1, false)
+  local changed = false
   while #lines < 3 do
     lines[#lines + 1] = ""
+    changed = true
   end
   if #lines > 3 then
     lines = { lines[1], lines[2], lines[3] }
+    changed = true
+  end
+  if changed and vim.bo[s.form_buf].modifiable then
+    s.normalizing = true
     api.nvim_buf_set_lines(s.form_buf, 0, -1, false, lines)
+    s.normalizing = false
   end
   return lines[1] or "", lines[2] or "", lines[3] or ""
 end
@@ -149,19 +160,24 @@ local function update_titles(s)
   local case_tag = s.case_sensitive == true and "Case" or (s.case_sensitive == false and "NoCase" or "Smart")
   local base = vim.fn.fnamemodify(s.root, ":t")
   if api.nvim_win_is_valid(s.form_win) then
+    local busy = s.applying and " [applying...]" or ""
     pcall(api.nvim_win_set_config, s.form_win, {
       title = {
         {
-          string.format(" Search & Replace [%s/%s] [%s]  <C-r> apply  <C-f> mode  <Tab> preview ", mode_tag, case_tag, base),
-          "WeldPickerPrompt",
+          string.format(" Search & Replace [%s/%s] [%s]%s ", mode_tag, case_tag, base, busy),
+          "FloatTitle",
         },
       },
       title_pos = "left",
+      footer = { { " <C-r> apply · <C-f> mode · <C-i> case · <Tab> preview · q/<C-c> close ", "Comment" } },
+      footer_pos = "center",
     })
   end
   if api.nvim_win_is_valid(s.preview_win) then
     local status
-    if s.loading then
+    if s.applying then
+      status = "applying..."
+    elseif s.loading then
       status = "searching..."
     elseif s.err_msg then
       status = s.err_msg
@@ -174,7 +190,7 @@ local function update_titles(s)
       )
     end
     pcall(api.nvim_win_set_config, s.preview_win, {
-      title = { { " Preview (" .. status .. ") ", "WeldPickerPrompt" } },
+      title = { { " Preview (" .. status .. ") ", "FloatTitle" } },
       title_pos = "left",
     })
   end
@@ -190,7 +206,7 @@ local function render_preview(s, matches)
 
   if not matches or #matches == 0 then
     lines[1] = s.err_msg and ("  " .. s.err_msg) or "  Type a search pattern above to preview replacements."
-    hls[1] = { 0, #lines[1], s.err_msg and "DiagnosticError" or "Comment" }
+    hls[1] = { 0, 0, #lines[1], s.err_msg and "DiagnosticError" or "Comment" }
   else
     local last_path = nil
     for _, m in ipairs(matches) do
@@ -241,16 +257,16 @@ local function render_preview(s, matches)
 end
 
 local function trigger_preview(s)
-  if s.closed then
+  if s.closed or s.applying or s.normalizing then
     return
   end
   s.timer = stop_timer(s.timer)
-  if s.job_id then
-    pcall(bridge.cancel, s.job_id)
-    s.job_id = nil
+  if s.preview_job_id then
+    pcall(bridge.cancel, s.preview_job_id)
+    s.preview_job_id = nil
   end
-  s.gen = s.gen + 1
-  local gen = s.gen
+  s.preview_gen = s.preview_gen + 1
+  local gen = s.preview_gen
 
   local pattern, replacement, glob = read_form(s)
   paint_form_labels(s)
@@ -274,10 +290,10 @@ local function trigger_preview(s)
   timer:start(DEBOUNCE_MS, 0, function()
     s.timer = stop_timer(s.timer)
     vim.schedule(function()
-      if s.closed or s.gen ~= gen then
+      if s.closed or s.applying or s.preview_gen ~= gen then
         return
       end
-      s.job_id = bridge.submit_replace_preview({
+      s.preview_job_id = bridge.submit_replace_preview({
         root = s.root,
         pattern = pattern,
         replacement = replacement,
@@ -286,10 +302,10 @@ local function trigger_preview(s)
         case_sensitive = s.case_sensitive,
         max_matches = 600,
       }, function(ev)
-        if s.closed or s.gen ~= gen then
+        if s.closed or s.preview_gen ~= gen then
           return
         end
-        s.job_id = nil
+        s.preview_job_id = nil
         s.loading = false
         if not ev.ok then
           s.err_msg = ev.error or "search error"
@@ -313,7 +329,7 @@ local function trigger_preview(s)
 end
 
 local function apply_all(s)
-  if s.closed then
+  if s.closed or s.applying then
     return
   end
   local pattern, replacement, glob = read_form(s)
@@ -322,11 +338,19 @@ local function apply_all(s)
     return
   end
 
-  s.loading = true
+  s.timer = stop_timer(s.timer)
+  if s.preview_job_id then
+    pcall(bridge.cancel, s.preview_job_id)
+    s.preview_job_id = nil
+  end
+  s.applying = true
+  if api.nvim_buf_is_valid(s.form_buf) then
+    vim.bo[s.form_buf].modifiable = false
+  end
   update_titles(s)
+
   local root = s.root
-  local gen = s.gen
-  s.job_id = bridge.submit_replace_apply({
+  s.apply_job_id = bridge.submit_replace_apply({
     root = root,
     pattern = pattern,
     replacement = replacement,
@@ -334,14 +358,16 @@ local function apply_all(s)
     fixed_strings = s.fixed_strings,
     case_sensitive = s.case_sensitive,
   }, function(ev)
-    if s.closed or s.gen ~= gen then
-      return
+    s.apply_job_id = nil
+    s.applying = false
+    if not s.closed and api.nvim_buf_is_valid(s.form_buf) then
+      vim.bo[s.form_buf].modifiable = true
     end
-    s.job_id = nil
-    s.loading = false
     if not ev.ok then
       vim.notify("Replace failed: " .. tostring(ev.error), vim.log.levels.ERROR, { title = "weld.replace" })
-      update_titles(s)
+      if not s.closed then
+        update_titles(s)
+      end
       return
     end
     vim.cmd("silent! checktime")
@@ -353,7 +379,9 @@ local function apply_all(s)
       msg = msg .. string.format(" (%d errors)", #ev.errors)
     end
     vim.notify(msg, vim.log.levels.INFO, { title = "weld.replace" })
-    trigger_preview(s)
+    if not s.closed then
+      trigger_preview(s)
+    end
   end)
 end
 
@@ -394,15 +422,19 @@ function M.open(opts)
   local preview_win = api.nvim_open_win(preview_buf, false, layout.preview)
   vim.wo[preview_win].cursorline = true
   vim.wo[preview_win].wrap = false
-  vim.wo[preview_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:WeldPickerBorder"
+  vim.wo[preview_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle,CursorLine:WeldPickerSelection"
 
   local form_win = api.nvim_open_win(form_buf, true, layout.form)
   vim.wo[form_win].wrap = false
-  vim.wo[form_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:WeldPickerBorder"
+  vim.wo[form_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle"
 
   local s = {
     closed = false,
-    gen = 1,
+    preview_gen = 1,
+    preview_job_id = nil,
+    apply_job_id = nil,
+    applying = false,
+    normalizing = false,
     root = root,
     fixed_strings = opts.fixed_strings == true,
     case_sensitive = opts.case_sensitive,
@@ -452,11 +484,46 @@ function M.open(opts)
   bind_common(form_buf)
   bind_common(preview_buf)
 
-  -- Navigate between the 3 form fields cleanly with Enter / C-j / C-k
+  -- Protect the 3-field form structure from Backspace/Delete/dd/o/O joining or deleting rows
+  vim.keymap.set("i", "<BS>", function()
+    local row, col = unpack(api.nvim_win_get_cursor(s.form_win))
+    if col == 0 then
+      if row > 1 then
+        local prev_line = api.nvim_buf_get_lines(form_buf, row - 2, row - 1, false)[1] or ""
+        api.nvim_win_set_cursor(s.form_win, { row - 1, #prev_line })
+      end
+      return ""
+    end
+    return "<BS>"
+  end, { buffer = form_buf, expr = true, nowait = true, silent = true })
+
+  vim.keymap.set("i", "<Del>", function()
+    local row, col = unpack(api.nvim_win_get_cursor(s.form_win))
+    local line = api.nvim_buf_get_lines(form_buf, row - 1, row, false)[1] or ""
+    if col >= #line then
+      return ""
+    end
+    return "<Del>"
+  end, { buffer = form_buf, expr = true, nowait = true, silent = true })
+
+  vim.keymap.set("n", "dd", function()
+    if s.applying then return end
+    local row = api.nvim_win_get_cursor(s.form_win)[1]
+    api.nvim_buf_set_lines(form_buf, row - 1, row, false, { "" })
+    paint_form_labels(s)
+    trigger_preview(s)
+  end, { buffer = form_buf, nowait = true, silent = true })
+
+  vim.keymap.set("n", "o", "<Nop>", { buffer = form_buf, nowait = true, silent = true })
+  vim.keymap.set("n", "O", "<Nop>", { buffer = form_buf, nowait = true, silent = true })
+
+  -- Navigate between the 3 form fields cleanly with Enter
   vim.keymap.set("i", "<CR>", function()
+    read_form(s)
     local row = api.nvim_win_get_cursor(s.form_win)[1]
     if row < 3 then
-      api.nvim_win_set_cursor(s.form_win, { row + 1, #api.nvim_buf_get_lines(form_buf, row, row + 1, false)[1] })
+      local next_line = api.nvim_buf_get_lines(form_buf, row, row + 1, false)[1] or ""
+      api.nvim_win_set_cursor(s.form_win, { row + 1, #next_line })
     else
       vim.cmd("stopinsert")
       if api.nvim_win_is_valid(s.preview_win) then
@@ -485,6 +552,20 @@ function M.open(opts)
     buffer = form_buf,
     callback = function()
       trigger_preview(s)
+    end,
+  })
+  api.nvim_create_autocmd("VimResized", {
+    group = s.augroup,
+    callback = function()
+      if s.closed then return end
+      local nl = compute_layout()
+      if api.nvim_win_is_valid(s.form_win) then
+        pcall(api.nvim_win_set_config, s.form_win, nl.form)
+      end
+      if api.nvim_win_is_valid(s.preview_win) then
+        pcall(api.nvim_win_set_config, s.preview_win, nl.preview)
+      end
+      update_titles(s)
     end,
   })
 

@@ -258,12 +258,15 @@ pub fn preview_replace(
         let Ok(text) = String::from_utf8(raw) else { continue };
 
         let mut file_hit = false;
-        for (idx, raw_line) in text.split('\n').enumerate() {
+        for (idx, piece) in text.split_inclusive('\n').enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 cancelled = true;
                 break;
             }
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let line = piece
+                .strip_suffix("\r\n")
+                .or_else(|| piece.strip_suffix('\n'))
+                .unwrap_or(piece);
             if let Some((col, count, after)) =
                 replace_line(&matcher, line, rep_bytes, opts.fixed_strings)
             {
@@ -369,9 +372,28 @@ pub fn apply_replace(
             continue;
         }
 
-        let perms = fs::metadata(&path).ok().map(|m| m.permissions());
+        let before_meta = fs::metadata(&path).ok();
+        let before_sig = before_meta.as_ref().map(|m| (m.len(), m.modified().ok()));
+        let perms = before_meta.map(|m| m.permissions());
+
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let write_outcome: Result<(), String> = (|| {
+            if let Some(expected) = before_sig {
+                if let Ok(now_meta) = fs::metadata(&path) {
+                    let now_sig = (now_meta.len(), now_meta.modified().ok());
+                    if now_sig != expected {
+                        return Err("file changed on disk concurrently; skipped".to_string());
+                    }
+                }
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled before persist".to_string());
+            }
             let mut tmp =
                 NamedTempFile::new_in(parent).map_err(|e| format!("tempfile create failed: {e}"))?;
             tmp.write_all(rebuilt.as_bytes())
@@ -381,6 +403,9 @@ pub fn apply_replace(
                 .map_err(|e| format!("tempfile sync failed: {e}"))?;
             if let Some(p) = perms {
                 let _ = tmp.as_file().set_permissions(p);
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled before persist".to_string());
             }
             tmp.persist(&path)
                 .map_err(|e| format!("atomic persist failed: {}", e.error))?;
@@ -472,5 +497,27 @@ mod tests {
             fs::read_to_string(dir.path().join("cost.txt")).unwrap(),
             "price is $100\n"
         );
+    }
+
+    #[test]
+    fn preview_and_apply_agree_on_trailing_newline() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("one.txt"), "foo\n").unwrap();
+        let opts = ReplaceOptions {
+            root: dir.path().to_path_buf(),
+            pattern: "^".to_string(),
+            replacement: "> ".to_string(),
+            glob: None,
+            fixed_strings: false,
+            case_sensitive: None,
+            max_matches: 50,
+        };
+        let cancel = AtomicBool::new(false);
+        let preview = preview_replace(&opts, &cancel).unwrap();
+        assert_eq!(preview.total_matches, 1);
+        assert_eq!(preview.matches.len(), 1);
+        let applied = apply_replace(&opts, &cancel).unwrap();
+        assert_eq!(applied.replacements, 1);
+        assert_eq!(fs::read_to_string(dir.path().join("one.txt")).unwrap(), "> foo\n");
     }
 }

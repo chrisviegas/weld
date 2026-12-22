@@ -451,7 +451,7 @@ local function update_preview()
     title = title,
     title_pos = "left",
     focusable = false,
-    zindex = 50,
+    zindex = 65,
   }
 
   if not state.preview_win or not api.nvim_win_is_valid(state.preview_win) then
@@ -461,7 +461,7 @@ local function update_preview()
     vim.wo[state.preview_win].relativenumber = false
     vim.wo[state.preview_win].signcolumn = "no"
     vim.wo[state.preview_win].cursorline = false
-    vim.wo[state.preview_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:Title"
+    vim.wo[state.preview_win].winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle"
   else
     pcall(api.nvim_win_set_config, state.preview_win, cfg)
   end
@@ -533,7 +533,7 @@ local function render(preserve_path)
   if root_label == "" then
     root_label = state.root or "/"
   end
-  local header = ICONS.root .. root_label
+  local header = " " .. ICONS.root .. root_label
   lines[1] = header
 
   -- Tree lines
@@ -541,10 +541,10 @@ local function render(preserve_path)
   for i, entry in ipairs(entries) do
     local indent = string.rep(guide, entry.depth)
     local icon = file_icon(entry.name, entry.is_dir, entry.expanded, entry.is_symlink)
-    local text = indent .. icon .. entry.name
+    local text = " " .. indent .. icon .. entry.name
     lines[i + 1] = text
 
-    local indent_end = #indent
+    local indent_end = 1 + #indent
     local icon_end = indent_end + #icon
     local name_end = #text
 
@@ -615,8 +615,8 @@ local function render(preserve_path)
   })
 
   for _, h in ipairs(hls) do
-    if h.indent_end > 0 then
-      api.nvim_buf_set_extmark(state.buf, NS, h.row, 0, {
+    if h.indent_end > 1 then
+      api.nvim_buf_set_extmark(state.buf, NS, h.row, 1, {
         end_col = h.indent_end,
         hl_group = "WeldExplorerIndent",
       })
@@ -648,14 +648,6 @@ local function render(preserve_path)
     state.preview_path = nil
     update_preview()
   end
-end
-
-local function unquote_git_path(p)
-  if vim.startswith(p, '"') and vim.endswith(p, '"') then
-    p = p:sub(2, -2)
-    p = p:gsub('\\"', '"'):gsub("\\\\", "\\")
-  end
-  return p
 end
 
 local function classify_git_xy(xy)
@@ -694,8 +686,8 @@ local function refresh_git()
   git_root = norm_path(git_root)
 
   vim.system(
-    { "git", "-C", root, "status", "--porcelain=v1", "-uall", "--ignored=matching" },
-    { text = true },
+    { "git", "-C", root, "status", "--porcelain=v1", "-uall", "--ignored=matching", "-z" },
+    { text = false },
     function(res)
       vim.schedule(function()
         if seq ~= state.git_seq or not M.is_open() or state.root ~= root then
@@ -717,19 +709,25 @@ local function refresh_git()
           end
         end
 
-        for line in res.stdout:gmatch("[^\r\n]+") do
-          if #line >= 4 then
-            local xy = line:sub(1, 2)
-            local raw_path = line:sub(4)
-            local arrow = raw_path:find(" -> ", 1, true)
-            if arrow then
-              raw_path = raw_path:sub(arrow + 4)
+        local records = vim.split(res.stdout, "\0", { plain = true })
+        local idx = 1
+        while idx <= #records do
+          local rec = records[idx]
+          idx = idx + 1
+          if #rec >= 4 then
+            local xy = rec:sub(1, 2)
+            local raw_path = rec:sub(4)
+            local x, y = xy:sub(1, 1), xy:sub(2, 2)
+            if x == "R" or x == "C" or y == "R" or y == "C" then
+              idx = idx + 1
             end
-            raw_path = unquote_git_path(raw_path)
             if #raw_path > 1 and raw_path:sub(-1) == "/" then
               raw_path = raw_path:sub(1, -2)
             end
-            local abs = norm_path(join_path(git_root, raw_path))
+            local abs = vim.fs.normalize(join_path(git_root, raw_path))
+            if #abs > 1 and abs:sub(-1) == "/" then
+              abs = abs:sub(1, -2)
+            end
             local kind = classify_git_xy(xy)
             if kind == "ignored" then
               ignored_map[abs] = true
@@ -767,6 +765,9 @@ local function refresh_all(preserve_path)
 end
 
 local function open_file(path, mode)
+  close_preview()
+  state.preview_enabled = false
+
   local target_win = find_target_win()
   if target_win and api.nvim_win_is_valid(target_win) then
     api.nvim_set_current_win(target_win)
@@ -1019,6 +1020,10 @@ local function action_rename()
       return
     end
     local new_path = join_path(node.parent, trimmed)
+    if uv.fs_stat(new_path) then
+      vim.notify("Destination already exists: " .. new_path, vim.log.levels.ERROR, { title = "weld" })
+      return
+    end
     vim.fn.mkdir(vim.fs.dirname(new_path), "p")
     local ok, err = lsp_rename_path(node.path, new_path)
     if not ok then
@@ -1036,23 +1041,24 @@ local function action_delete()
   if not node then
     return
   end
-  local rel = rel_to_root(node.path)
-  local kind = node.is_dir and "directory" or "file"
-  local choice = vim.fn.confirm(string.format("Delete %s %q?", kind, rel), "&Yes\n&No", 2)
-  if choice ~= 1 then
-    return
-  end
-  local ok, err = pcall(vim.fs.rm, node.path, { recursive = true, force = true })
-  if not ok then
-    vim.notify("Delete failed: " .. tostring(err), vim.log.levels.ERROR, { title = "weld" })
-    return
-  end
-  wipe_matching_buffers(node.path)
-  state.expanded[node.path] = nil
-  if state.clipboard and state.clipboard.path == node.path then
-    state.clipboard = nil
-  end
-  refresh_all()
+  vim.ui.select({ "Yes, delete", "Cancel" }, {
+    prompt = "Delete " .. node.name .. "?",
+  }, function(choice)
+    if choice ~= "Yes, delete" then
+      return
+    end
+    local ok, err = pcall(vim.fs.rm, node.path, { recursive = true, force = true })
+    if not ok then
+      vim.notify("Delete failed: " .. tostring(err), vim.log.levels.ERROR, { title = "weld" })
+      return
+    end
+    wipe_matching_buffers(node.path)
+    state.expanded[node.path] = nil
+    if state.clipboard and state.clipboard.path == node.path then
+      state.clipboard = nil
+    end
+    refresh_all()
+  end)
 end
 
 local function action_mark(mode)
@@ -1285,13 +1291,15 @@ function M.open(opts)
   wo.winfixwidth = true
   wo.number = false
   wo.relativenumber = false
-  wo.signcolumn = "yes:1"
+  wo.signcolumn = "no"
   wo.cursorline = true
   wo.wrap = false
   wo.foldcolumn = "0"
+  wo.colorcolumn = ""
   wo.spell = false
   wo.list = false
   wo.fillchars = "eob: "
+  wo.winhighlight = "CursorLine:WeldPickerSelection"
 
   state.win = win
   state.buf = buf
@@ -1305,6 +1313,16 @@ function M.open(opts)
     callback = function()
       if state.preview_enabled then
         update_preview()
+      end
+    end,
+  })
+  api.nvim_create_autocmd("WinLeave", {
+    group = AUGROUP_WIN,
+    buffer = buf,
+    callback = function()
+      if state.preview_enabled or state.preview_win then
+        close_preview()
+        state.preview_enabled = false
       end
     end,
   })
@@ -1333,7 +1351,8 @@ end
 function M.toggle(opts)
   opts = opts or {}
   if M.is_open() then
-    if opts.root and norm_path(opts.root) ~= state.root then
+    local in_explorer = api.nvim_get_current_win() == state.win
+    if not in_explorer and opts.root and norm_path(opts.root) ~= state.root then
       return M.open(opts)
     end
     M.close()
@@ -1375,6 +1394,29 @@ function M.setup(opts)
   api.nvim_create_autocmd("ColorScheme", {
     group = AUGROUP_GLOBAL,
     callback = setup_highlights,
+  })
+
+  -- Auto-close explorer sidebar when the last normal editor window quits (:q)
+  api.nvim_create_autocmd("QuitPre", {
+    group = AUGROUP_GLOBAL,
+    callback = function()
+      if not M.is_open() then
+        return
+      end
+      local cur = api.nvim_get_current_win()
+      if cur == state.win then
+        return
+      end
+      local normal_others = 0
+      for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+        if w ~= state.win and w ~= cur and is_normal_win(w) then
+          normal_others = normal_others + 1
+        end
+      end
+      if normal_others == 0 then
+        pcall(api.nvim_win_close, state.win, true)
+      end
+    end,
   })
 
   -- Open explorer when entering a directory buffer
@@ -1420,8 +1462,13 @@ function M.setup(opts)
 
   local map = vim.keymap.set
   map("n", "<leader>e", function()
+    if M.is_open() and api.nvim_get_current_win() == state.win then
+      M.close()
+      return
+    end
+    local target_buf = (state.prev_win and api.nvim_win_is_valid(state.prev_win)) and api.nvim_win_get_buf(state.prev_win) or 0
     local ok_root, root_mod = pcall(require, "weld.root")
-    local root = (ok_root and root_mod.get()) or uv.cwd()
+    local root = (ok_root and root_mod.get({ buf = is_normal_win(api.nvim_get_current_win()) and 0 or target_buf })) or uv.cwd()
     M.toggle({ root = root })
   end, { desc = "Toggle File Explorer (root)" })
 

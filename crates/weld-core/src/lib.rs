@@ -102,7 +102,9 @@ pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem
     }
 
     let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
-    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    // Disable grapheme normalization mismatch so `indices()` char positions always align
+    // 1:1 with `text.char_indices()` even on decomposed Unicode (e.g. `a` + U+0301).
+    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Never);
     let mut utf32_buf = Vec::new();
     let mut char_pos_buf = Vec::new();
 

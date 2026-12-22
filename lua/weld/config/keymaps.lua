@@ -76,7 +76,6 @@ function M.setup()
   map("n", "]b", "<cmd>bnext<cr>", { desc = "Next buffer" })
   map("n", "<leader>bb", "<cmd>e #<cr>", { desc = "Switch to other buffer" })
   map("n", "<leader>`", "<cmd>e #<cr>", { desc = "Switch to other buffer" })
-  map("n", "<leader>bD", "<cmd>bd<cr>", { desc = "Delete buffer and window" })
 
   -- Clear hlsearch + stop snippet on <Esc>
   map({ "i", "n", "s" }, "<Esc>", function()
@@ -105,9 +104,30 @@ function M.setup()
   map("x", "<", "<gv")
   map("x", ">", ">gv")
 
-  -- Comments below/above
-  map("n", "gco", "o<esc>Vcx<esc><cmd>normal gcc<cr>fxa<bs>", { desc = "Add comment below" })
-  map("n", "gcO", "O<esc>Vcx<esc><cmd>normal gcc<cr>fxa<bs>", { desc = "Add comment above" })
+  -- Comments below/above (safe when commentstring is empty, preserves unnamed register)
+  local function add_comment(below)
+    return function()
+      local cs = vim.bo.commentstring
+      if not cs or cs == "" or not cs:find("%%s") then
+        vim.cmd("normal! " .. (below and "o" or "O"))
+        vim.cmd("startinsert!")
+        return
+      end
+      local prefix, suffix = cs:match("^(.-)%%s(.*)$")
+      prefix = (prefix or ""):gsub("%s+$", "") .. " "
+      suffix = suffix or ""
+      local row = vim.api.nvim_win_get_cursor(0)[1]
+      local cur_line = vim.api.nvim_buf_get_lines(0, row - 1, row, false)[1] or ""
+      local indent = cur_line:match("^(%s*)") or ""
+      local target_row = below and row or (row - 1)
+      local text = indent .. prefix .. suffix
+      vim.api.nvim_buf_set_lines(0, target_row, target_row, false, { text })
+      vim.api.nvim_win_set_cursor(0, { target_row + 1, #indent + #prefix })
+      vim.cmd("startinsert")
+    end
+  end
+  map("n", "gco", add_comment(true), { desc = "Add comment below" })
+  map("n", "gcO", add_comment(false), { desc = "Add comment above" })
 
   -- Diagnostics & quickfix/loclist
   map("n", "<leader>cd", vim.diagnostic.open_float, { desc = "Line diagnostics" })

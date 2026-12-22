@@ -54,12 +54,12 @@ local function slice_next_word(item)
     local first_line = text:match("^([^\n]*)") or text
     prefix_len = lcp_len(line_text:sub(start_col + 1), first_line)
     if start_row == cursor_row then
-      prefix_len = math.max(prefix_len, math.max(0, cursor_col - start_col))
+      prefix_len = math.min(prefix_len, math.max(0, cursor_col - start_col))
     end
   end
 
   if prefix_len >= #text then
-    return item
+    return nil
   end
 
   local prefix = text:sub(1, prefix_len)
@@ -115,16 +115,25 @@ function M.enable()
   return true
 end
 
+function M.clear_commands(buf)
+  for _, name in ipairs({ "LspCopilotSignIn", "LspCopilotSignOut" }) do
+    pcall(vim.api.nvim_buf_del_user_command, buf, name)
+  end
+end
+
 function M.disable()
   vim.g.copilot_on = false
   if vim.lsp.inline_completion then
     vim.lsp.inline_completion.enable(false)
   end
+  local clients = vim.lsp.get_clients({ name = "copilot" })
+  for _, client in ipairs(clients) do
+    for buf in pairs(client.attached_buffers or {}) do M.clear_commands(buf) end
+  end
+  -- Neovim 0.12 also stops clients when disabling their configuration.
   vim.lsp.enable("copilot", false)
-  for _, client in ipairs(vim.lsp.get_clients({ name = "copilot" })) do
-    pcall(function()
-      client:stop(true)
-    end)
+  for _, client in ipairs(clients) do
+    if not client.is_stopped or not client:is_stopped() then client:stop() end
   end
   vim.notify("Copilot: OFF", vim.log.levels.INFO, { title = "weld" })
   vim.cmd.redrawstatus()
@@ -167,7 +176,7 @@ function M.setup()
       end
       if not vim.g.copilot_on then
         pcall(function()
-          client:stop(true)
+          client:stop()
         end)
         return
       end

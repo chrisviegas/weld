@@ -112,16 +112,17 @@ local function render(state, prefix)
     return
   end
   local lines, marks, width = layout(items)
-  local height = math.min(#lines, math.max(1, vim.o.lines - 5))
+  local height = math.min(#lines, math.max(1, vim.o.lines - vim.o.cmdheight - 4))
   local config = {
     relative = "editor", style = "minimal", border = "rounded",
     title = { { " Keys  " .. (prefix == "" and "Buffer" or prefix) .. " ", "FloatTitle" } },
     width = width, height = height, col = math.floor((vim.o.columns - width - 2) / 2),
-    row = math.max(0, vim.o.lines - height - 3), noautocmd = true,
+    row = math.max(0, vim.o.lines - height - vim.o.cmdheight - 3), noautocmd = true,
   }
   if not state.scratch then
     state.scratch = api.nvim_create_buf(false, true)
     vim.bo[state.scratch].bufhidden = "wipe"
+    vim.bo[state.scratch].filetype = "weld_whichkey"
   end
   local buf = state.scratch
   vim.bo[buf].modifiable = true
@@ -153,7 +154,7 @@ local function render(state, prefix)
   end
   local function execute(lhs)
     M.close()
-    api.nvim_feedkeys(vim.keycode(lhs), "m", false)
+    api.nvim_feedkeys(vim.keycode(lhs), "mi", false)
   end
   for _, item in ipairs(items) do
     if item.group then
@@ -191,11 +192,19 @@ function M.show(prefix, opts)
   render(state, prefix)
 end
 
-function M.setup()
-  api.nvim_set_hl(0, "WeldWhichKeyKey", { default = true, bold = true, fg = api.nvim_get_hl(0, { name = "Function", link = false }).fg })
+local function highlights()
+  api.nvim_set_hl(0, "WeldWhichKeyKey", { bold = true, fg = api.nvim_get_hl(0, { name = "Function", link = false }).fg })
   for suffix, link in pairs({ Group = "Keyword", Desc = "NormalFloat", Sep = "Comment" }) do
-    api.nvim_set_hl(0, "WeldWhichKey" .. suffix, { default = true, link = link })
+    api.nvim_set_hl(0, "WeldWhichKey" .. suffix, { link = link })
   end
+end
+
+function M.setup()
+  highlights()
+  api.nvim_create_autocmd("ColorScheme", {
+    group = api.nvim_create_augroup("WeldWhichKey", { clear = true }),
+    callback = highlights,
+  })
   api.nvim_create_user_command("WeldKeys", function(cmd)
     M.show(cmd.args ~= "" and cmd.args or "<leader>")
   end, { nargs = "?" })

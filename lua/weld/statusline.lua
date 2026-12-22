@@ -68,11 +68,36 @@ local function branch(path)
   return ok and b or nil
 end
 
+local SPECIAL_TITLES = {
+  weld_dashboard = "WELD",
+  weld_explorer = "Explorer",
+  weld_picker_prompt = "Picker",
+  weld_picker_results = "Picker",
+  weld_picker_preview = "Picker",
+  weld_replace_form = "Search & Replace",
+  weld_replace_preview = "Search & Replace",
+  weld_harpoon = "Harpoon",
+  weld_trouble = "Trouble",
+  weld_whichkey = "Keys",
+}
+
 local function refresh()
   local buf = api.nvim_get_current_buf()
   local name = api.nvim_buf_get_name(buf)
-  local file = { name = name ~= "" and name or "[No Name]" }
-  if vim.bo[buf].buftype == "" then
+  local ft = vim.bo[buf].filetype
+  local bt = vim.bo[buf].buftype
+  local file = { name = name ~= "" and name or "[No Name]", special = false }
+
+  if SPECIAL_TITLES[ft] then
+    file.name = SPECIAL_TITLES[ft]
+    file.special = true
+  elseif bt == "terminal" then
+    file.name = name:find("lazygit", 1, true) and "Lazygit" or "Terminal"
+    file.special = true
+  elseif bt == "nofile" and name == "" and (api.nvim_win_get_config(0).relative or "") ~= "" then
+    file.name = "Prompt"
+    file.special = true
+  elseif bt == "" then
     local ok, root = pcall(require, "weld.root")
     local base = ok and root.get({ buf = buf }) or vim.fn.getcwd()
     if name ~= "" then
@@ -92,22 +117,30 @@ function M.render()
     parts[#parts + 1] = "%#WeldStatus" .. group .. "# " .. value:gsub("%%", "%%%%") .. " "
   end
   add("Mode" .. mode[1], mode[2])
-  local file = files[api.nvim_get_current_buf()]
+  local buf = api.nvim_get_current_buf()
+  local ft = vim.bo[buf].filetype
+  local file = files[buf]
+  if not file then
+    refresh()
+    file = files[buf]
+  end
   if file and file.branch then
     add("Branch", " " .. file.branch)
   end
   parts[#parts + 1] = "%<"
   add("File", file and file.name or "[No Name]")
-  if vim.bo.modified then
-    add("Mod", "[+]")
-  end
-  if vim.bo.readonly then
-    add("Muted", "[-]")
-  end
-  local counts = vim.diagnostic.count(0)
-  for severity, spec in ipairs(diagnostics) do
-    if (counts[severity] or 0) > 0 then
-      add(spec[1], spec[2] .. " " .. counts[severity])
+  if not (file and file.special) then
+    if vim.bo.modified then
+      add("Mod", "[+]")
+    end
+    if vim.bo.readonly then
+      add("Muted", "[-]")
+    end
+    local counts = vim.diagnostic.count(0)
+    for severity, spec in ipairs(diagnostics) do
+      if (counts[severity] or 0) > 0 then
+        add(spec[1], spec[2] .. " " .. counts[severity])
+      end
     end
   end
   parts[#parts + 1] = "%#WeldStatusBg#%="
@@ -118,19 +151,23 @@ function M.render()
   if vim.g.copilot_on == true then
     add("Copilot", "")
   end
-  local clients = {}
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
-    if client.name ~= "copilot" then
-      clients[#clients + 1] = client.name
+  if not (file and file.special) then
+    local clients = {}
+    for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+      if client.name ~= "copilot" then
+        clients[#clients + 1] = client.name
+      end
     end
+    if #clients > 0 then
+      add("Lsp", " " .. table.concat(clients, ", "))
+    end
+    if ft ~= "" then
+      add("Muted", ft)
+    end
+    parts[#parts + 1] = "%#WeldStatusBg# %l:%c  %p%% "
+  else
+    parts[#parts + 1] = "%#WeldStatusBg# "
   end
-  if #clients > 0 then
-    add("Lsp", " " .. table.concat(clients, ", "))
-  end
-  if vim.bo.filetype ~= "" then
-    add("Muted", vim.bo.filetype)
-  end
-  parts[#parts + 1] = "%#WeldStatusBg# %l:%c  %p%% "
   return table.concat(parts)
 end
 

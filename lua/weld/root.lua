@@ -32,7 +32,7 @@ end
 
 function M.setup()
   cache = {}
-  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach", "BufWritePost", "DirChanged", "BufEnter", "BufDelete" }, {
+  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach", "BufWritePost", "DirChanged", "BufEnter", "BufDelete", "BufFilePost", "BufWipeout" }, {
     group = vim.api.nvim_create_augroup("WeldRoot", { clear = true }),
     callback = function(ev)
       if ev.event == "DirChanged" then

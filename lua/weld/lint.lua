@@ -46,7 +46,7 @@ local function with_go_flags(cb)
         return
       end
       go_flags = res.stdout:match("version%s+v?1%.") and { "--out-format", "json" }
-        or { "--output.json.path", "stdout", "--output.text.path", "/dev/null" }
+        or { "--output.json.path", "stdout", "--output.text.path", "/dev/null", "--show-stats=false" }
       for _, fn in ipairs(cbs) do
         fn(go_flags)
       end
@@ -81,6 +81,10 @@ local function request(buf, debounce)
   cancel(state)
   if state.name and state.name ~= name then
     vim.diagnostic.reset(namespaces[state.name], buf)
+  end
+  if name == "shellcheck" and #vim.lsp.get_clients({ bufnr = buf, name = "bashls" }) > 0 then
+    vim.diagnostic.reset(namespaces.shellcheck, buf)
+    name = nil
   end
   if not name then
     states[buf] = nil
@@ -121,7 +125,9 @@ local function request(buf, debounce)
         return
       end
       state.job_id = nil
-      if ev.ok and not ev.cancelled and type(ev.diagnostics) == "table" then
+      if not ev.ok and ev.error and not ev.cancelled then
+        vim.notify_once(name .. ": " .. tostring(ev.error), vim.log.levels.WARN)
+      elseif ev.ok and not ev.cancelled and type(ev.diagnostics) == "table" then
         vim.diagnostic.set(namespaces[name], buf, ev.diagnostics)
       end
     end)
@@ -180,10 +186,14 @@ end
 
 function M.setup()
   local group = api.nvim_create_augroup("WeldLint", { clear = true })
-  api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "InsertLeave" }, {
+  api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "InsertLeave", "FileType", "BufFilePost", "LspAttach", "LspDetach" }, {
     group = group,
     callback = function(ev)
-      request(ev.buf, true)
+      if ev.event == "LspDetach" then
+        vim.schedule(function() request(ev.buf, true) end)
+      else
+        request(ev.buf, true)
+      end
     end,
   })
   api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {

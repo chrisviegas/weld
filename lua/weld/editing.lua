@@ -82,6 +82,9 @@ end
 
 local function edit(key)
   reset()
+  if key == "<CR>" and fn.pumvisible() == 1 then
+    return fn.complete_info({ "selected" }).selected ~= -1 and "<C-y>" or key
+  end
   if not active() then return key end
   local left, right = context()
   local before, after = left:sub(-1), right:sub(1, 1)
@@ -89,7 +92,7 @@ local function edit(key)
   if key == "<BS>" then
     if empty or (quotes[before] and before == after) then return "<BS><Del>" end
   elseif key == "<CR>" then
-    if empty and fn.pumvisible() == 0 then
+    if empty then
       local indent = left:match("^%s*")
       return "<CR>0<C-d>" .. indent .. "<C-o>O0<C-d>" .. indent .. "<C-t>"
     end
