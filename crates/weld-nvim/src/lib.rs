@@ -10,7 +10,12 @@ use crossbeam_channel::{Receiver, Sender, TrySendError};
 use mlua::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::{read, write};
-use weld_core::{FilesResult, GrepResult, VERSION, fuzzy_rank, grep_files, list_files};
+use weld_core::{
+    FilesResult, GitStatusMap, GrepResult, LintRequest, LintResult, ReplaceApplyResult,
+    ReplaceOptions, ReplacePreviewResult, VERSION, apply_replace, fuzzy_rank, git_branch,
+    git_status_tree, grep_files, list_dir, list_files, load_theme, preview_replace, read_optional,
+    run_lint, scan_todos, write_atomic,
+};
 
 const JOB_QUEUE_CAP: usize = 64;
 const EVENT_QUEUE_CAP: usize = 256;
@@ -26,6 +31,12 @@ enum JobKind {
         pattern: String,
         max_results: usize,
     },
+    ReplacePreview(ReplaceOptions),
+    ReplaceApply(ReplaceOptions),
+    GitStatusTree {
+        root: PathBuf,
+    },
+    Lint(LintRequest),
 }
 
 struct Job {
@@ -37,6 +48,10 @@ struct Job {
 enum EventPayload {
     Files(FilesResult),
     Grep(GrepResult),
+    ReplacePreview(ReplacePreviewResult),
+    ReplaceApply(ReplaceApplyResult),
+    GitStatusTree(GitStatusMap),
+    Lint(LintResult),
     Error(String),
 }
 
@@ -101,6 +116,21 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
                                 max_results,
                             } => match grep_files(&root, &pattern, max_results, &cancel) {
                                 Ok(r) => EventPayload::Grep(r),
+                                Err(e) => EventPayload::Error(e),
+                            },
+                            JobKind::ReplacePreview(opts) => match preview_replace(&opts, &cancel) {
+                                Ok(r) => EventPayload::ReplacePreview(r),
+                                Err(e) => EventPayload::Error(e),
+                            },
+                            JobKind::ReplaceApply(opts) => match apply_replace(&opts, &cancel) {
+                                Ok(r) => EventPayload::ReplaceApply(r),
+                                Err(e) => EventPayload::Error(e),
+                            },
+                            JobKind::GitStatusTree { root } => {
+                                EventPayload::GitStatusTree(git_status_tree(&root))
+                            }
+                            JobKind::Lint(req) => match run_lint(&req, &cancel) {
+                                Ok(r) => EventPayload::Lint(r),
                                 Err(e) => EventPayload::Error(e),
                             },
                         }));
@@ -215,6 +245,68 @@ fn event_to_lua(lua: &Lua, ev: JobEvent) -> LuaResult<LuaTable> {
             }
             tbl.set("matches", matches_tbl)?;
         }
+        EventPayload::ReplacePreview(res) => {
+            tbl.set("kind", "replace_preview")?;
+            tbl.set("ok", true)?;
+            tbl.set("root", res.root)?;
+            tbl.set("pattern", res.pattern)?;
+            tbl.set("replacement", res.replacement)?;
+            tbl.set("files_matched", res.files_matched)?;
+            tbl.set("total_matches", res.total_matches)?;
+            tbl.set("truncated", res.truncated)?;
+            tbl.set("cancelled", res.cancelled)?;
+            let matches_tbl = lua.create_table_with_capacity(res.matches.len(), 0)?;
+            for (i, m) in res.matches.into_iter().enumerate() {
+                let row = lua.create_table()?;
+                row.set("path", m.path)?;
+                row.set("line", m.line)?;
+                row.set("column", m.column)?;
+                row.set("before", m.before)?;
+                row.set("after", m.after)?;
+                matches_tbl.raw_set(i + 1, row)?;
+            }
+            tbl.set("matches", matches_tbl)?;
+        }
+        EventPayload::ReplaceApply(res) => {
+            tbl.set("kind", "replace_apply")?;
+            tbl.set("ok", true)?;
+            tbl.set("files_changed", res.files_changed)?;
+            tbl.set("replacements", res.replacements)?;
+            tbl.set("changed_paths", res.changed_paths)?;
+            tbl.set("errors", res.errors)?;
+            tbl.set("cancelled", res.cancelled)?;
+        }
+        EventPayload::GitStatusTree(map) => {
+            tbl.set("kind", "git_status_tree")?;
+            tbl.set("ok", true)?;
+            let entries = lua.create_table_with_capacity(0, map.entries.len())?;
+            for (k, v) in map.entries {
+                entries.set(k, v)?;
+            }
+            tbl.set("entries", entries)?;
+        }
+        EventPayload::Lint(res) => {
+            tbl.set("kind", "lint")?;
+            tbl.set("ok", true)?;
+            tbl.set("linter", res.linter)?;
+            tbl.set("cancelled", res.cancelled)?;
+            let diags = lua.create_table_with_capacity(res.diagnostics.len(), 0)?;
+            for (i, d) in res.diagnostics.into_iter().enumerate() {
+                let row = lua.create_table()?;
+                row.set("lnum", d.lnum)?;
+                row.set("end_lnum", d.end_lnum)?;
+                row.set("col", d.col)?;
+                row.set("end_col", d.end_col)?;
+                row.set("severity", d.severity)?;
+                row.set("source", d.source)?;
+                if let Some(code) = d.code {
+                    row.set("code", code)?;
+                }
+                row.set("message", d.message)?;
+                diags.raw_set(i + 1, row)?;
+            }
+            tbl.set("diagnostics", diags)?;
+        }
         EventPayload::Error(msg) => {
             tbl.set("kind", "error")?;
             tbl.set("ok", false)?;
@@ -283,6 +375,72 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
         )?;
 
         exports.set(
+            "submit_replace_preview",
+            lua.create_function(|_, opts: LuaTable| {
+                guard_lua(|| {
+                    let req = ReplaceOptions {
+                        root: PathBuf::from(opts.get::<String>("root")?),
+                        pattern: opts.get::<String>("pattern")?,
+                        replacement: opts.get::<Option<String>>("replacement")?.unwrap_or_default(),
+                        glob: opts.get::<Option<String>>("glob")?,
+                        fixed_strings: opts.get::<Option<bool>>("fixed_strings")?.unwrap_or(false),
+                        case_sensitive: opts.get::<Option<bool>>("case_sensitive")?,
+                        max_matches: opts.get::<Option<usize>>("max_matches")?.unwrap_or(1000),
+                    };
+                    submit_job(JobKind::ReplacePreview(req))
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "submit_replace_apply",
+            lua.create_function(|_, opts: LuaTable| {
+                guard_lua(|| {
+                    let req = ReplaceOptions {
+                        root: PathBuf::from(opts.get::<String>("root")?),
+                        pattern: opts.get::<String>("pattern")?,
+                        replacement: opts.get::<Option<String>>("replacement")?.unwrap_or_default(),
+                        glob: opts.get::<Option<String>>("glob")?,
+                        fixed_strings: opts.get::<Option<bool>>("fixed_strings")?.unwrap_or(false),
+                        case_sensitive: opts.get::<Option<bool>>("case_sensitive")?,
+                        max_matches: 0,
+                    };
+                    submit_job(JobKind::ReplaceApply(req))
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "submit_git_status_tree",
+            lua.create_function(|_, root: String| {
+                guard_lua(|| {
+                    submit_job(JobKind::GitStatusTree {
+                        root: PathBuf::from(root),
+                    })
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "submit_lint",
+            lua.create_function(|_, opts: LuaTable| {
+                guard_lua(|| {
+                    let req = LintRequest {
+                        linter: opts.get::<String>("linter")?,
+                        executable: opts.get::<String>("executable")?,
+                        path: PathBuf::from(opts.get::<String>("path")?),
+                        cwd: PathBuf::from(opts.get::<String>("cwd")?),
+                        content: opts.get::<Option<String>>("content")?,
+                        extra_args: opts
+                            .get::<Option<Vec<String>>>("args")?
+                            .unwrap_or_default(),
+                    };
+                    submit_job(JobKind::Lint(req))
+                })
+            })?,
+        )?;
+
+        exports.set(
             "fuzzy_rank",
             lua.create_function(
                 |lua, (query, items, limit): (String, Vec<String>, Option<usize>)| {
@@ -301,6 +459,119 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
                     })
                 },
             )?,
+        )?;
+
+        exports.set(
+            "load_theme",
+            lua.create_function(|lua, path: String| {
+                guard_lua(|| {
+                    let data = load_theme(std::path::Path::new(&path));
+                    let out = lua.create_table()?;
+                    out.set("source", data.source)?;
+                    out.set("is_light", data.is_light)?;
+
+                    let pal = lua.create_table()?;
+                    pal.set("accent", data.palette.accent)?;
+                    pal.set("cursor", data.palette.cursor)?;
+                    pal.set("foreground", data.palette.foreground)?;
+                    pal.set("background", data.palette.background)?;
+                    pal.set("selection_foreground", data.palette.selection_foreground)?;
+                    pal.set("selection_background", data.palette.selection_background)?;
+                    for (i, c) in data.palette.colors.into_iter().enumerate() {
+                        pal.set(format!("color{i}"), c)?;
+                    }
+                    out.set("palette", pal)?;
+
+                    let der = lua.create_table()?;
+                    der.set("bg_subtle", data.derived.bg_subtle)?;
+                    der.set("bg_surface", data.derived.bg_surface)?;
+                    der.set("bg_float", data.derived.bg_float)?;
+                    der.set("bg_accent", data.derived.bg_accent)?;
+                    der.set("border", data.derived.border)?;
+                    der.set("subtle", data.derived.subtle)?;
+                    der.set("comment_fg", data.derived.comment_fg)?;
+                    der.set("delimiter_fg", data.derived.delimiter_fg)?;
+                    der.set("bracket_fg", data.derived.bracket_fg)?;
+                    der.set("err_bg", data.derived.err_bg)?;
+                    der.set("warn_bg", data.derived.warn_bg)?;
+                    der.set("info_bg", data.derived.info_bg)?;
+                    der.set("hint_bg", data.derived.hint_bg)?;
+                    der.set("diff_add_bg", data.derived.diff_add_bg)?;
+                    der.set("diff_change_bg", data.derived.diff_change_bg)?;
+                    der.set("diff_delete_bg", data.derived.diff_delete_bg)?;
+                    der.set("diff_text_bg", data.derived.diff_text_bg)?;
+                    der.set("color_column", data.derived.color_column)?;
+                    out.set("derived", der)?;
+                    Ok(out)
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "list_dir",
+            lua.create_function(|lua, (dir, show_hidden): (String, Option<bool>)| {
+                guard_lua(|| {
+                    let entries = list_dir(std::path::Path::new(&dir), show_hidden.unwrap_or(true))
+                        .map_err(LuaError::runtime)?;
+                    let out = lua.create_table_with_capacity(entries.len(), 0)?;
+                    for (i, e) in entries.into_iter().enumerate() {
+                        let row = lua.create_table()?;
+                        row.set("name", e.name)?;
+                        row.set("path", e.path)?;
+                        row.set("is_dir", e.is_dir)?;
+                        row.set("is_symlink", e.is_symlink)?;
+                        row.set("is_hidden", e.is_hidden)?;
+                        out.raw_set(i + 1, row)?;
+                    }
+                    Ok(out)
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "git_branch",
+            lua.create_function(|_, path: String| {
+                guard_lua(|| Ok(git_branch(std::path::Path::new(&path))))
+            })?,
+        )?;
+
+        exports.set(
+            "scan_todos",
+            lua.create_function(|lua, text: String| {
+                guard_lua(|| {
+                    let hits = scan_todos(&text);
+                    let out = lua.create_table_with_capacity(hits.len(), 0)?;
+                    for (i, h) in hits.into_iter().enumerate() {
+                        let row = lua.create_table()?;
+                        row.set("line", h.line)?;
+                        row.set("col", h.col)?;
+                        row.set("end_col", h.end_col)?;
+                        row.set("tag", h.tag)?;
+                        out.raw_set(i + 1, row)?;
+                    }
+                    Ok(out)
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "store_read",
+            lua.create_function(|_, path: String| {
+                guard_lua(|| {
+                    read_optional(std::path::Path::new(&path)).map_err(LuaError::runtime)
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "store_write",
+            lua.create_function(|_, (path, content): (String, String)| {
+                guard_lua(|| {
+                    write_atomic(std::path::Path::new(&path), &content)
+                        .map_err(LuaError::runtime)?;
+                    Ok(true)
+                })
+            })?,
         )?;
 
         exports.set(

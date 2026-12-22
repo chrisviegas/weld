@@ -60,33 +60,12 @@ function M.refresh_highlights()
   end
 end
 
-local function first_line(path)
-  local file = io.open(path, "r")
-  if not file then
-    return
+local function branch(path)
+  if not path or path == "" then
+    return nil
   end
-  local line = file:read("*l")
-  file:close()
-  return line
-end
-
-local function branch(root)
-  if not root then
-    return
-  end
-  local dir = vim.fs.joinpath(root, ".git")
-  local stat = vim.uv.fs_stat(dir)
-  if stat and stat.type == "file" then
-    local path = (first_line(dir) or ""):match("^gitdir:%s*(.-)%s*$")
-    if not path then
-      return
-    end
-    dir = path:sub(1, 1) == "/" and path or vim.fs.joinpath(root, path)
-  end
-  local head = first_line(vim.fs.joinpath(dir, "HEAD"))
-  if head then
-    return head:match("^ref: refs/heads/(.+)") or head:sub(1, 8)
-  end
+  local ok, b = pcall(require("weld.bridge").git_branch, path)
+  return ok and b or nil
 end
 
 local function refresh()
@@ -99,7 +78,7 @@ local function refresh()
     if name ~= "" then
       file.name = vim.fs.relpath(base, name) or vim.fn.fnamemodify(name, ":~:.")
     end
-    file.branch = branch(vim.fs.root(buf, ".git"))
+    file.branch = branch(name ~= "" and name or base)
   end
   files[buf] = file
 end

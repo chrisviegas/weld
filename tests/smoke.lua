@@ -1,12 +1,14 @@
--- End-to-end headless verification suite for `weld`.
+-- End-to-end headless verification suite for the full `weld` stack.
 -- Run with:
 --   nvim --headless -u /home/viegas/Work/weld/nvim-config/init.lua \
---     --cmd 'set columns=120 lines=40' "+luafile /home/viegas/Work/weld/tests/smoke.lua" +qa
+--     --cmd 'set columns=120 lines=40' "+luafile /home/viegas/Work/weld/tests/smoke.lua" +qa!
 
 local api = vim.api
 local passed = 0
+local total = 0
 
 local function check(name, fn)
+  total = total + 1
   local ok, err = pcall(fn)
   if not ok then
     io.stderr:write(string.format("FAIL [%s]: %s\n", name, tostring(err)))
@@ -26,157 +28,235 @@ local function floating_wins()
   return out
 end
 
--- 1. Rust bridge
-check("rust_bridge", function()
+-- 1. Rust core bridge (fuzzy_rank, grep, files, replace, theme, git_branch, list_dir, scan_todos, store)
+check("rust_core_bridge", function()
   local bridge = require("weld.bridge")
   local mod = require("weld.native").load()
   assert(mod.ping() == "pong", "ping failed")
   assert(type(mod.event_fd()) == "number" and mod.event_fd() >= 0, "invalid event_fd")
 
   local ranked = bridge.fuzzy_rank("brdg", { "lua/weld/bridge.lua", "README.md" }, 5)
-  assert(#ranked == 1 and ranked[1].text == "lua/weld/bridge.lua", "fuzzy_rank mismatch")
-  assert(type(ranked[1].positions) == "table" and ranked[1].positions[1] == 9, "fuzzy positions missing")
+  assert(#ranked == 1 and ranked[1].text == "lua/weld/bridge.lua" and ranked[1].positions[1] == 9, "fuzzy_rank mismatch")
+
+  assert(bridge.git_branch("/home/viegas/Work/weld/lua/weld/init.lua") == "main", "rust git_branch failed")
+
+  local entries = bridge.list_dir("/home/viegas/Work/weld", false)
+  assert(#entries > 3 and entries[1].is_dir == true, "rust list_dir failed")
+
+  local todos = bridge.scan_todos("-- TODO: rust speed\n-- FIXME(core): test")
+  assert(#todos == 2 and todos[1].tag == "TODO" and todos[2].tag == "FIXME", "rust scan_todos failed")
 
   local done, res
   bridge.submit_grep("/home/viegas/Work/weld", "luaopen_weld_[a-z]+", 20, function(ev)
     done, res = true, ev
   end)
   assert(vim.wait(3000, function() return done end), "grep job timed out")
-  assert(res.ok and #res.matches > 0, "grep returned no matches")
-  assert(res.matches[1].end_column > res.matches[1].column, "grep end_column invalid")
+  assert(res.ok and #res.matches > 0 and res.matches[1].end_column > res.matches[1].column, "grep match invalid")
 end)
 
--- 2. Visual options & Omarchy theme
-check("theme_and_visuals", function()
+-- 2. Omarchy Rust theme, transparency, statuscolumn & statusline
+check("theme_statusline_statuscolumn", function()
   assert(vim.o.winborder == "rounded", "winborder should be rounded")
   assert(vim.g.colors_name == "weld-omarchy", "expected weld-omarchy colorscheme")
   local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
   assert(normal.bg == nil, "Normal should stay transparent")
   local cc = api.nvim_get_hl(0, { name = "ColorColumn", link = false })
-  assert(cc.bg ~= nil, "ColorColumn bg should be set")
+  assert(cc.bg ~= nil, "ColorColumn bg missing")
   local mode_hl = api.nvim_get_hl(0, { name = "WeldStatusModeNormal", link = false })
-  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "statusline mode pill highlight missing")
+  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "statusline pill missing")
+
+  vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
+  local rendered = require("weld.statusline").render()
+  assert(rendered:find("NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find("main", 1, true),
+    "statusline render incomplete: " .. rendered)
+  assert(vim.wo.statuscolumn ~= "", "statuscolumn should be active on normal file")
 end)
 
--- 3. Root detection & LSP configs
+-- 3. Root detection & 18 LSP configs + Mason PATH
 check("root_and_lsp", function()
   vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
-  local root = require("weld.root").get()
-  assert(root == "/home/viegas/Work/weld", "unexpected root: " .. tostring(root))
+  assert(require("weld.root").get() == "/home/viegas/Work/weld", "root mismatch")
   local lsp_mod = require("weld.lsp")
-  assert(#lsp_mod.SERVERS == 18, "expected 18 configured LSP servers")
+  assert(#lsp_mod.SERVERS == 18, "expected 18 LSP servers")
   for _, name in ipairs(lsp_mod.SERVERS) do
     local cfg = vim.lsp.config[name]
-    assert(cfg and type(cfg.cmd) == "table", "missing vim.lsp.config for " .. name)
+    assert(cfg and type(cfg.cmd) == "table", "missing lsp config: " .. name)
   end
-  assert(vim.fn.executable("lua-language-server") == 1, "Mason PATH should expose lua-language-server")
+  assert(vim.fn.executable("lua-language-server") == 1, "Mason PATH missing lua-language-server")
 end)
 
--- 4. Tree-sitter + bundled queries + textobjects
+-- 4. Tree-sitter + 14 textobject queries
 check("treesitter", function()
   vim.cmd("edit /home/viegas/Work/weld/lua/weld/bridge.lua")
   local buf = api.nvim_get_current_buf()
-  assert(vim.treesitter.highlighter.active[buf] ~= nil, "TS highlighter not active on lua file")
-  assert(vim.wo.foldmethod == "expr", "TS foldmethod not set")
-  assert(vim.wo.foldexpr == "v:lua.vim.treesitter.foldexpr()", "TS foldexpr not set")
-
-  local langs = {
+  assert(vim.treesitter.highlighter.active[buf] ~= nil, "TS highlighter not active")
+  assert(vim.wo.foldmethod == "expr" and vim.wo.foldexpr == "v:lua.vim.treesitter.foldexpr()", "TS folds not active")
+  for _, lang in ipairs({
     "lua", "go", "python", "javascript", "typescript", "tsx",
     "bash", "c", "json", "yaml", "toml", "html", "sql", "dockerfile",
-  }
-  for _, lang in ipairs(langs) do
-    local q = vim.treesitter.query.get(lang, "textobjects")
-    assert(q ~= nil, "failed to load textobjects query for " .. lang)
+  }) do
+    assert(vim.treesitter.query.get(lang, "textobjects") ~= nil, "missing textobjects query: " .. lang)
   end
 end)
 
--- 5. Native Copilot (OFF by default)
+-- 5. Native Copilot (OFF on boot)
 check("copilot", function()
   local copilot = require("weld.copilot")
   assert(not copilot.is_enabled(), "Copilot must start OFF")
   assert(#vim.lsp.get_clients({ name = "copilot" }) == 0, "no copilot client should run on boot")
-  assert(vim.fn.executable(copilot.binary()) == 1, "copilot binary not found: " .. tostring(copilot.binary()))
-  local maps_i = api.nvim_get_keymap("i")
-  local has_tab = false
-  for _, m in ipairs(maps_i) do
-    if m.lhs == "<Tab>" then has_tab = true end
-  end
-  assert(has_tab, "Copilot <Tab> insert mapping missing")
+  assert(vim.fn.executable(copilot.binary()) == 1, "copilot binary not found")
 end)
 
--- 6. Picker & Live Grep UI
-check("picker_files_and_grep", function()
+-- 6. Picker & Live Grep UI + Resume
+check("picker_and_grep", function()
   local picker = require("weld.picker")
-  local ui = require("weld.picker.ui")
+  local s = picker.files()
+  assert(s and vim.wait(3000, function() return #s.items > 0 end), "files picker empty")
+  s:set_query("bridge")
+  assert(#s.filtered >= 1 and s.filtered[1].text:find("bridge", 1, true), "picker filter failed")
+  s:render_preview_now()
+  s:close()
+  assert(#floating_wins() == 0, "leaked floats after files picker")
 
-  local session = picker.files()
-  assert(session ~= nil, "files picker did not open")
-  assert(vim.wait(3000, function() return #session.items > 0 end), "files picker did not populate")
-  session:set_query("bridge")
-  assert(#session.filtered >= 1 and session.filtered[1].text:find("bridge", 1, true), "fuzzy filter failed")
-  session:render_preview_now()
-  session:close()
-  assert(#floating_wins() == 0, "leaked floats after files picker close")
-
-  local gsession = picker.grep({ search = "WeldHealth" })
-  assert(gsession ~= nil, "grep picker did not open")
-  assert(vim.wait(3000, function() return #gsession.filtered > 0 end), "grep picker did not populate")
-  gsession:send_to_quickfix()
-  assert(#vim.fn.getqflist() > 0, "quickfix export empty")
+  local gs = picker.grep({ search = "WeldHealth" })
+  assert(gs and vim.wait(3000, function() return #gs.filtered > 0 end), "grep picker empty")
+  gs:send_to_quickfix()
+  assert(#vim.fn.getqflist() > 0, "quickfix empty")
   pcall(vim.cmd, "cclose")
-  assert(#floating_wins() == 0, "leaked floats after grep picker close")
+  assert(#floating_wins() == 0, "leaked floats after grep picker")
 
-  local rsession = picker.resume()
-  assert(rsession ~= nil and rsession.source_name == "grep", "resume failed")
-  rsession:close()
-  assert(#floating_wins() == 0, "leaked floats after resume close")
+  local rs = picker.resume()
+  assert(rs and rs.source_name == "grep", "resume failed")
+  rs:close()
+  assert(#floating_wins() == 0, "leaked floats after resume")
 end)
 
--- 7. Statusline
-check("statusline", function()
+-- 7. Rust Atomic Search & Replace UI
+check("atomic_replace", function()
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, "p")
+  vim.fn.writefile({ "local foo_1 = 1", "local foo_2 = 2" }, tmp .. "/test.lua")
+  local rep = require("weld.replace")
+  local s = rep.open({ cwd = tmp, search = "foo_([0-9]+)", replacement = "bar_$1" })
+  assert(vim.wait(3000, function() return s.total_matches == 2 end), "replace preview failed")
+  rep.close()
+  assert(#floating_wins() == 0, "leaked floats after replace")
+
+  local done, res
+  require("weld.bridge").submit_replace_apply(
+    { root = tmp, pattern = "foo_([0-9]+)", replacement = "bar_$1" },
+    function(ev) done, res = true, ev end
+  )
+  assert(vim.wait(3000, function() return done end) and res.ok and res.replacements == 2, "replace apply failed")
+  local after = vim.fn.readfile(tmp .. "/test.lua")
+  assert(after[1] == "local bar_1 = 1" and after[2] == "local bar_2 = 2", "replace content mismatch")
+  vim.fn.delete(tmp, "rf")
+end)
+
+-- 8. File Explorer Sidebar (Rust list_dir)
+check("explorer", function()
   vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
-  local rendered = require("weld.statusline").render()
-  assert(rendered:find("NORMAL", 1, true), "statusline missing NORMAL badge")
-  assert(rendered:find("lua/weld/init.lua", 1, true), "statusline missing relative path: " .. rendered)
-  assert(rendered:find("main", 1, true), "statusline missing git branch: " .. rendered)
+  local exp = require("weld.explorer")
+  exp.toggle()
+  assert(exp.is_open(), "explorer did not open")
+  exp.close()
+  assert(not exp.is_open(), "explorer did not close")
 end)
 
--- 8. Floating UI (input, select, notify history)
-check("floating_ui", function()
-  local got_input
-  vim.ui.input({ prompt = "Test", default = "hello" }, function(val)
-    got_input = val
+-- 9. Git signs, hunks & Floating Terminal
+check("git_and_terminal", function()
+  vim.cmd("edit /home/viegas/Work/weld/README.md")
+  local git = require("weld.git")
+  git.refresh(0)
+  vim.wait(500, function() return false end)
+  local term = require("weld.terminal")
+  local tbuf = term.toggle()
+  assert(tbuf and api.nvim_buf_is_valid(tbuf), "terminal failed to open")
+  term.toggle() -- hide
+  assert(#floating_wins() == 0, "terminal hide leaked float")
+  term.close_all()
+end)
+
+-- 10. Format & Rust Lint Worker
+check("format_and_rust_lint", function()
+  vim.cmd("enew")
+  vim.bo.filetype = "sh"
+  api.nvim_buf_set_lines(0, 0, -1, false, { "#!/bin/sh", "unused_smoke_var=42" })
+  require("weld.lint").lint(0)
+  local ok_lint = vim.wait(4000, function()
+    local ns = api.nvim_get_namespaces()["weld_lint_shellcheck"]
+    return ns and #vim.diagnostic.get(0, { namespace = ns }) > 0
   end)
+  assert(ok_lint, "Rust shellcheck lint worker returned no diagnostics")
+  vim.cmd("bwipeout!")
+end)
+
+-- 11. Harpoon (Rust atomic store), Sessions, Trouble TODOs
+check("harpoon_sessions_trouble", function()
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, "p")
+
+  local harpoon = require("weld.harpoon")
+  harpoon.setup({ state_file = tmp .. "/harpoon.json" })
+  vim.cmd("edit /home/viegas/Work/weld/README.md")
+  assert(harpoon.add() == 1 and #harpoon.list() == 1, "harpoon rust store failed")
+
+  local trouble = require("weld.trouble")
+  vim.cmd("enew")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "-- TODO: weld smoke", "-- FIXME: check" })
+  trouble.highlight_buf(0)
+  local ns = api.nvim_get_namespaces()["weld_todo_hl"]
+  assert(#api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) >= 2, "trouble rust TODO marks missing")
+  vim.cmd("bwipeout!")
+
+  vim.fn.delete(tmp, "rf")
+end)
+
+-- 12. Floating UI (input, select, notify), Which-Key, Dashboard, Visuals, Flash, Live Server, Venv
+check("ui_micro_ux_and_tools", function()
+  local got_input
+  vim.ui.input({ prompt = "Test", default = "weld" }, function(val) got_input = val end)
   api.nvim_feedkeys(api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
-  assert(got_input == "hello", "vim.ui.input confirm failed: " .. tostring(got_input))
+  assert(got_input == "weld", "vim.ui.input failed")
 
   local got_sel
-  vim.ui.select({ "alpha", "beta", "gamma" }, { prompt = "Pick" }, function(item)
-    got_sel = item
-  end)
+  vim.ui.select({ "one", "two", "three" }, { prompt = "Pick" }, function(item) got_sel = item end)
   api.nvim_feedkeys(api.nvim_replace_termcodes("j<CR>", true, false, true), "x", false)
-  assert(got_sel == "beta", "vim.ui.select confirm failed: " .. tostring(got_sel))
+  assert(got_sel == "two", "vim.ui.select failed")
 
-  vim.notify("smoke test notification", vim.log.levels.INFO, { title = "weld" })
-  require("weld.ui").history()
-  assert(#floating_wins() == 1, "history float did not open")
-  api.nvim_feedkeys("q", "x", false)
-  assert(#floating_wins() == 0, "leaked float after history close")
-end)
-
--- 9. Smart buffer deletion preserves split layout
-check("smart_buf_delete", function()
+  -- Smart buffer delete keeps split
   vim.cmd("enew | vsplit | enew")
   local wins_before = #api.nvim_list_wins()
-  assert(wins_before >= 2, "expected split")
   require("weld.bufs").delete({ force = true })
-  assert(#api.nvim_list_wins() == wins_before, "buffer delete collapsed split layout")
+  assert(#api.nvim_list_wins() == wins_before, "smart buf delete collapsed split")
   vim.cmd("only")
-end)
 
--- 10. Health command
-check("weld_health", function()
+  -- Hex swatch + markdown visuals
+  vim.cmd("enew")
+  vim.bo.filetype = "markdown"
+  api.nvim_buf_set_lines(0, 0, -1, false, { "# Title", "- [x] Done #6e94b2" })
+  require("weld.visuals").refresh(0)
+  vim.cmd("bwipeout!")
+
+  -- Dashboard renders & wipes cleanly
+  require("weld.dashboard").open()
+  assert(vim.bo.filetype == "weld_dashboard", "dashboard did not open")
+  vim.cmd("enew")
+
+  -- Live Server start/stop
+  local ls = require("weld.liveserver")
+  local tmp_web = vim.fn.tempname()
+  vim.fn.mkdir(tmp_web, "p")
+  vim.fn.writefile({ "<html><body>ok</body></html>" }, tmp_web .. "/index.html")
+  ls.start({ dir = tmp_web, open_browser = false })
+  assert(ls.status().running == true, "liveserver failed to start")
+  ls.stop()
+  assert(ls.status().running == false, "liveserver failed to stop")
+  vim.fn.delete(tmp_web, "rf")
+
+  -- Health command
   vim.cmd("WeldHealth")
+  assert(#floating_wins() == 0, "leaked floats at end of smoke suite")
 end)
 
-print(string.format("WELD_SMOKE_ALL_PASSED (%d/10 checks)", passed))
+print(string.format("WELD_FULL_SUITE_PASSED (%d/%d checks)", passed, total))

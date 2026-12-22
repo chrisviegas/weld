@@ -1,5 +1,17 @@
 local M = {}
 
+local function setup_module(opts, key, mod_name)
+  local cfg = opts[key]
+  if cfg == false then
+    return nil
+  end
+  local mod = require(mod_name)
+  if type(mod.setup) == "function" then
+    mod.setup(type(cfg) == "table" and cfg or nil)
+  end
+  return mod
+end
+
 function M.setup(opts)
   opts = opts or {}
 
@@ -7,70 +19,71 @@ function M.setup(opts)
     vim.loader.enable()
   end
 
-  if opts.options ~= false then
-    require("weld.config.options").setup()
-  end
-  if opts.autocmds ~= false then
-    require("weld.config.autocmds").setup()
-  end
-  if opts.keymaps ~= false then
-    require("weld.config.keymaps").setup()
-  end
+  -- 1. Core native Neovim options, autocmds, and muscle-memory keymaps
+  setup_module(opts, "options", "weld.config.options")
+  setup_module(opts, "autocmds", "weld.config.autocmds")
+  setup_module(opts, "keymaps", "weld.config.keymaps")
 
-  -- Visual foundation: Omarchy theme + unified floating UI + global statusline
-  if opts.theme ~= false then
-    require("weld.theme").setup(type(opts.theme) == "table" and opts.theme or nil)
-  end
-  if opts.ui ~= false then
-    require("weld.ui").setup()
-  end
-  if opts.statusline ~= false then
-    require("weld.statusline").setup()
-  end
-
-  -- Native Rust async bridge (eventfd + vim.uv.new_poll)
+  -- 2. Native Rust worker pool & eventfd bridge (loaded early so theme/git/lint/picker use Rust)
   local bridge = require("weld.bridge")
   local mod = bridge.start()
 
-  -- Core editor modules
-  if opts.root ~= false then
-    require("weld.root").setup()
-  end
-  if opts.bufs ~= false then
-    require("weld.bufs").setup()
-  end
-  if opts.toggles ~= false then
-    require("weld.toggles").setup()
-  end
-  if opts.treesitter ~= false then
-    require("weld.treesitter").setup(type(opts.treesitter) == "table" and opts.treesitter or nil)
-  end
-  if opts.lsp ~= false then
-    require("weld.lsp").setup(type(opts.lsp) == "table" and opts.lsp or nil)
-  end
-  if opts.copilot ~= false then
-    require("weld.copilot").setup()
-  end
-  if opts.picker ~= false then
-    require("weld.picker").setup()
-  end
+  -- 3. Unified Omarchy visual layer
+  setup_module(opts, "theme", "weld.theme")
+  setup_module(opts, "ui", "weld.ui")
+  setup_module(opts, "statusline", "weld.statusline")
+  setup_module(opts, "statuscolumn", "weld.statuscolumn")
+  setup_module(opts, "visuals", "weld.visuals")
+  setup_module(opts, "dashboard", "weld.dashboard")
+
+  -- 4. Core editor, LSP, Tree-sitter, Copilot, completion, format & lint
+  setup_module(opts, "root", "weld.root")
+  setup_module(opts, "bufs", "weld.bufs")
+  setup_module(opts, "toggles", "weld.toggles")
+  setup_module(opts, "treesitter", "weld.treesitter")
+  setup_module(opts, "lsp", "weld.lsp")
+  setup_module(opts, "copilot", "weld.copilot")
+  setup_module(opts, "editing", "weld.editing")
+  setup_module(opts, "format", "weld.format")
+  setup_module(opts, "lint", "weld.lint")
+
+  -- 5. Rust-powered navigation, search & replace, explorer, git, tools & micro-UX
+  setup_module(opts, "picker", "weld.picker")
+  setup_module(opts, "replace", "weld.replace")
+  setup_module(opts, "explorer", "weld.explorer")
+  setup_module(opts, "git", "weld.git")
+  setup_module(opts, "terminal", "weld.terminal")
+  setup_module(opts, "harpoon", "weld.harpoon")
+  setup_module(opts, "sessions", "weld.sessions")
+  setup_module(opts, "trouble", "weld.trouble")
+  setup_module(opts, "flash", "weld.flash")
+  setup_module(opts, "venv", "weld.venv")
+  setup_module(opts, "liveserver", "weld.liveserver")
+  setup_module(opts, "whichkey", "weld.whichkey")
 
   vim.api.nvim_create_user_command("WeldHealth", function()
     local copilot = require("weld.copilot")
     local theme = require("weld.theme")
     local lsp_clients = #vim.lsp.get_clients({ bufnr = 0 })
     local ts_active = vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()] ~= nil
+    local ls_status = require("weld.liveserver").status()
     local p = theme.palette()
     vim.notify(
       table.concat({
         string.format("weld v%s | native=%s | event_fd=%d", mod.version(), mod.ping(), mod.event_fd()),
         string.format("theme=%s (%s, accent=%s)", vim.g.colors_name or "none", vim.o.background, p.accent or "?"),
-        string.format("lsp_attached=%d | treesitter=%s | copilot=%s", lsp_clients, ts_active and "on" or "off", copilot.is_enabled() and "on" or "off"),
+        string.format(
+          "lsp=%d | treesitter=%s | copilot=%s | live_server=%s",
+          lsp_clients,
+          ts_active and "on" or "off",
+          copilot.is_enabled() and "on" or "off",
+          ls_status and ls_status.running and ls_status.url or "off"
+        ),
       }, "\n"),
       vim.log.levels.INFO,
       { title = "weld" }
     )
-  end, { desc = "Check weld health across native bridge, theme, LSP, Treesitter, and Copilot" })
+  end, { desc = "Check weld health across native Rust bridge, theme, LSP, Treesitter, Copilot & tools" })
 
   return M
 end

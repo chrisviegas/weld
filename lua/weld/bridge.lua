@@ -93,6 +93,34 @@ function M.submit_grep(root, pattern, max_results, cb)
   return id
 end
 
+function M.submit_replace_preview(opts, cb)
+  local mod = M.start()
+  local id = mod.submit_replace_preview(opts)
+  callbacks[id] = cb
+  return id
+end
+
+function M.submit_replace_apply(opts, cb)
+  local mod = M.start()
+  local id = mod.submit_replace_apply(opts)
+  callbacks[id] = cb
+  return id
+end
+
+function M.submit_git_status_tree(root, cb)
+  local mod = M.start()
+  local id = mod.submit_git_status_tree(root)
+  callbacks[id] = cb
+  return id
+end
+
+function M.submit_lint(opts, cb)
+  local mod = M.start()
+  local id = mod.submit_lint(opts)
+  callbacks[id] = cb
+  return id
+end
+
 function M.cancel(job_id)
   callbacks[job_id] = nil
   if started then
@@ -103,6 +131,30 @@ end
 
 function M.fuzzy_rank(query, items, limit)
   return native.load().fuzzy_rank(query, items, limit)
+end
+
+function M.load_theme(path)
+  return native.load().load_theme(path)
+end
+
+function M.list_dir(dir, show_hidden)
+  return native.load().list_dir(dir, show_hidden)
+end
+
+function M.git_branch(path)
+  return native.load().git_branch(path)
+end
+
+function M.scan_todos(text)
+  return native.load().scan_todos(text)
+end
+
+function M.store_read(path)
+  return native.load().store_read(path)
+end
+
+function M.store_write(path, content)
+  return native.load().store_write(path, content)
 end
 
 function M.shutdown()

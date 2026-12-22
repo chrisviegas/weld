@@ -10,6 +10,23 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use serde::{Deserialize, Serialize};
 
+pub mod explorer;
+pub mod git;
+pub mod lint;
+pub mod replace;
+pub mod store;
+pub mod theme;
+
+pub use explorer::{DirEntryItem, GitStatusMap, git_status_tree, list_dir};
+pub use git::{TodoMatch, git_branch, scan_todos};
+pub use lint::{LintDiagnostic, LintRequest, LintResult, run_lint};
+pub use replace::{
+    ReplaceApplyResult, ReplaceOptions, ReplacePreviewMatch, ReplacePreviewResult, apply_replace,
+    preview_replace,
+};
+pub use store::{read_optional, write_atomic};
+pub use theme::{DerivedColors, ThemeData, ThemePalette, load_theme};
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
