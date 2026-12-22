@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -9,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const LINT_TIMEOUT: Duration = Duration::from_secs(15);
+// The first golangci-lint run on a large module takes minutes.
+const LINT_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,10 +48,9 @@ pub struct LintResult {
 
 fn map_severity(s: &str) -> u8 {
     match s.to_ascii_lowercase().as_str() {
-        "error" | "err" | "fatal" => 1,
-        "warning" | "warn" => 2,
-        "info" | "information" => 3,
-        "style" | "hint" | "convention" | "refactor" => 4,
+        "error" => 1,
+        "info" | "refactor" => 3,
+        "style" | "convention" => 4,
         _ => 2,
     }
 }
@@ -245,7 +244,7 @@ pub fn parse_shellcheck_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<
         .collect())
 }
 
-pub fn parse_hadolint_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<LintDiagnostic>, String> {
+pub fn parse_hadolint_json(stdout: &str) -> Result<Vec<LintDiagnostic>, String> {
     if stdout.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -257,8 +256,8 @@ pub fn parse_hadolint_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<Li
         .iter()
         .filter_map(|item| {
             let line = item.get("line")?.as_u64()?.saturating_sub(1) as usize;
-            let raw_col = item.get("column").and_then(Value::as_u64).unwrap_or(1) as usize;
-            let col = char_col_to_byte_col(source_lines, line, raw_col);
+            // nvim-lint reports hadolint's 1-based column as is
+            let col = item.get("column").and_then(Value::as_u64).unwrap_or(0) as usize;
             let level = item.get("level").and_then(Value::as_str).unwrap_or("warning");
             let code = item.get("code").and_then(Value::as_str).map(str::to_string);
             let message = item.get("message")?.as_str()?.to_string();
@@ -280,10 +279,19 @@ pub fn parse_sqlfluff_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<Li
     if stdout.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let val = parse_first_json(stdout)?;
-    let files = val
-        .as_array()
-        .ok_or_else(|| "sqlfluff JSON is not an array".to_string())?;
+    // sqlfluff prints configuration errors as plain text: show them on the first line
+    let Ok(Value::Array(files)) = parse_first_json(stdout) else {
+        return Ok(vec![LintDiagnostic {
+            lnum: 0,
+            end_lnum: 0,
+            col: 0,
+            end_col: 0,
+            severity: 2,
+            source: "sqlfluff".to_string(),
+            code: Some("jsonparsingerror".to_string()),
+            message: stdout.trim().to_string(),
+        }]);
+    };
     let mut out = Vec::new();
     for file in files {
         let Some(violations) = file.get("violations").and_then(Value::as_array) else {
@@ -317,11 +325,7 @@ pub fn parse_sqlfluff_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<Li
             let Some(message) = v.get("description").and_then(Value::as_str) else {
                 continue;
             };
-            let sev = if v.get("warning").and_then(Value::as_bool) == Some(false) {
-                1
-            } else {
-                2
-            };
+            let sev = if code.as_deref() == Some("PRS") { 1 } else { 2 };
             out.push(LintDiagnostic {
                 lnum: line,
                 end_lnum: end_line.max(line),
@@ -337,7 +341,7 @@ pub fn parse_sqlfluff_json(stdout: &str, source_lines: &[&str]) -> Result<Vec<Li
     Ok(out)
 }
 
-pub fn parse_golangci_lint_json(stdout: &str, target_file: &Path) -> Result<Vec<LintDiagnostic>, String> {
+pub fn parse_golangci_lint_json(stdout: &str, target_file: &Path, cwd: &Path) -> Result<Vec<LintDiagnostic>, String> {
     if stdout.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -347,16 +351,13 @@ pub fn parse_golangci_lint_json(stdout: &str, target_file: &Path) -> Result<Vec<
         Some(Value::Null) | None => return Ok(Vec::new()),
         _ => return Err("golangci-lint JSON Issues field is invalid".to_string()),
     };
-    let target_name = target_file.file_name().and_then(|s| s.to_str());
     let mut out = Vec::new();
     for issue in issues {
         let Some(pos) = issue.get("Pos") else { continue };
-        if let Some(fname) = pos.get("Filename").and_then(Value::as_str) {
-            if let Some(tname) = target_name {
-                if Path::new(fname).file_name().and_then(|s| s.to_str()) != Some(tname) {
-                    continue;
-                }
-            }
+        // `--path-mode=abs`, or relative to the working directory before v2.1
+        let file = pos.get("Filename").and_then(Value::as_str).unwrap_or_default();
+        if cwd.join(file) != target_file {
+            continue;
         }
         let line = pos
             .get("Line")
@@ -373,10 +374,10 @@ pub fn parse_golangci_lint_json(stdout: &str, target_file: &Path) -> Result<Vec<
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .unwrap_or("warning");
-        let linter = issue
+        let source = issue
             .get("FromLinter")
             .and_then(Value::as_str)
-            .map(str::to_string);
+            .unwrap_or("golangci-lint");
         let Some(text) = issue.get("Text").and_then(Value::as_str) else {
             continue;
         };
@@ -386,94 +387,64 @@ pub fn parse_golangci_lint_json(stdout: &str, target_file: &Path) -> Result<Vec<
             col,
             end_col: col,
             severity: map_severity(sev),
-            source: "golangci-lint".to_string(),
-            code: linter,
+            source: source.to_string(),
+            code: None,
             message: text.to_string(),
         });
     }
     Ok(out)
 }
 
-/// Parse `markdownlint-cli2` output supporting filenames with spaces and optional severity tokens:
-///   `path with space.md:1:1 error MD018/no-missing-space-atx No space after hash`
-///   `README.md:12 MD022/blanks-around-headings Headings should be surrounded`
-pub fn parse_markdownlint_output(combined: &str, source_lines: &[&str]) -> Vec<LintDiagnostic> {
-    let mut out = Vec::new();
-    for raw_line in combined.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        // Locate ` MD<digits>` token cleanly regardless of spaces in the filename!
-        let Some(md_pos) = find_md_rule_pos(line) else {
-            continue;
-        };
-        let before_rule = line[..md_pos].trim_end();
-        let after_rule = &line[md_pos..];
-
-        // Optional severity token right before rule (`error` or `warning`)
-        let (loc_part, severity) = if let Some(stripped) = before_rule.strip_suffix(" error") {
-            (stripped, 1u8)
-        } else if let Some(stripped) = before_rule.strip_suffix(" warning") {
-            (stripped, 2u8)
-        } else {
-            (before_rule, 2u8)
-        };
-
-        // Parse trailing `:line` or `:line:col` from `loc_part`
-        let parts: Vec<&str> = loc_part.rsplitn(3, ':').collect();
-        let (lnum, raw_col) = if parts.len() == 3 {
-            if let (Ok(c), Ok(l)) = (parts[0].parse::<usize>(), parts[1].parse::<usize>()) {
-                (l.saturating_sub(1), c)
-            } else if let Ok(l) = parts[0].parse::<usize>() {
-                (l.saturating_sub(1), 1)
-            } else {
-                continue;
-            }
-        } else if parts.len() == 2 {
-            if let Ok(l) = parts[0].parse::<usize>() {
-                (l.saturating_sub(1), 1)
-            } else {
-                continue;
-            }
-        } else {
-            continue;
-        };
-
-        let col = char_col_to_byte_col(source_lines, lnum, raw_col);
-        let (code, message) = match after_rule.split_once(' ') {
-            Some((c, m)) => (Some(c.to_string()), m.trim().to_string()),
-            None => (Some(after_rule.to_string()), after_rule.to_string()),
-        };
-
-        out.push(LintDiagnostic {
-            lnum,
-            end_lnum: lnum,
-            col,
-            end_col: col,
-            severity,
-            source: "markdownlint-cli2".to_string(),
-            code,
-            message,
-        });
-    }
-    out
+/// Parse `markdownlint-cli2 -` findings: `stdin:1:3 error MD018/no-missing-space-atx No space…`
+pub fn parse_markdownlint_output(stderr: &str, source_lines: &[&str]) -> Vec<LintDiagnostic> {
+    stderr
+        .lines()
+        .filter_map(|line| {
+            let (position, message) = line.strip_prefix("stdin:")?.split_once(' ')?;
+            let (lnum, col) = position.split_once(':').unwrap_or((position, "1"));
+            let lnum = lnum.parse::<usize>().ok()?.saturating_sub(1);
+            let col = char_col_to_byte_col(source_lines, lnum, col.parse().ok()?);
+            Some(LintDiagnostic {
+                lnum,
+                end_lnum: lnum,
+                col,
+                end_col: col,
+                severity: 2,
+                source: "markdownlint".to_string(),
+                code: None,
+                message: message.trim().to_string(),
+            })
+        })
+        .collect()
 }
 
-fn find_md_rule_pos(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i + 4 < bytes.len() {
-        if bytes[i] == b' '
-            && bytes[i + 1] == b'M'
-            && bytes[i + 2] == b'D'
-            && bytes[i + 3].is_ascii_digit()
-        {
-            return Some(i + 1);
+/// Parse `fish --no-execute`: `file (line 3): message`, then the source line and a `^` pointer.
+pub fn parse_fish_output(stderr: &str) -> Vec<LintDiagnostic> {
+    let mut out: Vec<LintDiagnostic> = Vec::new();
+    for line in stderr.lines() {
+        let located = line.split_once(" (line ").and_then(|(_, rest)| {
+            let (lnum, message) = rest.split_once("): ")?;
+            Some((lnum.parse::<usize>().ok()?.saturating_sub(1), message))
+        });
+        if let Some((lnum, message)) = located {
+            out.push(LintDiagnostic {
+                lnum,
+                end_lnum: lnum,
+                col: 0,
+                end_col: 0,
+                severity: 1,
+                source: "fish".to_string(),
+                code: None,
+                message: message.trim().to_string(),
+            });
+        } else if let (Some(last), Some(indent)) = (out.last_mut(), line.strip_suffix('^')) {
+            if indent.trim().is_empty() {
+                last.col = indent.len();
+                last.end_col = last.col;
+            }
         }
-        i += 1;
     }
-    None
+    out
 }
 
 /// Execute a configured linter off the Neovim main loop and parse its output natively in Rust.
@@ -513,59 +484,23 @@ pub fn run_lint(req: &LintRequest, cancel: &AtomicBool) -> Result<LintResult, St
         } => (exit_code, stdout, stderr),
     };
 
-    // Prepare source lines for accurate UTF-8 char-column -> byte-column mapping.
-    let disk_text;
-    let source_text: &str = if let Some(ref c) = req.content {
-        c.as_str()
-    } else {
-        disk_text = fs::read_to_string(&req.path).unwrap_or_default();
-        disk_text.as_str()
-    };
-    let source_lines: Vec<&str> = source_text.lines().collect();
-
-    // Non-diagnostic fatal execution failures (e.g. bad flags, missing config, crash)
+    let source_lines: Vec<&str> = req.content.as_deref().unwrap_or("").lines().collect();
     let code = exit_code.unwrap_or(1);
-    let max_ok_code = match req.linter.as_str() {
-        "shellcheck" | "hadolint" | "sqlfluff" | "markdownlint-cli2" => 1,
-        "golangci-lint" => 1,
-        _ => 1,
-    };
+    // golangci-lint runs with --issues-exit-code=0; the others exit 1 when they find something.
+    let failed = if req.linter == "golangci-lint" { code != 0 } else { code > 1 };
 
     let diagnostics = match req.linter.as_str() {
-        "shellcheck" => {
-            if code > max_ok_code && stdout.trim().is_empty() {
-                return Err(format!("shellcheck failed (exit {code}): {}", stderr.trim()));
-            }
-            parse_shellcheck_json(&stdout, &source_lines)?
-        }
-        "hadolint" => {
-            if code > max_ok_code && stdout.trim().is_empty() {
-                return Err(format!("hadolint failed (exit {code}): {}", stderr.trim()));
-            }
-            parse_hadolint_json(&stdout, &source_lines)?
-        }
-        "sqlfluff" => {
-            if code > max_ok_code && stdout.trim().is_empty() {
-                return Err(format!("sqlfluff failed (exit {code}): {}", stderr.trim()));
-            }
-            parse_sqlfluff_json(&stdout, &source_lines)?
-        }
-        "golangci-lint" => {
-            if code > max_ok_code && stdout.trim().is_empty() {
-                return Err(format!("golangci-lint failed (exit {code}): {}", stderr.trim()));
-            }
-            parse_golangci_lint_json(&stdout, &req.path)?
-        }
-        "markdownlint-cli2" => {
-            let combined = format!("{stdout}\n{stderr}");
-            let parsed = parse_markdownlint_output(&combined, &source_lines);
-            if code > max_ok_code && parsed.is_empty() {
-                return Err(format!("markdownlint-cli2 failed (exit {code}): {}", stderr.trim()));
-            }
-            parsed
-        }
-        _ => Vec::new(),
+        "shellcheck" => parse_shellcheck_json(&stdout, &source_lines)?,
+        "hadolint" => parse_hadolint_json(&stdout)?,
+        "sqlfluff" => parse_sqlfluff_json(&stdout, &source_lines)?,
+        "golangci-lint" => parse_golangci_lint_json(&stdout, &req.path, &req.cwd)?,
+        "markdownlint-cli2" => parse_markdownlint_output(&stderr, &source_lines),
+        "fish" => parse_fish_output(&stderr),
+        other => return Err(format!("unknown linter '{other}'")),
     };
+    if failed && diagnostics.is_empty() {
+        return Err(format!("{} exited with code {code}: {}", req.linter, stderr.trim()));
+    }
 
     Ok(LintResult {
         linter: req.linter.clone(),
@@ -579,7 +514,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_shellcheck_utf8_columns_hadolint_sqlfluff_golangci_v2_and_markdownlint_spaces() {
+    fn parses_the_output_of_every_linter() {
         let sh_lines = vec!["echo éé $foo"];
         // In "echo éé $foo", '$' is char index 9 (1-based col 9) -> byte offset 10 ("echo "=5, "é"=2, "é"=2, " "=1 => 10)
         let sc = r#"{"comments":[{"line":1,"endLine":1,"column":9,"endColumn":13,"level":"info","code":2086,"message":"Double quote"}]}"#;
@@ -589,30 +524,39 @@ mod tests {
         assert_eq!(d_sc[0].code.as_deref(), Some("SC2086"));
 
         let hd = r#"[{"line":1,"column":1,"level":"error","code":"DL3006","message":"Always tag image"}]"#;
-        let d_hd = parse_hadolint_json(hd, &["FROM ubuntu"]).unwrap();
+        let d_hd = parse_hadolint_json(hd).unwrap();
         assert_eq!(d_hd.len(), 1);
         assert_eq!(d_hd[0].severity, 1);
+        assert_eq!(d_hd[0].col, 1);
 
         let sq = r#"[{"filepath":"stdin","violations":[{"start_line_no":1,"start_line_pos":1,"code":"CP01","description":"Keywords must be uppercase"}]}]"#;
         let d_sq = parse_sqlfluff_json(sq, &["select 1"]).unwrap();
         assert_eq!(d_sq.len(), 1);
+        assert_eq!(d_sq[0].severity, 2);
+        let d_sq = parse_sqlfluff_json("User Error: no dialect", &["select 1"]).unwrap();
+        assert_eq!(d_sq[0].code.as_deref(), Some("jsonparsingerror"));
 
         // golangci-lint v2 with trailing stats text still parses cleanly!
         let gl = "{\"Issues\":[{\"FromLinter\":\"unused\",\"Text\":\"func foo is unused\",\"Severity\":\"warning\",\"Pos\":{\"Filename\":\"pkg/a.go\",\"Line\":10,\"Column\":6}}]}\n1 issues:\n* unused: 1\n";
-        let d_gl = parse_golangci_lint_json(gl, Path::new("/repo/pkg/a.go")).unwrap();
+        let d_gl = parse_golangci_lint_json(gl, Path::new("/repo/pkg/a.go"), Path::new("/repo")).unwrap();
         assert_eq!(d_gl.len(), 1);
         assert_eq!(d_gl[0].lnum, 9);
-        assert_eq!(d_gl[0].code.as_deref(), Some("unused"));
+        assert_eq!(d_gl[0].source, "unused");
+        // same file name in another package
+        let other = parse_golangci_lint_json(gl, Path::new("/repo/cmd/a.go"), Path::new("/repo")).unwrap();
+        assert!(other.is_empty());
 
-        // markdownlint-cli2 with spaces in filename + explicit `error` severity
-        let md = "with space.md:1:1 error MD018/no-missing-space-atx No space after hash\nREADME.md:12 MD022/blanks-around-headings Headings should be surrounded";
+        let md = "markdownlint-cli2 v0.18\nstdin:1:2 error MD018/no-missing-space-atx No space after hash\nstdin:12 error MD022/blanks Headings";
         let d_md = parse_markdownlint_output(md, &["#Title"]);
         assert_eq!(d_md.len(), 2);
-        assert_eq!(d_md[0].lnum, 0);
-        assert_eq!(d_md[0].severity, 1);
-        assert_eq!(d_md[0].code.as_deref(), Some("MD018/no-missing-space-atx"));
+        assert_eq!((d_md[0].lnum, d_md[0].col, d_md[0].severity), (0, 1, 2));
+        assert_eq!(d_md[0].message, "error MD018/no-missing-space-atx No space after hash");
         assert_eq!(d_md[1].lnum, 11);
-        assert_eq!(d_md[1].severity, 2);
+
+        let fish = "/tmp/a b.fish (line 2): Missing end to balance this if statement\nif true\n  ^\nwarning: Error while reading file\n";
+        let d_fish = parse_fish_output(fish);
+        assert_eq!(d_fish.len(), 1);
+        assert_eq!((d_fish[0].lnum, d_fish[0].col, d_fish[0].severity), (1, 2, 1));
     }
 
     #[test]

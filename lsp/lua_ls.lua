@@ -1,20 +1,32 @@
+local markers = {
+  { ".emmyrc.json", ".luarc.json", ".luarc.jsonc" },
+  { ".luacheckrc", ".stylua.toml", "stylua.toml", "selene.toml", "selene.yml" },
+  { ".git" },
+}
+
 return {
   cmd = { "lua-language-server" },
   filetypes = { "lua" },
-  root_markers = { { ".luarc.json", ".luarc.jsonc" }, ".git", "lua" },
-  settings = { Lua = { runtime = { version = "LuaJIT" }, workspace = { checkThirdParty = false } } },
-  before_init = function(_, config)
-    local root = config.root_dir
-    if
-      root
-      and (
-        root == vim.fn.stdpath("config")
-        or vim.fs.basename(root) == "nvim"
-        or vim.fs.basename(root) == "weld"
-        or vim.uv.fs_stat(root .. "/lua/weld")
-      )
-    then
-      config.settings.Lua.workspace.library = { vim.env.VIMRUNTIME .. "/lua" }
-    end
+  root_dir = function(buf, on_dir)
+    on_dir(require("weld.lsp.lazydev").workspace(buf) or vim.fs.root(buf, markers))
+  end,
+  settings = {
+    Lua = {
+      workspace = { checkThirdParty = false },
+      codeLens = { enable = true },
+      completion = { callSnippet = "Replace" },
+      doc = { privateName = { "^_" } },
+      hint = {
+        enable = true,
+        setType = false,
+        paramType = true,
+        paramName = "Disable",
+        semicolon = "Disable",
+        arrayIndex = "Disable",
+      },
+    },
+  },
+  on_attach = function(client, buf)
+    require("weld.lsp.lazydev").attach(client, buf)
   end,
 }
