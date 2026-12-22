@@ -13,28 +13,23 @@ local clipboard = ([[lua dofile(%q) vim.g.loaded_clipboard_provider = nil
   vim.cmd.runtime("autoload/provider/clipboard.vim")]]):format(root .. "/tests/clipboard.lua")
 
 -- A TUI on a pty (a UI attached over RPC cannot be driven from another Neovim).
-local sock = dir .. "/nvim.sock"
-local job = vim.fn.jobstart({
-  vim.v.progpath,
-  "--listen",
-  sock,
-  "-i",
-  "NONE",
-  "-n",
-  "-c",
-  clipboard,
-  "-u",
-  root .. "/nvim-config/init.lua",
-  file,
-}, { pty = true, width = 100, height = 30, cwd = dir, env = { XDG_STATE_HOME = dir, TERM = "xterm-256color" } })
-assert(
-  vim.wait(5000, function()
-    return vim.uv.fs_stat(sock) ~= nil
-  end, 20),
-  "nvim did not start"
-)
-local chan = vim.fn.sockconnect("pipe", sock, { rpc = true })
-local pid = vim.rpcrequest(chan, "nvim_call_function", "getpid", {})
+local job, chan, pid
+local function start(...)
+  local sock = vim.fn.tempname()
+  job = vim.fn.jobstart(
+    { vim.v.progpath, "--listen", sock, "-i", "NONE", "-n", "-u", root .. "/nvim-config/init.lua", ... },
+    { pty = true, width = 100, height = 30, cwd = dir, env = { XDG_STATE_HOME = dir, TERM = "xterm-256color" } }
+  )
+  assert(
+    vim.wait(5000, function()
+      return vim.uv.fs_stat(sock) ~= nil
+    end, 20),
+    "nvim did not start"
+  )
+  chan = vim.fn.sockconnect("pipe", sock, { rpc = true })
+  pid = vim.rpcrequest(chan, "nvim_call_function", "getpid", {})
+end
+start("-c", clipboard, file)
 
 local function lua(code, ...)
   -- a request to a Neovim that waits for the rest of a command would never return
@@ -483,6 +478,19 @@ check("dashboard", function()
     return mode() == "i" and lua("return vim.bo.filetype") == ""
   end)
   assert(lua("return vim.wo.number"), "window options leak from the dashboard")
+end)
+
+-- Everything else loads after the start screen, or before a file that opens first.
+vim.fn.jobstop(job)
+start()
+check("start without a file", function()
+  wait("editing modules", function()
+    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gn', 'n') ~= ''")
+  end)
+  input(":edit b.lua<CR>ilocal a = 1<Esc>")
+  wait("syntax colours", function()
+    return lua("return vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()] ~= nil")
+  end)
 end)
 
 vim.fn.jobstop(job)

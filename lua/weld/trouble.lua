@@ -1246,6 +1246,26 @@ function Section:uses_range()
   return self.filter and self.filter.range
 end
 
+--- Narrows `items` to the ones around the cursor. True when they are not the ones of last time.
+function Section:pick_range(main)
+  local items, old = {}, self.items
+  for i, range in ipairs(self.ranges) do
+    if range and overlaps(main.cursor, range) then
+      items[#items + 1] = self.all[i]
+    end
+  end
+  self.items = items
+  if #items ~= #old then
+    return true
+  end
+  for i, item in ipairs(items) do
+    if item ~= old[i] then
+      return true
+    end
+  end
+  return false
+end
+
 --- Fetch and rebuild. Overlapping calls collapse into one more run after the current one.
 function Section:refresh(done, force)
   if done then
@@ -1280,18 +1300,29 @@ function Section:refresh(done, force)
     if self.fetching ~= token then
       return
     end
-    -- Moving the cursor asks for the same symbols again: only follow has work to do then.
-    if raw ~= self.raw or main.buf ~= self.main_buf or self.view_filter ~= self.used_filter or self:uses_range() then
+    -- Moving the cursor asks for the same symbols again.
+    local fresh = raw ~= self.raw or main.buf ~= self.main_buf or self.view_filter ~= self.used_filter
+    if fresh then
       self.raw, self.main_buf, self.used_filter = raw, main.buf, self.view_filter
+      local filter = self.filter and vim.tbl_extend("force", {}, self.filter)
+      if self:uses_range() then
+        filter.range = nil
+      end
       local items = {}
       for _, item in ipairs(raw) do
-        if (not self.filter or matches(item, self.filter, main)) and (not self.view_filter or matches(item, self.view_filter, main)) then
+        if (not filter or matches(item, filter, main)) and (not self.view_filter or matches(item, self.view_filter, main)) then
           items[#items + 1] = item
         end
       end
       sort_items(items, self.sort, main)
-      self.items = items
-      self.node = build_tree(items, self)
+      self.items, self.all = items, items
+      self.ranges = self:uses_range() and vim.tbl_map(function(item)
+        return main.buf == item.buf and (item.range or item) or false
+      end, items)
+    end
+    local changed = self.ranges and self:pick_range(main)
+    if fresh or changed then
+      self.node = build_tree(self.items, self)
       self.on_update()
     end
     finish()

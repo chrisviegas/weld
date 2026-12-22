@@ -7,6 +7,7 @@ local tools = {}
 
 function tools.explorer()
   -- The tree replaces netrw for directories; netrw keeps remote files and `:Explore`.
+  vim.cmd("silent! autocmd! FileExplorer *")
   api.nvim_create_autocmd("SourcePost", {
     pattern = "*/netrwPlugin.vim",
     command = "silent! autocmd! FileExplorer *",

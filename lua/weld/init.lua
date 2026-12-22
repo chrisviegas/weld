@@ -39,37 +39,62 @@ function M.setup(opts)
   setup_module(opts, "indent", "weld.indent")
   setup_module(opts, "dashboard", "weld.dashboard")
 
-  -- 4. Core editor, LSP, Tree-sitter, Copilot, completion, format & lint
-  setup_module(opts, "root", "weld.root")
-  setup_module(opts, "bufs", "weld.bufs")
-  setup_module(opts, "toggles", "weld.toggles")
-  setup_module(opts, "treesitter", "weld.treesitter")
-  setup_module(opts, "textobjects", "weld.textobjects")
-  setup_module(opts, "scope", "weld.scope")
-  setup_module(opts, "lsp", "weld.lsp")
-  setup_module(opts, "copilot", "weld.copilot")
-  setup_module(opts, "snippets", "weld.snippets")
-  setup_module(opts, "editing", "weld.editing")
-  setup_module(opts, "completion", "weld.completion")
-  setup_module(opts, "autopair", "weld.autopair")
-  setup_module(opts, "autotag", "weld.autotag")
-  setup_module(opts, "comments", "weld.comments")
-  setup_module(opts, "format", "weld.format")
-  setup_module(opts, "lint", "weld.lint")
+  local function editor()
+    -- 4. Core editor, LSP, Tree-sitter, Copilot, completion, format & lint
+    setup_module(opts, "root", "weld.root")
+    setup_module(opts, "bufs", "weld.bufs")
+    setup_module(opts, "toggles", "weld.toggles")
+    setup_module(opts, "treesitter", "weld.treesitter")
+    setup_module(opts, "textobjects", "weld.textobjects")
+    setup_module(opts, "scope", "weld.scope")
+    setup_module(opts, "lsp", "weld.lsp")
+    setup_module(opts, "copilot", "weld.copilot")
+    setup_module(opts, "snippets", "weld.snippets")
+    setup_module(opts, "editing", "weld.editing")
+    setup_module(opts, "completion", "weld.completion")
+    setup_module(opts, "autopair", "weld.autopair")
+    setup_module(opts, "autotag", "weld.autotag")
+    setup_module(opts, "comments", "weld.comments")
+    setup_module(opts, "format", "weld.format")
+    setup_module(opts, "lint", "weld.lint")
 
-  -- 5. Rust-powered navigation, search & replace, explorer, git, tools & micro-UX
-  setup_module(opts, "picker", "weld.picker")
-  setup_module(opts, "git", "weld.git")
-  setup_module(opts, "neogit", "weld.neogit")
-  setup_module(opts, "diffview", "weld.diffview")
-  setup_module(opts, "terminal", "weld.terminal")
-  setup_module(opts, "scratch", "weld.scratch")
-  setup_module(opts, "harpoon", "weld.harpoon")
-  setup_module(opts, "sessions", "weld.sessions")
-  setup_module(opts, "flash", "weld.flash")
-  setup_module(opts, "venv", "weld.venv")
-  require("weld.tools").setup(opts)
-  setup_module(opts, "whichkey", "weld.whichkey")
+    -- 5. Rust-powered navigation, search & replace, explorer, git, tools & micro-UX
+    setup_module(opts, "picker", "weld.picker")
+    setup_module(opts, "git", "weld.git")
+    setup_module(opts, "neogit", "weld.neogit")
+    setup_module(opts, "diffview", "weld.diffview")
+    setup_module(opts, "terminal", "weld.terminal")
+    setup_module(opts, "scratch", "weld.scratch")
+    setup_module(opts, "harpoon", "weld.harpoon")
+    setup_module(opts, "sessions", "weld.sessions")
+    setup_module(opts, "flash", "weld.flash")
+    setup_module(opts, "venv", "weld.venv")
+    require("weld.tools").setup(opts)
+    setup_module(opts, "whichkey", "weld.whichkey")
+  end
+
+  -- The start screen needs none of it: show it first, unless something gets to open a file or type before.
+  local commands = vim.iter(vim.v.argv):any(function(arg)
+    return arg == "-c" or arg == "-S" or vim.startswith(arg, "+")
+  end)
+  if vim.fn.argc(-1) == 0 and not commands and #vim.api.nvim_list_uis() > 0 and opts.dashboard ~= false then
+    local group = vim.api.nvim_create_augroup("WeldStart", { clear = true })
+    local function start()
+      if group then
+        vim.api.nvim_del_augroup_by_id(group)
+        group = nil
+        editor()
+      end
+    end
+    vim.api.nvim_create_autocmd({ "BufReadPre", "BufNewFile", "StdinReadPre", "InsertEnter", "CmdlineEnter" }, {
+      group = group,
+      nested = true,
+      callback = start,
+    })
+    vim.api.nvim_create_autocmd("UIEnter", { group = group, callback = vim.schedule_wrap(start) })
+  else
+    editor()
+  end
 
   vim.api.nvim_create_user_command("WeldHealth", function()
     local copilot = require("weld.copilot")

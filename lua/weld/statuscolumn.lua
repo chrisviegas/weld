@@ -20,10 +20,10 @@ pcall(ffi.cdef, [[
   win_T *find_window_by_handle(int Window, Error *err);
 ]])
 
-local sign_cache = {} -- by buffer, for one redraw
+local sign_cache = {} -- by window, for one redraw
 
---- Signs {type, text, hl, priority} of a buffer by line.
-local function buf_signs(buf)
+--- Signs {type, text, hl, priority} by line, of the lines from `top` to `bottom` (zero-based).
+local function find_signs(buf, top, bottom)
   local signs = {}
   local function add(lnum, sign)
     signs[lnum] = signs[lnum] or {}
@@ -32,7 +32,7 @@ local function buf_signs(buf)
       signs[lnum][sign.type] = sign
     end
   end
-  for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true, type = "sign" })) do
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, -1, { top, 0 }, { bottom, -1 }, { details = true, type = "sign" })) do
     local d = mark[4]
     local name = d.sign_hl_group or ""
     if not d.invalid then
@@ -82,9 +82,8 @@ function M.render()
     middle = "%=" .. ((rnu and not (nu and vim.v.relnum == 0)) and vim.v.relnum or lnum) .. " "
   end
   if show_signs or show_folds then
-    local buf = api.nvim_win_get_buf(win)
-    sign_cache[buf] = sign_cache[buf] or buf_signs(buf)
-    local signs = sign_cache[buf][lnum] or {}
+    sign_cache[win] = sign_cache[win] or find_signs(api.nvim_win_get_buf(win), 0, -1)
+    local signs = sign_cache[win][lnum] or {}
     left = icon(signs.mark or (show_signs and signs.sign))
     right = icon(closed_fold(win, lnum) or signs.git)
   end
@@ -113,6 +112,10 @@ function M.setup()
   api.nvim_set_decoration_provider(api.nvim_create_namespace("weld_statuscolumn"), {
     on_start = function()
       sign_cache = {}
+    end,
+    on_win = function(_, win, buf, top, bottom)
+      sign_cache[win] = find_signs(buf, top, bottom + 1)
+      return false
     end,
   })
   vim.o.statuscolumn = "%!v:lua.require('weld.statuscolumn').render()"

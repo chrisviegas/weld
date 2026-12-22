@@ -267,18 +267,19 @@ function M.setup()
     end,
   })
 
-  api.nvim_create_autocmd("UIEnter", {
-    group = "weld_treesitter",
-    once = true,
-    callback = vim.schedule_wrap(function()
-      local missing = vim.tbl_filter(function(lang)
-        return not M.have(lang)
-      end, ensure)
-      if #missing > 0 then
-        require("weld.treesitter.install").install(missing)
-      end
-    end),
-  })
+  local install = vim.schedule_wrap(function()
+    local missing = vim.tbl_filter(function(lang)
+      return not M.have(lang)
+    end, ensure)
+    if #missing > 0 then
+      require("weld.treesitter.install").install(missing)
+    end
+  end)
+  if vim.v.vim_did_enter == 1 then
+    install()
+  else
+    api.nvim_create_autocmd("UIEnter", { group = "weld_treesitter", once = true, callback = install })
+  end
 end
 
 return M
