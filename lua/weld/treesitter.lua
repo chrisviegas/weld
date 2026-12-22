@@ -1,247 +1,284 @@
+-- LazyVim's treesitter setup: highlight/indent/folds per filetype, textobject moves, parser installation, bigfile.
 local M = {}
 local api, ts = vim.api, vim.treesitter
 
-local function eligible(buf)
-  local bt = vim.bo[buf].buftype
-  local lines = api.nvim_buf_line_count(buf)
-  return (bt == "" or bt == "help") and lines <= 10000
-    and api.nvim_buf_get_offset(buf, lines) <= 1024 * 1024
+-- LazyVim's ensure_installed plus the enabled lang extras
+local ENSURE_INSTALLED = {
+  "bash", "c", "diff", "html", "javascript", "jsdoc", "json", "lua", "luadoc", "luap", "markdown", "markdown_inline",
+  "printf", "python", "query", "regex", "toml", "tsx", "typescript", "vim", "vimdoc", "xml", "yaml",
+  "dockerfile", "git_config", "gitcommit", "git_rebase", "gitignore", "gitattributes", "go", "gomod", "gowork", "gosum",
+  "json5", "ninja", "rst", "sql",
+}
+
+-- Derived from nvim-treesitter (Apache-2.0): plugin/filetypes.lua
+local FILETYPES = {
+  angular = { "htmlangular" }, bash = { "sh", "kitty" }, bibtex = { "bib" }, c_sharp = { "cs", "csharp" },
+  commonlisp = { "lisp" }, cooklang = { "cook" }, devicetree = { "dts" }, diff = { "gitdiff" }, eex = { "eelixir" },
+  elixir = { "ex" }, embedded_template = { "eruby" }, erlang = { "erl" }, facility = { "fsd" }, faust = { "dsp" },
+  gdshader = { "gdshaderinc" }, git_config = { "gitconfig" }, git_rebase = { "gitrebase" },
+  glimmer = { "handlebars", "html.handlebars" }, godot_resource = { "gdresource" }, haskell = { "hs" },
+  haskell_persistent = { "haskellpersistent" }, idris = { "idris2" }, ini = { "confini", "dosini" },
+  janet_simple = { "janet" }, javascript = { "javascriptreact", "ecma", "ecmascript", "jsx", "js" }, json = { "jsonc" },
+  glimmer_javascript = { "javascript.glimmer" }, latex = { "tex" }, linkerscript = { "ld" }, m68k = { "asm68k" },
+  make = { "automake" }, markdown = { "pandoc" }, muttrc = { "neomuttrc" }, ocaml_interface = { "ocamlinterface" },
+  perl = { "pl" }, poe_filter = { "poefilter" }, powershell = { "ps1" }, properties = { "jproperties" },
+  python = { "py", "gyp" }, qmljs = { "qml" }, runescript = { "clientscript" }, scala = { "sbt" },
+  slang = { "shaderslang" }, sqp = { "mysqp" }, ssh_config = { "sshconfig" }, starlark = { "bzl" },
+  surface = { "sface" }, systemverilog = { "verilog" }, t32 = { "trace32" }, tcl = { "expect" },
+  terraform = { "terraform-vars" }, textproto = { "pbtxt" }, tlaplus = { "tla" },
+  tsx = { "typescriptreact", "typescript.tsx" }, typescript = { "ts" }, glimmer_typescript = { "typescript.glimmer" },
+  typst = { "typ" }, udev = { "udevrules" }, uxntal = { "tal", "uxn" }, v = { "vlang" }, vhs = { "tape" },
+  xml = { "xsd", "xslt", "svg" }, xresources = { "xdefaults" },
+}
+
+local installed, queries = nil, {}
+
+-- Forget which parsers and queries exist, e.g. after an installation
+function M.refresh()
+  installed, queries = nil, {}
+  vim.o.rtp = vim.o.rtp -- Neovim skips directories that did not exist when it last read the runtimepath
 end
 
-local function language(buf)
+---@param what string|integer|nil filetype or buffer
+---@param query? string
+function M.have(what, query)
+  what = what or api.nvim_get_current_buf()
+  what = type(what) == "number" and vim.bo[what].filetype or what
+  local lang = ts.language.get_lang(what)
+  installed = installed or require("weld.treesitter.install").installed(true)
+  if not lang or not installed[lang] then
+    return false
+  end
+  if not query then
+    return true
+  end
+  local key = lang .. ":" .. query
+  if queries[key] == nil then
+    queries[key] = ts.query.get(lang, query) ~= nil
+  end
+  return queries[key]
+end
+
+function M.indentexpr()
+  return M.have(nil, "indents") and require("weld.treesitter.indent").get_indent(vim.v.lnum) or -1
+end
+
+local globals, defaults = {}, {}
+
+-- LazyVim.set_default: only touch a local option that still has its global value, one of our defaults,
+-- or a value set by a script in $VIMRUNTIME. Returns whether it was set.
+function M.set_default(option, value)
+  local l = api.nvim_get_option_value(option, { scope = "local" })
+  local g = globals[option] or api.nvim_get_option_value(option, { scope = "global" })
+  defaults[option .. "=" .. tostring(value)] = true
+  if l ~= g and not defaults[option .. "=" .. tostring(l)] then
+    local sid = api.nvim_get_option_info2(option, { scope = "local" }).last_set_sid
+    local script = sid > 0 and vim.fn.getscriptinfo({ sid = sid })[1]
+    if not (script and vim.startswith(script.name, vim.env.VIMRUNTIME)) then
+      return false
+    end
+  end
+  api.nvim_set_option_value(option, value, { scope = "local" })
+  return true
+end
+
+local function attach(buf)
   local ft = vim.bo[buf].filetype
-  return ts.language.get_lang(ft) or ft
-end
-
-local function start(buf)
-  if vim.b[buf].weld_ts_disabled == true or not eligible(buf) or language(buf) == "" then return end
-  if not pcall(ts.start, buf, language(buf)) or not ts.highlighter.active[buf] then return end
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    local wo = vim.wo[win][0]
-    if not vim.w[win].weld_fold_init then
-      wo.foldlevel = 99
-      vim.w[win].weld_fold_init = true
-    end
-    wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
-    wo.foldmethod = "expr"
+  if not M.have(ft) then
+    return
   end
-end
-
-local function query(lang)
-  local ok, q = pcall(ts.query.get, lang, "textobjects")
-  if ok then return q end
-end
-
--- Use absolute, zero-based byte offsets and exclusive ends throughout.
-local function offset(row, col)
-  return api.nvim_buf_get_offset(0, row) + col
-end
-
-local function position(byte)
-  local line = vim.fn.byte2line(byte + 1)
-  return { line, byte - vim.fn.line2byte(line) + 1 }
-end
-
-local function range(node)
-  local sr, sc, er, ec = node:range()
-  return offset(sr, sc), offset(er, ec)
-end
-
-local function argument(node, text)
-  local s, e = range(node)
-  local next_node, prev = node:next_sibling(), node:prev_sibling()
-  if next_node and next_node:type() == "," then
-    e = select(2, range(next_node))
-    e = (text:find("[^ \t]", e + 1) or e + 1) - 1
-  elseif prev and prev:type() == "," then
-    s = range(prev)
+  if M.have(ft, "highlights") and not vim.b[buf].weld_ts_disabled then
+    pcall(ts.start, buf)
   end
-  return s, e
-end
-
-local containers = {
-  block = true, statement_block = true, compound_statement = true,
-  class_body = true, interface_body = true, object_type = true, field_declaration_list = true,
-  table_constructor = true, array = true, object = true, declaration_list = true,
-}
-
-local function inside(node, text)
-  if node:type() == "struct_type" then node = node:named_child(0) or node end
-  local s, e = range(node)
-  if node:type() == "table" or node:type() == "table_array_element" then
-    for child in node:iter_children() do
-      if child:type() == "pair" then return range(child), e end
-    end
-    return s, s
-  elseif node:type() == "element" or node:type() == "do_group" then
-    local first, last = node:child(0), node:child(node:child_count() - 1)
-    if not first or not last then return s, s end
-    s, e = select(2, range(first)), range(last)
-  elseif containers[node:type()] and text:sub(s + 1, s + 1):match("[{[]") then
-    s, e = s + 1, e - 1
-  else
-    return s, e
+  if M.have(ft, "indents") then
+    M.set_default("indentexpr", "v:lua.require'weld.treesitter'.indentexpr()")
   end
-  local body = text:sub(s + 1, e)
-  return s + #body:match("^%s*"), e - #body:match("%s*$")
-end
-
-local fallback = {
-  ["function"] = { "function_item", "function_definition", "function_declaration",
-    "method_definition", "method_declaration", "method", "lambda", "closure_expression" },
-  class = { "class_definition", "class_declaration", "class", "struct_item", "enum_item",
-    "trait_item", "impl_item", "type_declaration", "interface_declaration" },
-  block = { "if_statement", "if_expression", "for_statement", "for_expression",
-    "while_statement", "while_expression", "loop_expression", "block", "compound_statement" },
-  parameter = { "arguments", "argument_list", "parameters", "parameter_list", "formal_parameters" },
-}
-
-local function walk(node, kind, emit)
-  if vim.tbl_contains(fallback[kind], node:type()) then
-    if kind == "parameter" then
-      for child in node:iter_children() do
-        if child:named() then emit(child, child) end
-      end
-    else
-      emit(node, node:field("body")[1] or node:field("consequence")[1] or node)
-    end
+  -- FileType may fire again after a server that provides folds attached
+  local lsp = #vim.lsp.get_clients({ bufnr = buf, method = "textDocument/foldingRange" }) > 0
+  if (lsp or M.have(ft, "folds")) and M.set_default("foldmethod", "expr") then
+    M.set_default("foldexpr", lsp and "v:lua.vim.lsp.foldexpr()" or "v:lua.vim.treesitter.foldexpr()")
   end
-  for child in node:iter_children() do
-    if child:named() then walk(child, kind, emit) end
-  end
-end
-
-local function matches(kind, inner)
-  local result = {}
-  if not eligible(0) then return result end
-  local ok, parser = pcall(ts.get_parser, 0)
-  if not ok or not parser then return result end
-  local tree = parser:parse()[1]
-  if not tree then return result end
-  local text = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n") .. "\n"
-  local function emit(outer, body)
-    if inner and not body then return end
-    local node = inner and body or outer
-    if not node or node:type() == "comment" then return end
-    local s, e = range(node)
-    if inner and kind ~= "parameter" then
-      s, e = inside(node, text)
-    elseif not inner and kind == "parameter" and outer == body then
-      s, e = argument(node, text)
-    end
-    while e > s and text:sub(e, e) == "\n" do e = e - 1 end
-    if s >= e then return end
-    local a, b = range(outer or node)
-    local last = e - 1
-    while last > s and text:byte(last + 1) >= 128 and text:byte(last + 1) < 192 do
-      last = last - 1
-    end
-    result[#result + 1] = { s = s, e = e, last = last, a = a, b = b }
-  end
-  local q = query(parser:lang())
-  if not q then
-    walk(tree:root(), kind, emit)
-  else
-    for _, match in q:iter_matches(tree:root(), 0, 0, -1) do
-      local outer, body
-      for id, nodes in pairs(match) do
-        local name, side = q.captures[id]:match("^(%w+)%.(%w+)$")
-        if name == kind or (kind == "block" and (name == "conditional" or name == "loop")) then
-          if side == "outer" then outer = nodes[1] else body = nodes[1] end
+  if M.have(ft, "textobjects") then
+    for key, capture in pairs({ f = "function.outer", c = "class.outer", a = "parameter.inner" }) do
+      local name = capture:gsub("%..*", ""):gsub("^%l", string.upper)
+      for bracket, dir in pairs({ ["["] = "Prev", ["]"] = "Next" }) do
+        for suffix, edge in pairs({ [key] = "Start", [key:upper()] = "End" }) do
+          local lhs = bracket .. suffix
+          vim.keymap.set({ "n", "x", "o" }, lhs, function()
+            if vim.wo.diff and key == "c" then
+              return vim.cmd("normal! " .. lhs)
+            end
+            require("weld.treesitter.move").move(capture, dir == "Next", edge == "End")
+          end, { buffer = buf, silent = true, desc = ("%s %s %s"):format(dir, name, edge) })
         end
       end
-      if outer or body then emit(outer or body, body) end
     end
   end
-  return result
 end
 
-local function cursor()
-  local p = api.nvim_win_get_cursor(0)
-  return offset(p[1] - 1, p[2])
-end
-
-local function move(kind, forward, finish)
-  if kind == "class" and not finish and vim.wo.diff then
-    return vim.cmd("normal! " .. vim.v.count1 .. (forward and "]c" or "[c"))
-  end
-  local here, targets, seen = cursor(), {}, {}
-  for _, r in ipairs(matches(kind, kind == "parameter")) do
-    local pos = finish and r.last or r.s
-    if not seen[pos] and (forward and pos > here or not forward and pos < here) then
-      targets[#targets + 1], seen[pos] = pos, true
-    end
-  end
-  table.sort(targets)
-  local target = targets[forward and vim.v.count1 or #targets + 1 - vim.v.count1]
-  if target then
-    vim.cmd("normal! m'")
-    if finish and vim.fn.mode(1) == "no" then vim.cmd("normal! v") end
-    api.nvim_win_set_cursor(0, position(target))
-  end
-end
-
-local function select_object(kind, inner)
-  local here, candidates = cursor(), {}
-  local limit = here - vim.fn.col(".") + vim.fn.col("$")
-  for _, r in ipairs(matches(kind, inner)) do
-    if r.b > here and r.a < limit then candidates[#candidates + 1] = r end
-  end
-  table.sort(candidates, function(a, b)
-    local da, db = math.max(0, a.a - here), math.max(0, b.a - here)
-    if da ~= db then return da < db end
-    return a.b - a.a < b.b - b.a
-  end)
-  local r = candidates[vim.v.count1]
-  if not r then return end
-  local first, last = position(r.s), position(r.last)
-  local linewise = kind ~= "parameter" and vim.fn.getline(first[1]):sub(1, first[2]):match("^%s*$")
-    and vim.fn.getline(last[1]):sub(last[2] + r.e - r.last + 1):match("^%s*$")
-  if vim.fn.mode():match("^[vV\22]") then vim.cmd("normal! \27") end
-  api.nvim_win_set_cursor(0, first)
-  vim.cmd(linewise and "normal! V" or "normal! v")
-  if not linewise and vim.o.selection == "exclusive" then last = position(r.e) end
-  api.nvim_win_set_cursor(0, last)
-end
-
-function M.setup(opts)
-  local site = vim.fn.expand("~/.local/share/nvim/site")
-  if vim.fn.isdirectory(site) == 1 and not vim.tbl_contains(vim.opt.rtp:get(), site) then
-    vim.opt.rtp:append(site)
-  end
-  for ft, lang in pairs({ sh = "bash", typescriptreact = "tsx", javascriptreact = "javascript", help = "vimdoc" }) do
-    local ok, loaded = pcall(ts.language.add, lang)
-    if ok and loaded then ts.language.register(lang, ft) end
-  end
-  api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
-    group = api.nvim_create_augroup("WeldTreesitter", { clear = true }),
-    callback = function(ev) start(ev.buf) end,
+-- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): files over 1.5MB or with very long
+-- lines get the "bigfile" filetype, which has neither treesitter, LSP nor ftplugins.
+local function setup_bigfile()
+  vim.filetype.add({
+    pattern = {
+      [".*"] = function(path, buf)
+        if not path or not buf or vim.bo[buf].filetype == "bigfile" or path ~= vim.fs.normalize(api.nvim_buf_get_name(buf)) then
+          return
+        end
+        local size = vim.fn.getfsize(path)
+        if size <= 0 then
+          return
+        end
+        local lines = api.nvim_buf_line_count(buf)
+        return (size > 1.5 * 1024 * 1024 or (size - lines) / lines > 1000) and "bigfile" or nil
+      end,
+    },
   })
-  local map = vim.keymap.set
-  map({ "n", "x" }, "<C-space>", function() pcall(ts.select, "parent", vim.v.count1) end,
-    { desc = "Expand syntax selection" })
-  map("x", "<BS>", function() pcall(ts.select, "child", vim.v.count1) end,
-    { desc = "Shrink syntax selection" })
-  for key, kind in pairs({ f = "function", c = "class", a = "parameter", o = "block" }) do
-    for _, prefix in ipairs({ "i", "a" }) do
-      map({ "x", "o" }, prefix .. key, function() select_object(kind, prefix == "i") end,
-        { desc = (prefix == "i" and "Inside " or "Around ") .. kind })
-    end
-    if kind ~= "block" then
-      for _, dir in ipairs({ "[", "]" }) do
-        for _, suffix in ipairs({ key, key:upper() }) do
-          map({ "n", "x", "o" }, dir .. suffix, function() move(kind, dir == "]", suffix ~= key) end,
-            { desc = (dir == "]" and "Next " or "Previous ") .. kind .. (suffix == key and " start" or " end") })
+  api.nvim_create_autocmd("FileType", {
+    group = api.nvim_create_augroup("weld_bigfile", { clear = true }),
+    pattern = "bigfile",
+    callback = function(ev)
+      local path = vim.fn.fnamemodify(api.nvim_buf_get_name(ev.buf), ":p:~:.")
+      vim.notify(
+        ("Big file detected `%s`.\nSome Neovim features have been **disabled**."):format(path),
+        vim.log.levels.WARN,
+        { title = "Big File" }
+      )
+      api.nvim_buf_call(ev.buf, function()
+        if vim.fn.exists(":NoMatchParen") ~= 0 then
+          vim.cmd("NoMatchParen")
         end
-      end
+        for option, value in pairs({ foldmethod = "manual", statuscolumn = "", conceallevel = 0 }) do
+          api.nvim_set_option_value(option, value, { scope = "local" })
+        end
+        vim.b.completion = false
+        vim.b.minihipatterns_disable = true
+        local ft = vim.filetype.match({ buf = ev.buf }) or ""
+        vim.schedule(function()
+          if api.nvim_buf_is_valid(ev.buf) then
+            vim.bo[ev.buf].syntax = ft
+          end
+        end)
+      end)
+    end,
+  })
+end
+
+local function setup_commands()
+  local function command(name, nargs, bang, desc, run, candidates)
+    api.nvim_create_user_command(name, function(args)
+      run(require("weld.treesitter.install"), args)
+    end, {
+      nargs = nargs,
+      bang = bang,
+      bar = true,
+      desc = desc,
+      complete = candidates and function(lead)
+        return vim.tbl_filter(function(lang)
+          return lang:find(lead, 1, true) ~= nil
+        end, candidates(require("weld.treesitter.install")))
+      end,
+    })
+  end
+  local function available(install)
+    return install.available()
+  end
+  local function present(install)
+    return vim.fn.sort(vim.tbl_keys(install.installed()))
+  end
+  command("TSInstall", "+", true, "Install treesitter parsers", function(install, args)
+    install.install(args.fargs, { force = args.bang })
+  end, available)
+  command("TSInstallFromGrammar", "+", true, "Install treesitter parsers from grammar", function(install, args)
+    install.install(args.fargs, { force = args.bang, generate = true })
+  end, available)
+  command("TSUpdate", "*", false, "Update installed treesitter parsers", function(install, args)
+    install.update(args.fargs)
+  end, present)
+  command("TSUninstall", "+", false, "Uninstall treesitter parsers", function(install, args)
+    install.uninstall(args.fargs)
+  end, present)
+  command("TSLog", 0, false, "View log messages", function(install)
+    install.show_log()
+  end)
+end
+
+function M.setup()
+  -- Under another NVIM_APPNAME the parsers' site directory is not on the runtimepath yet
+  local rtp, site = vim.opt.rtp:get(), require("weld.treesitter.install").dir
+  if not vim.tbl_contains(rtp, site) then
+    table.insert(rtp, 2, site)
+    vim.opt.rtp = rtp
+  end
+
+  for lang, ft in pairs(FILETYPES) do
+    ts.language.register(lang, ft)
+  end
+
+  -- LazyVim extras.util.dot
+  local ensure = vim.deepcopy(ENSURE_INSTALLED)
+  local xdg = vim.env.XDG_CONFIG_HOME or vim.env.HOME .. "/.config"
+  for dir, lang in pairs({ hypr = "hyprlang", fish = "fish", rofi = "rasi", wofi = "rasi" }) do
+    if vim.uv.fs_stat(xdg .. "/" .. dir) and not vim.tbl_contains(ensure, lang) then
+      ensure[#ensure + 1] = lang
     end
   end
-  api.nvim_create_user_command("WeldTreesitterInfo", function()
-    local lang = language(0)
-    print(("ft=%s lang=%s active=%s foldmethod=%s foldexpr=%s textobjects=%s"):format(
-      vim.bo.filetype, lang, ts.highlighter.active[api.nvim_get_current_buf()] ~= nil,
-      vim.wo.foldmethod, vim.wo.foldexpr, query(lang) ~= nil))
-  end, {})
+  vim.filetype.add({
+    extension = { rasi = "rasi", rofi = "rasi", wofi = "rasi" },
+    filename = { vifmrc = "vim" },
+    pattern = {
+      [".*/waybar/config"] = "jsonc",
+      [".*/mako/config"] = "dosini",
+      [".*/kitty/.+%.conf"] = "kitty",
+      [".*/hypr/.+%.conf"] = "hyprlang",
+      ["%.env%.[%w_.-]+"] = "sh",
+    },
+  })
+
+  -- Predicates used by the vendored queries
+  for name, any in pairs({ ["kind-eq?"] = false, ["any-kind-eq?"] = true }) do
+    ts.query.add_predicate(name, function(match, _, _, pred)
+      local nodes = match[pred[2]]
+      if not nodes or #nodes == 0 then
+        return true
+      end
+      local types = { unpack(pred, 3) }
+      for _, node in ipairs(nodes) do
+        if vim.list_contains(types, node:type()) == any then
+          return any
+        end
+      end
+      return not any
+    end, { force = true })
+  end
+
+  setup_bigfile()
+  setup_commands()
+
+  for _, option in ipairs({ "indentexpr", "foldmethod", "foldexpr" }) do
+    globals[option] = vim.o[option]
+  end
+  -- Ours must run after the runtime's ftplugin and indent scripts
+  vim.cmd("filetype plugin indent on")
+  api.nvim_create_autocmd("FileType", {
+    group = api.nvim_create_augroup("weld_treesitter", { clear = true }),
+    callback = function(ev)
+      attach(ev.buf)
+    end,
+  })
+
+  api.nvim_create_autocmd("UIEnter", {
+    group = "weld_treesitter",
+    once = true,
+    callback = vim.schedule_wrap(function()
+      local missing = vim.tbl_filter(function(lang)
+        return not M.have(lang)
+      end, ensure)
+      if #missing > 0 then
+        require("weld.treesitter.install").install(missing)
+      end
+    end),
+  })
 end
 
 return M
