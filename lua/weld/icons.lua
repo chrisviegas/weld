@@ -249,7 +249,7 @@ function M.file(path, ft)
     end
     icon = matched[path]
   end
-  icon = icon or (ft and filetypes[ft]) or DEFAULT
+  icon = icon or (ft and filetypes[ft:lower()]) or DEFAULT
   return icon[1], icon[2], icon == DEFAULT
 end
 
