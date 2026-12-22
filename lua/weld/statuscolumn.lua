@@ -1,142 +1,121 @@
--- Crisp native 'statuscolumn': signs + right-aligned hybrid line numbers + subtle fold indicators.
+-- Derived from snacks.nvim (Apache-2.0, folke): statuscolumn
+-- Marks and signs on the left, the line number, closed folds and git signs on the right.
 local M = {}
 
 local api = vim.api
-local fn = vim.fn
 
-local STATUSCOLUMN_EXPR = "%!v:lua.require('weld.statuscolumn').render()"
-local AUGROUP = api.nvim_create_augroup("WeldStatuscolumn", { clear = true })
+-- Neovim has no public way to ask for the fold that starts at a line of another window.
+local ffi = require("ffi")
+-- pcall: redefining the types fails when the module is loaded again.
+pcall(ffi.cdef, [[
+  typedef struct {} Error;
+  typedef struct {} win_T;
+  typedef struct {
+    int start;
+    int level;
+    int llevel;
+    int lines;
+  } foldinfo_T;
+  foldinfo_T fold_info(win_T* wp, int lnum);
+  win_T *find_window_by_handle(int Window, Error *err);
+]])
 
-local DISABLED_FILETYPES = {
-  weld_dashboard = true,
-  weld_explorer = true,
-  weld_trouble = true,
-  weld_harpoon = true,
-  help = true,
-  qf = true,
-  terminal = true,
-  man = true,
-  checkhealth = true,
-  netrw = true,
-  lazy = true,
-  mason = true,
-}
+local sign_cache = {} -- by buffer, for one redraw
 
-local function is_disabled_buf(buf)
-  if not buf or not api.nvim_buf_is_valid(buf) then
-    return true
+--- Signs {type, text, hl, priority} of a buffer by line.
+local function buf_signs(buf)
+  local signs = {}
+  local function add(lnum, sign)
+    signs[lnum] = signs[lnum] or {}
+    local current = signs[lnum][sign.type]
+    if not current or sign.priority > current.priority then
+      signs[lnum][sign.type] = sign
+    end
   end
-  if vim.bo[buf].buftype ~= "" then
-    return true
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true, type = "sign" })) do
+    local d = mark[4]
+    local name = d.sign_hl_group or ""
+    if not d.invalid then
+      add(mark[2] + 1, {
+        type = (name:find("GitSign") or name:find("MiniDiffSign")) and "git" or "sign",
+        text = d.sign_text,
+        hl = d.sign_hl_group,
+        priority = d.priority,
+      })
+    end
   end
-  local ft = vim.bo[buf].filetype
-  if DISABLED_FILETYPES[ft] then
-    return true
+  for _, mark in ipairs(vim.list_extend(vim.fn.getmarklist(buf), vim.fn.getmarklist())) do
+    if mark.pos[1] == buf and mark.mark:match("[a-zA-Z]") then
+      add(mark.pos[2], { type = "mark", text = mark.mark:sub(2), hl = "SnacksStatusColumnMark", priority = 0 })
+    end
   end
-  if vim.startswith(ft, "weld_picker_") or vim.startswith(ft, "weld_replace_") then
-    return true
-  end
-  return false
+  return signs
 end
 
-local function apply_to_win(win)
-  if not win or not api.nvim_win_is_valid(win) then
-    return
-  end
-  local buf = api.nvim_win_get_buf(win)
-  local target = is_disabled_buf(buf) and "" or STATUSCOLUMN_EXPR
-  if vim.wo[win].statuscolumn ~= target then
-    vim.wo[win].statuscolumn = target
+local function closed_fold(win, lnum)
+  local wp = ffi.C.find_window_by_handle(win, ffi.new("Error"))
+  if wp ~= nil and ffi.C.fold_info(wp, lnum).lines > 0 then
+    return { text = vim.opt.fillchars:get().foldclose or "", hl = "Folded" }
   end
 end
 
-function M.toggle_fold()
-  local pos = fn.getmousepos()
-  if not pos or not pos.line or pos.line <= 0 then
-    return
+local function icon(sign)
+  if not sign then
+    return "  "
   end
-  if pos.winid and api.nvim_win_is_valid(pos.winid) then
-    api.nvim_win_call(pos.winid, function()
-      if fn.foldlevel(pos.line) > 0 then
-        vim.cmd(pos.line .. "fold" .. (fn.foldclosed(pos.line) == pos.line and "open" or "close"))
-      end
-    end)
-  end
+  local text = vim.fn.strcharpart(sign.text or "", 0, 2)
+  text = (text .. (" "):rep(2 - vim.fn.strchars(text))):gsub("%%", "%%%%")
+  return sign.hl and ("%#" .. sign.hl .. "#" .. text .. "%*") or text
 end
 
 function M.render()
   local win = vim.g.statusline_winid
-  if not win or not api.nvim_win_is_valid(win) then
+  local wo, lnum, virtnum = vim.wo[win], vim.v.lnum, vim.v.virtnum
+  local nu, rnu = wo.number, wo.relativenumber
+  local show_signs = virtnum == 0 and wo.signcolumn ~= "no"
+  local show_folds = virtnum == 0 and wo.foldcolumn ~= "0"
+  if not (show_signs or nu or rnu) then
     return ""
   end
+  local left, middle, right = "", "", ""
+  if (nu or rnu) and virtnum == 0 then
+    middle = "%=" .. ((rnu and not (nu and vim.v.relnum == 0)) and vim.v.relnum or lnum) .. " "
+  end
+  if show_signs or show_folds then
+    local buf = api.nvim_win_get_buf(win)
+    sign_cache[buf] = sign_cache[buf] or buf_signs(buf)
+    local signs = sign_cache[buf][lnum] or {}
+    left = icon(signs.mark or (show_signs and signs.sign))
+    right = icon(closed_fold(win, lnum) or signs.git)
+  end
+  return "%@v:lua.require'weld.statuscolumn'.click_fold@" .. left .. middle .. right .. "%T"
+end
 
-  local wo = vim.wo[win]
-  local show_num = wo.number
-  local show_rel = wo.relativenumber
-  local show_fold = wo.foldenable and wo.foldmethod ~= "manual"
-  local virtnum = vim.v.virtnum
-
-  if virtnum ~= 0 then
-    if not (show_num or show_rel) and not show_fold then
-      return "%s"
+function M.click_fold()
+  local pos = vim.fn.getmousepos()
+  api.nvim_win_set_cursor(pos.winid, { pos.line, 1 })
+  api.nvim_win_call(pos.winid, function()
+    if vim.fn.foldlevel(pos.line) > 0 then
+      vim.cmd("normal! za")
     end
-    return "%s%=" .. (show_fold and "   " or " ")
-  end
-
-  local lnum = vim.v.lnum
-  local relnum = vim.v.relnum
-
-  local num_str = ""
-  if show_num or show_rel then
-    if relnum == 0 then
-      num_str = "%#CursorLineNr#" .. (show_num and lnum or 0) .. " "
-    else
-      num_str = "%#LineNr#" .. (show_rel and relnum or lnum) .. " "
-    end
-  end
-
-  local fold_str = ""
-  if show_fold then
-    fold_str = "  "
-    -- Evaluate foldlevel/foldclosed inside `win` (capture via upvalues since nvim_win_call returns 1 value).
-    local closed, fl, prev_fl = -1, 0, 0
-    api.nvim_win_call(win, function()
-      fl = fn.foldlevel(lnum)
-      if fl > 0 then
-        closed = fn.foldclosed(lnum)
-        prev_fl = lnum > 1 and fn.foldlevel(lnum - 1) or 0
-      end
-    end)
-    if fl > 0 then
-      if closed == lnum then
-        fold_str = "%@v:lua.require'weld.statuscolumn'.toggle_fold@%#FoldColumn# %T"
-      elseif fl > prev_fl then
-        fold_str = "%@v:lua.require'weld.statuscolumn'.toggle_fold@%#FoldColumn# %T"
-      end
-    end
-  end
-
-  if num_str == "" and fold_str == "" then
-    return "%s"
-  end
-  return "%s%=" .. num_str .. fold_str
+  end)
 end
 
 function M.setup()
-  vim.o.statuscolumn = STATUSCOLUMN_EXPR
-
-  api.nvim_create_autocmd({ "BufWinEnter", "FileType", "BufEnter" }, {
-    group = AUGROUP,
-    callback = function()
-      apply_to_win(api.nvim_get_current_win())
+  local function highlight()
+    api.nvim_set_hl(0, "SnacksStatusColumnMark", { link = "DiagnosticHint", default = true })
+  end
+  highlight()
+  api.nvim_create_autocmd("ColorScheme", {
+    group = api.nvim_create_augroup("WeldStatuscolumn", { clear = true }),
+    callback = highlight,
+  })
+  api.nvim_set_decoration_provider(api.nvim_create_namespace("weld_statuscolumn"), {
+    on_start = function()
+      sign_cache = {}
     end,
   })
-
-  for _, win in ipairs(api.nvim_list_wins()) do
-    apply_to_win(win)
-  end
-
-  return M
+  vim.o.statuscolumn = "%!v:lua.require('weld.statuscolumn').render()"
 end
 
 return M

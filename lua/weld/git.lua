@@ -1,846 +1,1039 @@
+-- Derived from gitsigns.nvim (MIT, Lewis Russell)
+-- Hunk signs, staging and navigation on buffers of a git repository, configured like LazyVim.
 local M = {}
+
 local api = vim.api
-local ns = api.nvim_create_namespace("weld_git_signs")
-local states = {}
+local Hunks = require("weld.git.hunks")
+local Repo = require("weld.git.repo")
+
+local GLYPH = {
+  add = "▎",
+  change = "▎",
+  delete = "",
+  topdelete = "",
+  changedelete = "▎",
+  untracked = "▎",
+}
+local SIGN_PRIORITY = 6
+local MAX_FILE_LENGTH = 40000
+local UPDATE_DEBOUNCE = 100
+
+local ns = api.nvim_create_namespace("gitsigns_signs_")
+local ns_staged = api.nvim_create_namespace("gitsigns_signs_staged")
+local group = api.nvim_create_augroup("WeldGit", { clear = true })
+
+--- Attached buffers. Fields: buf, repo, relpath, file, encoding, revision, oid, mode, conflict, crlf,
+--- base/base_head (index and HEAD text), hunks/staged, tick (changedtick they belong to), undo (stack
+--- of staged hunks).
+local cache = {}
 local signs_enabled = true
 
-local function buffer(buf)
-  return buf and buf ~= 0 and buf or api.nvim_get_current_buf()
+local function warn(msg)
+  api.nvim_echo({ { msg, "WarningMsg" } }, false, {})
 end
 
-local function valid(s, generation)
-  return api.nvim_buf_is_valid(s.buf) and api.nvim_buf_is_loaded(s.buf)
-    and states[s.buf] == s and s.generation == generation and api.nvim_buf_get_name(s.buf) == s.name
+function M.notify_error(msg)
+  vim.notify(msg, vim.log.levels.ERROR, { title = "gitsigns" })
 end
 
-local function git(s, args, callback, stdin)
-  local generation = s.generation
-  local cmd = vim.list_extend({ "git", "-C", s.root }, args)
-  vim.system(cmd, { stdin = stdin }, vim.schedule_wrap(function(result)
-    if valid(s, generation) then callback(result) end
-  end))
+local function alive(s)
+  return cache[s.buf] == s and api.nvim_buf_is_loaded(s.buf)
 end
 
-local function split(text)
-  if text == "" then return {} end
-  return vim.split((text:gsub("\n$", "")), "\n", { plain = true })
+--- The state of an attached buffer.
+function M.attached(buf)
+  return cache[(buf or 0) == 0 and api.nvim_get_current_buf() or buf]
 end
 
--- In a zero-length range Git records the line preceding the insertion.
-local function range(h)
-  local first = math.max(1, h[3])
-  return first, first + math.max(0, h[4] - 1)
-end
+-- Buffer text --------------------------------------------------------------------------------
 
-local function render(s)
-  if not s.base then return end
-  local buf = s.buf
-  s.tick = api.nvim_buf_get_changedtick(buf)
-  s.lines = api.nvim_buf_get_lines(buf, 0, -1, false)
-  local text = table.concat(s.lines, "\n")
-  -- The buffer API returns { "" } for both an empty file and one blank line.
-  if text == "" and vim.bo[buf].endofline then
-    local stat = not vim.bo[buf].modified and vim.uv.fs_stat(s.name)
-    local bytes = stat and stat.size or api.nvim_buf_call(buf, function() return vim.fn.wordcount().bytes end)
-    if bytes > 0 then text = "\n" end
-  elseif vim.bo[buf].endofline then
-    text = text .. "\n"
+local function strip_cr(lines, last_is_content)
+  local ret = {}
+  for i, l in ipairs(lines) do
+    ret[i] = (i == #lines and last_is_content) and l or (l:gsub("\r$", ""))
   end
-  s.text = text
-  s.hunks = vim.text.diff(s.base, text, { result_type = "indices" })
-  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  if not signs_enabled then return end
-  for _, h in ipairs(s.hunks) do
-    local first, last = range(h)
-    for line = first, last do
-      local kind = h[4] == 0 and "Delete" or (line - first >= h[2] and "Add" or "Change")
-      api.nvim_buf_set_extmark(buf, ns, line - 1, 0, {
-        sign_text = kind == "Delete" and "" or "▎",
-        sign_hl_group = "WeldGit" .. kind,
-        priority = 6,
-      })
+  return ret
+end
+
+--- The bytes the buffer would be written as, split in lines and still in utf-8.
+local function file_lines(buf, fileformat)
+  local bo = vim.bo[buf]
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  local eol = bo.endofline
+  if eol and #lines == 1 and lines[1] == "" then
+    -- Neovim shows one line for a zero-byte file too.
+    eol = api.nvim_buf_call(buf, function()
+      return vim.fn.wordcount().bytes > 0
+    end)
+  end
+  if eol then
+    lines[#lines + 1] = ""
+  end
+  if (fileformat or bo.fileformat) == "dos" then
+    for i = 1, #lines - 1 do
+      lines[i] = lines[i] .. "\r"
     end
   end
-end
-
-function M.refresh(buf)
-  buf = buffer(buf)
-  if not api.nvim_buf_is_valid(buf) or not api.nvim_buf_is_loaded(buf) then return end
-  local name = api.nvim_buf_get_name(buf)
-  local s = states[buf]
-  if s and s.name ~= name then
-    states[buf], s = nil, nil
-    api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  if bo.bomb then
+    lines[1] = "\239\187\191" .. lines[1]
   end
-  if name == "" or vim.bo[buf].buftype ~= "" or vim.bo[buf].binary or vim.fn.executable("git") == 0 then return end
-  if not s then
-    local root = vim.fs.root(buf, ".git")
-    if not root then return end
-    s = { buf = buf, name = name, root = root, path = vim.fs.relpath(root, name), generation = 0, hunks = {} }
-    if not s.path then return end
-    states[buf] = s
-  end
-  if s.writing then return end
-  s.generation = s.generation + 1
-  local function load(result)
-    if result.code ~= 0 or result.stdout:find("\0", 1, true) then
-      s.base, s.hunks = nil, {}
-      api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-      return
-    end
-    s.crlf = result.stdout:find("\r\n", 1, true) ~= nil
-    s.base = result.stdout:gsub("\r\n", "\n")
-    s.original = split(s.base)
-    render(s)
-  end
-  git(s, { "show", ":0:" .. s.path }, function(result)
-    if result.code == 0 then load(result)
-    else git(s, { "show", "HEAD:" .. s.path }, load) end
-  end)
-end
-
-function M.hunks(buf)
-  local s = states[buffer(buf)]
-  if not s or not valid(s, s.generation) then return {} end
-  if s.tick ~= api.nvim_buf_get_changedtick(s.buf) then render(s) end
-  return s.hunks
-end
-
-local function current()
-  local line = api.nvim_win_get_cursor(0)[1]
-  for _, h in ipairs(M.hunks()) do
-    local first, last = range(h)
-    if line >= first and line <= last then return states[buffer()], h end
-  end
-end
-
-local function jump(direction, edge)
-  local hunks = M.hunks()
-  if #hunks == 0 then return end
-  local line = api.nvim_win_get_cursor(0)[1]
-  local start = direction == 1 and 1 or #hunks
-  local target = range(hunks[start])
-  if not edge then
-    for i = start, direction == 1 and #hunks or 1, direction do
-      local first, last = range(hunks[i])
-      if direction == 1 and first > line or direction == -1 and last < line then
-        target = first
-        break
-      end
-    end
-  end
-  vim.cmd("normal! m'")
-  api.nvim_win_set_cursor(0, { target, 0 })
-  vim.cmd("normal! zv")
-end
-
-function M.next_hunk() jump(1) end
-function M.prev_hunk() jump(-1) end
-
-local function patch(s, h, preview)
-  local function quote(prefix)
-    return '"' .. prefix .. s.path:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\t", "\\t") .. '"'
-  end
-  -- An isolated patch excludes line shifts from all earlier unstaged hunks.
-  local new_start = h[1] + (h[2] == 0 and 1 or 0) - (h[4] == 0 and 1 or 0)
-  local lines = {
-    "--- " .. quote("a/"), "+++ " .. quote("b/"),
-    ("@@ -%d,%d +%d,%d @@"):format(h[1], h[2], preview and h[3] or new_start, h[4]),
-  }
-  local function append(prefix, source, text, start, count)
-    for i = start, start + count - 1 do
-      local no_eol = i == #source and text:sub(-1) ~= "\n"
-      local cr = s.crlf and not preview and not no_eol and "\r" or ""
-      lines[#lines + 1] = prefix .. source[i] .. cr
-      if no_eol then lines[#lines + 1] = "\\ No newline at end of file" end
-    end
-  end
-  append("-", s.original, s.base, h[1], h[2])
-  append("+", s.lines, s.text, h[3], h[4])
   return lines
 end
 
-local function float(lines, ft, title)
-  local buf = vim.lsp.util.open_floating_preview(lines, ft, {
-    title = " " .. title .. " ", border = "rounded", focus_id = title,
-    max_width = math.floor(vim.o.columns * 0.85), max_height = math.floor(vim.o.lines * 0.7),
-  })
-  if buf then vim.bo[buf].syntax = ft end
+--- The bytes the buffer would be written as.
+function M.buf_text(buf, fileformat)
+  return Repo.iconv(table.concat(file_lines(buf, fileformat), "\n"), "utf-8", M.encoding(buf))
 end
 
-function M.preview_hunk()
-  local s, h = current()
-  if s then float(patch(s, h, true), "diff", "Git hunk") end
+function M.encoding(buf)
+  local enc = vim.bo[buf].fileencoding
+  return enc == "" and "utf-8" or enc
 end
 
-local function write(s, args, stdin)
-  if not s or s.writing then return end
-  s.writing = true
-  s.generation = s.generation + 1
-  git(s, args, function(result)
-    s.writing = false
-    if result.code ~= 0 then vim.notify(vim.trim(result.stderr), vim.log.levels.ERROR) end
-    M.refresh(s.buf)
-  end, stdin)
-end
-
-function M.stage_hunk()
-  local s, h = current()
-  if s then
-    write(s, { "apply", "--cached", "--unidiff-zero", "-" }, table.concat(patch(s, h), "\n") .. "\n")
+-- Git's heuristic: automatic line ending conversion leaves binary content alone.
+local function is_binary(text)
+  if text:find("\0", 1, true) or text:find("\r[^\n]") or text:sub(-1) == "\r" then
+    return true
   end
+  local _, odd = text:gsub("[\1-\7\11\14-\26\28-\31\127]", "")
+  return odd > 0 and odd > math.floor((#text - odd) / 128)
 end
 
-local function reset(all)
-  local s, h = current()
-  if all then s = states[buffer()] end
-  if not s or not s.base or s.writing or not vim.bo[s.buf].modifiable then return end
-  local start, finish, lines = 0, #s.lines, s.original
-  if not all then
-    start = h[4] == 0 and h[3] or h[3] - 1
-    finish = start + h[4]
-    if s.text == "" then finish = 1 end
-    lines = h[2] == 0 and {} or vim.list_slice(s.original, h[1], h[1] + h[2] - 1)
-  end
-  if finish == #s.lines then vim.bo[s.buf].endofline = s.base:sub(-1) == "\n" end
-  api.nvim_buf_set_lines(s.buf, start, finish, false, lines)
-  render(s)
-end
-
-function M.reset_hunk() reset(false) end
-
-local function scratch(lines, ft)
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  api.nvim_open_win(buf, true, { split = "left" })
-  vim.bo[buf].filetype = ft
-  vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, silent = true })
-  return buf
-end
-
-local function blame(full)
-  local s = states[buffer()]
-  if not s then return end
-  local line = api.nvim_win_get_cursor(0)[1]
-  local args = full and { "blame" } or { "blame", "--porcelain", "-L", line .. "," .. line }
-  git(s, vim.list_extend(args, { "--", s.path }), function(result)
-    if buffer() ~= s.buf or (not full and api.nvim_win_get_cursor(0)[1] ~= line) then return end
-    if result.code ~= 0 then
-      vim.notify(vim.trim(result.stderr), vim.log.levels.WARN)
-    elseif full then
-      scratch(split(result.stdout), "git")
-    else
-      local out = result.stdout
-      local time = tonumber(out:match("\nauthor%-time (%d+)"))
-      float({
-        (out:match("\nauthor ([^\n]+)") or "?") .. " · " .. (time and os.date("%Y-%m-%d", time) or "?"),
-        out:sub(1, 8) .. "  " .. (out:match("\nsummary ([^\n]+)") or ""),
-      }, "git", "Git blame")
+--- Buffer text as git would compare it with the index.
+local function buffer_lines(s)
+  -- A buffer of a revision shows stored bytes; bring back only the CRs hidden by fileformat=dos.
+  local lines = file_lines(s.buf)
+  if s.crlf and not s.filter and not s.is_revision_buf then
+    -- Git converts bytes, so utf-16 line endings are not converted.
+    if Repo.iconv("\r\n", "utf-8", s.encoding) == "\r\n" and (s.crlf == "text" or not is_binary(table.concat(lines, "\n"))) then
+      return strip_cr(lines, lines[#lines] ~= "")
     end
-  end)
+  end
+  return lines
 end
 
-function M.blame_line() blame(false) end
+--- Lines of the base as they appear in the buffer.
+local function to_buffer(s, lines, no_nl_at_eof)
+  if vim.bo[s.buf].fileformat == "dos" and (s.filter or s.crlf ~= "text") then
+    return strip_cr(lines, no_nl_at_eof)
+  end
+  return lines
+end
+M.to_buffer = to_buffer
+
+-- Status -------------------------------------------------------------------------------------
+
+local function set_status(buf, status)
+  local old = vim.b[buf].gitsigns_status_dict
+  if old then
+    status = vim.tbl_extend("force", old, status)
+  end
+  if vim.deep_equal(old, status) then
+    return
+  end
+  local text = {}
+  for _, part in ipairs({ { "+", status.added }, { "~", status.changed }, { "-", status.removed } }) do
+    if (part[2] or 0) > 0 then
+      text[#text + 1] = part[1] .. part[2]
+    end
+  end
+  vim.b[buf].gitsigns_head = status.head or ""
+  vim.b[buf].gitsigns_status_dict = status
+  vim.b[buf].gitsigns_status = table.concat(text, " ")
+  api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", modeline = false, data = { buffer = buf } })
+end
+
+-- Signs --------------------------------------------------------------------------------------
+
+local HL = {
+  add = "Add",
+  change = "Change",
+  delete = "Delete",
+  topdelete = "Topdelete",
+  changedelete = "Changedelete",
+  untracked = "Untracked",
+}
+
+--- Place the signs of lines top..bot that were not placed since the last update.
+local function draw(s, top, bot)
+  if not signs_enabled or not s.hunks or s.tick ~= api.nvim_buf_get_changedtick(s.buf) then
+    return
+  end
+  for _, layer in ipairs({ { ns, s.hunks, "", s.oid == nil }, { ns_staged, s.staged, "Staged", false } }) do
+    local hunks = layer[2]
+    for i, hunk in ipairs(hunks) do
+      if hunk.added.start > bot + 1 then
+        break
+      elseif hunk.vend >= top - 1 then
+        for _, sign in ipairs(Hunks.calc_signs(hunks[i - 1], hunk, hunks[i + 1], top, bot, layer[4])) do
+          if not s.drawn[sign.lnum] then
+            s.drawn[sign.lnum] = true
+            local name = "GitSigns" .. layer[3] .. HL[sign.type]
+            pcall(api.nvim_buf_set_extmark, s.buf, layer[1], sign.lnum - 1, 0, {
+              sign_text = GLYPH[sign.type],
+              priority = SIGN_PRIORITY,
+              sign_hl_group = name,
+              cursorline_hl_group = name .. "Cul",
+              -- Drop the sign with its line until the next update.
+              invalidate = true,
+              undo_restore = false,
+            })
+          end
+        end
+      end
+    end
+  end
+end
+
+local function clear_signs(buf)
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  api.nvim_buf_clear_namespace(buf, ns_staged, 0, -1)
+end
+
+local function redraw_signs(s)
+  clear_signs(s.buf)
+  s.drawn = {}
+  for _, win in ipairs(vim.fn.win_findbuf(s.buf)) do
+    draw(s, vim.fn.line("w0", win), vim.fn.line("w$", win))
+  end
+end
 
 function M.signs_enabled()
   return signs_enabled
 end
 
 function M.toggle_signs(state)
-  if type(state) == "boolean" then
-    signs_enabled = state
-  else
-    signs_enabled = not signs_enabled
+  if state == nil then
+    state = not signs_enabled
   end
-  for buf, s in pairs(states) do
-    if api.nvim_buf_is_valid(buf) then
-      if not signs_enabled then
-        api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-      elseif valid(s, s.generation) then
-        render(s)
-      end
-    end
+  signs_enabled = state
+  for _, s in pairs(cache) do
+    redraw_signs(s)
   end
-  if signs_enabled then
-    local cur = buffer()
-    if not states[cur] then
-      M.refresh(cur)
-    end
-  end
-  return signs_enabled
+  return state
 end
 
-local function encode_path_segments(path)
-  local parts = vim.split(path, "/", { plain = true })
-  for i, part in ipairs(parts) do
-    parts[i] = part:gsub("([^%w%-%._~])", function(c)
-      return string.format("%%%02X", c:byte())
-    end)
+-- Diffing ------------------------------------------------------------------------------------
+
+local function diff(old, new, greedy)
+  local opts = Hunks.diff_opts()
+  if greedy then
+    opts.linematch = nil
   end
-  return table.concat(parts, "/")
+  return Hunks.from_indices(old, new, Repo.diff_indices(old, new, opts))
 end
 
-function M.build_remote_url(remote, rev, relpath, line_start, line_end)
-  if type(remote) ~= "string" then
-    return nil
-  end
-  local r = vim.trim(remote)
-  if r == "" then
-    return nil
-  end
-
-  local scheme = "https"
-  local host, repo_path
-
-  local http_scheme, http_rest = r:match("^(https?)://(.+)$")
-  if http_scheme and http_rest then
-    scheme = http_scheme
-    http_rest = http_rest:gsub("^[^/@]+@", "")
-    host, repo_path = http_rest:match("^([^/]+)/(.+)$")
-  else
-    local ssh_rest = r:match("^ssh://(.+)$") or r:match("^git://(.+)$")
-    if ssh_rest then
-      ssh_rest = ssh_rest:gsub("^[^/@]+@", "")
-      local host_port, p = ssh_rest:match("^([^/]+)/(.+)$")
-      if host_port and p then
-        host = host_port:gsub(":%d+$", "")
-        repo_path = p
-      end
-    else
-      local scp_host, scp_path = r:match("^[^@:/]+@([^:]+):(.+)$")
-      if scp_host and scp_path then
-        host = scp_host
-        repo_path = scp_path
-      end
-    end
-  end
-
-  if not host or not repo_path then
-    return nil
-  end
-
-  repo_path = repo_path:gsub("^/+", ""):gsub("/+$", ""):gsub("%.git$", "")
-  if repo_path == "" then
-    return nil
-  end
-
-  local host_lower = host:lower()
-  if host_lower == "ssh.github.com" then
-    host = "github.com"
-    host_lower = "github.com"
-  end
-  local base = scheme .. "://" .. host .. "/" .. repo_path
-  if not relpath or relpath == "" then
-    return base
-  end
-
-  local clean_rel = relpath:gsub("^%./", ""):gsub("^/+", "")
-  local encoded_rel = encode_path_segments(clean_rel)
-  local target_rev = (rev and rev ~= "") and rev or "HEAD"
-
-  local ls = tonumber(line_start)
-  local le = tonumber(line_end)
-  if ls and le and ls > le then
-    ls, le = le, ls
-  end
-  if ls and le and ls == le then
-    le = nil
-  end
-
-  local file_url
-  local anchor = ""
-
-  if host_lower:find("gitlab", 1, true) then
-    file_url = base .. "/-/blob/" .. target_rev .. "/" .. encoded_rel
-    if ls and le then
-      anchor = string.format("#L%d-%d", ls, le)
-    elseif ls then
-      anchor = string.format("#L%d", ls)
-    end
-  elseif host_lower:find("bitbucket", 1, true) then
-    file_url = base .. "/src/" .. target_rev .. "/" .. encoded_rel
-    if ls and le then
-      anchor = string.format("#lines-%d:%d", ls, le)
-    elseif ls then
-      anchor = string.format("#lines-%d", ls)
-    end
-  elseif host_lower == "codeberg.org" or host_lower:find("gitea", 1, true) or host_lower:find("forgejo", 1, true) then
-    local ref_kind = (target_rev:match("^%x+$") and #target_rev >= 7 and #target_rev <= 40) and "commit" or "branch"
-    file_url = base .. "/src/" .. ref_kind .. "/" .. target_rev .. "/" .. encoded_rel
-    if ls and le then
-      anchor = string.format("#L%d-L%d", ls, le)
-    elseif ls then
-      anchor = string.format("#L%d", ls)
-    end
-  else
-    -- GitHub (github.com, enterprise github.*) and default Git forge convention
-    file_url = base .. "/blob/" .. target_rev .. "/" .. encoded_rel
-    if ls and le then
-      anchor = string.format("#L%d-L%d", ls, le)
-    elseif ls then
-      anchor = string.format("#L%d", ls)
-    end
-  end
-
-  return file_url .. anchor
+--- Forget the hunks and the git side they were computed from.
+local function invalidate(s)
+  s.tick, s.base, s.base_head, s.blame = nil, nil, nil, nil
 end
 
-local function resolve_git_url(opts, callback)
-  opts = opts or {}
-  local buf = buffer(opts.buf)
-  local line_start = opts.line_start
-  local line_end = opts.line_end
-
-  if not line_start then
-    local mode = vim.fn.mode()
-    if mode == "v" or mode == "V" or mode == "\22" then
-      local l1 = vim.fn.line("v")
-      local l2 = vim.fn.line(".")
-      line_start = math.min(l1, l2)
-      line_end = math.max(l1, l2)
-      local esc = api.nvim_replace_termcodes("<Esc>", true, false, true)
-      api.nvim_feedkeys(esc, "nx", false)
-    else
-      line_start = api.nvim_win_get_cursor(0)[1]
-    end
+local function refresh_info(s)
+  local info = s.repo:index_info(s.relpath)
+  if s.revision and not vim.startswith(s.revision, ":") then
+    local out = s.repo:git({ "rev-parse", "--verify", "--quiet", s.revision .. ":" .. s.relpath })
+    info.oid = out ~= "" and vim.trim(out) or nil
+    info.missing = info.oid == nil
   end
+  s.oid, s.mode, s.conflict, s.crlf, s.missing = info.oid, info.mode, info.conflict, info.crlf, info.missing
+  return info
+end
 
-  local name = api.nvim_buf_is_valid(buf) and api.nvim_buf_get_name(buf) or ""
-  local root = opts.root
-    or (name ~= "" and vim.fs.root(buf, ".git"))
-    or vim.fs.root(vim.uv.cwd() or vim.fn.getcwd(), ".git")
-  if not root then
-    vim.notify("weld git: not inside a git repository", vim.log.levels.WARN, { title = "weld" })
+local function compute(s)
+  local tick = api.nvim_buf_get_changedtick(s.buf)
+  if s.base and s.tick == tick then
     return
   end
-
-  local relpath = nil
-  if name ~= "" and vim.bo[buf].buftype == "" then
-    relpath = vim.fs.relpath(root, name)
-  end
-
-  local function finish_with_remote(remote_url)
-    remote_url = vim.trim(remote_url or "")
-    if remote_url == "" then
-      vim.notify("weld git: no git remote configured", vim.log.levels.WARN, { title = "weld" })
-      return
-    end
-    local function finish_with_rev(rev)
-      rev = vim.trim(rev or "")
-      if rev == "" then
-        rev = "HEAD"
-      end
-      local url = M.build_remote_url(remote_url, rev, relpath, line_start, line_end)
-      if not url then
-        vim.notify("weld git: unsupported remote URL: " .. remote_url, vim.log.levels.WARN, { title = "weld" })
+  if not s.base then
+    s.filter = s.repo:filter(s.relpath)
+    local err
+    if s.oid then
+      s.base, err = s.repo:blob(
+        s.revision and not vim.startswith(s.revision, ":") and s.revision .. ":" .. s.relpath or s.oid,
+        s.relpath,
+        s.encoding,
+        s.filter
+      )
+      if err and s.filter then
+        vim.notify_once(err, vim.log.levels.ERROR, { title = "gitsigns" })
         return
       end
-      callback(url)
     end
-
-    if opts.rev and opts.rev ~= "" then
-      finish_with_rev(opts.rev)
+    s.base = s.base or { "" }
+    -- Staged signs compare with HEAD; a buffer of a commit compares with that commit's parent.
+    local tree = s.is_revision_buf and s.revision and not vim.startswith(s.revision, ":")
+    s.base_head = nil
+    if tree or not s.revision or vim.startswith(s.revision, ":") then
+      s.base_head = s.repo:revision_text(tree and s.revision .. "^" or "HEAD", s.relpath, s.encoding, s.filter) or { "" }
+    end
+    if not alive(s) then
       return
     end
-
-    vim.system(
-      { "git", "-C", root, "symbolic-ref", "--short", "HEAD" },
-      { text = true },
-      vim.schedule_wrap(function(res)
-        if res.code == 0 and vim.trim(res.stdout or "") ~= "" then
-          finish_with_rev(res.stdout)
-        else
-          vim.system(
-            { "git", "-C", root, "rev-parse", "HEAD" },
-            { text = true },
-            vim.schedule_wrap(function(res2)
-              finish_with_rev(res2.code == 0 and res2.stdout or "HEAD")
-            end)
-          )
-        end
-      end)
-    )
   end
+  local base, base_head = s.base, s.base_head
+  local text = buffer_lines(s)
+  local hunks = diff(base, text)
+  local staged = base_head and Hunks.filter_common(diff(base_head, text), hunks) or {}
+  if not alive(s) then
+    return
+  end
+  if s.base ~= base or api.nvim_buf_get_changedtick(s.buf) ~= tick then
+    s.again = true
+    return
+  end
+  s.hunks, s.staged, s.tick, s.text = hunks, staged, tick, text
+  redraw_signs(s)
+  set_status(s.buf, vim.tbl_extend("force", Hunks.summary(hunks), { head = s.repo.head }))
+end
 
-  local remote_name = opts.remote or "origin"
-  vim.system(
-    { "git", "-C", root, "config", "--get", "remote." .. remote_name .. ".url" },
-    { text = true },
-    vim.schedule_wrap(function(res)
-      if res.code == 0 and vim.trim(res.stdout or "") ~= "" then
-        finish_with_remote(res.stdout)
-      else
-        vim.system(
-          { "git", "-C", root, "remote" },
-          { text = true },
-          vim.schedule_wrap(function(res_list)
-            local first = vim.split(vim.trim(res_list.stdout or ""), "\n", { plain = true })[1]
-            if res_list.code ~= 0 or not first or first == "" then
-              finish_with_remote("")
-              return
-            end
-            vim.system(
-              { "git", "-C", root, "config", "--get", "remote." .. first .. ".url" },
-              { text = true },
-              vim.schedule_wrap(function(res_url)
-                finish_with_remote(res_url.code == 0 and res_url.stdout or "")
-              end)
-            )
-          end)
-        )
+--- Bring s.hunks up to date with the buffer and the index. Must run in a task.
+local function update(s)
+  if s.running then
+    s.again = true
+    Repo.await(function(resume)
+      table.insert(s.waiters, resume)
+    end)
+    return
+  end
+  s.running = true
+  local ok, err
+  repeat
+    s.again = false
+    ok, err = pcall(compute, s)
+  until not ok or not s.again or not alive(s)
+  s.running = false
+  local waiters = s.waiters
+  s.waiters = {}
+  for _, resume in ipairs(waiters) do
+    vim.schedule(resume)
+  end
+  if not ok then
+    error(err, 0)
+  end
+end
+
+local function in_view(buf)
+  return vim.iter(api.nvim_tabpage_list_wins(0)):any(function(win)
+    return api.nvim_win_get_buf(win) == buf
+  end)
+end
+
+local function update_in_view(s)
+  if in_view(s.buf) then
+    s.deferred = false
+    update(s)
+  else
+    s.deferred = true
+  end
+end
+
+local function update_debounced(s)
+  s.timer = s.timer or assert(vim.uv.new_timer())
+  s.timer:start(UPDATE_DEBOUNCE, 0, vim.schedule_wrap(function()
+    if alive(s) then
+      Repo.async(update_in_view, s)
+    end
+  end))
+end
+
+--- Re-read the index and diff again. Used after something outside the editor touched the files.
+function M.refresh(buf)
+  local s = M.attached(buf)
+  if s then
+    Repo.async(function()
+      refresh_info(s)
+      if alive(s) then
+        invalidate(s)
+        update_in_view(s)
       end
     end)
+  else
+    M.attach(buf)
+  end
+end
+
+--- Run fn(s, ...) in a task on the current buffer, once its hunks are up to date.
+local function with_hunks(fn)
+  return function(...)
+    local s, args, n = M.attached(), { ... }, select("#", ...)
+    if s then
+      Repo.async(function()
+        if s.tick ~= api.nvim_buf_get_changedtick(s.buf) then
+          update(s)
+        end
+        if alive(s) and s.hunks then
+          fn(s, unpack(args, 1, n))
+        end
+      end)
+    end
+  end
+end
+
+--- Like with_hunks for an action on the index: fn(s, lnum, ...) runs after the previous one finished,
+--- gets the cursor line it was called on, and returns an error message.
+local function with_index(fn)
+  return function(...)
+    local s, args, n = M.attached(), { ... }, select("#", ...)
+    if not s then
+      return
+    end
+    local lnum = api.nvim_win_get_cursor(0)[1]
+    Repo.async(function()
+      local err = s.repo:lock(function()
+        if not alive(s) then
+          return
+        end
+        update(s)
+        return alive(s) and fn(s, lnum, unpack(args, 1, n)) or nil
+      end)
+      if err then
+        M.notify_error(err)
+      end
+      if alive(s) then
+        update(s)
+        require("weld.git.diffthis").update(s)
+      end
+    end)
+  end
+end
+M.with_hunks = with_hunks
+
+-- Attaching ----------------------------------------------------------------------------------
+
+local function detach(buf, keep_signs)
+  local s = cache[buf]
+  if not s then
+    return
+  end
+  cache[buf] = nil
+  s.stop_watching()
+  s.repo:unref()
+  if s.timer then
+    s.timer:close()
+  end
+  if api.nvim_buf_is_loaded(buf) and not keep_signs then
+    clear_signs(buf)
+    vim.b[buf].gitsigns_head = nil
+    vim.b[buf].gitsigns_status_dict = nil
+    vim.b[buf].gitsigns_status = nil
+    api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", modeline = false, data = { buffer = buf } })
+  end
+end
+
+local function follow_rename(s)
+  s.orig_relpath = s.orig_relpath or s.relpath
+  local new = s.repo:renames("HEAD")[s.orig_relpath]
+  if not new then
+    if s.orig_relpath == s.relpath or not s.repo:index_info(s.orig_relpath).oid then
+      return
+    end
+    new, s.orig_relpath = s.orig_relpath, nil
+  end
+  if not alive(s) then
+    return
+  end
+  s.relpath, s.file = new, s.repo.toplevel .. "/" .. new
+  if vim.fn.bufexists(s.file) == 0 then
+    local ignored = vim.o.eventignore
+    vim.o.eventignore = "BufFilePre,BufFilePost"
+    local old = api.nvim_buf_get_name(s.buf)
+    api.nvim_buf_set_name(s.buf, s.file)
+    vim.o.eventignore = ignored
+    -- Renaming leaves an unlisted buffer with the old name behind.
+    local leftover = vim.fn.bufnr("^" .. vim.fn.escape(old, "*?,{}\\[]") .. "$")
+    if leftover > 0 and leftover ~= s.buf then
+      pcall(api.nvim_buf_delete, leftover, {})
+    end
+  end
+  refresh_info(s)
+end
+
+local function repo_changed(s)
+  if not alive(s) then
+    return
+  end
+  set_status(s.buf, { head = s.repo.head })
+  local oid, mode = s.oid, s.mode
+  refresh_info(s)
+  if not alive(s) then
+    return
+  end
+  if s.oid ~= oid or s.mode ~= mode or s.head_oid ~= s.repo.head_oid then
+    invalidate(s)
+  end
+  s.head_oid = s.repo.head_oid
+  if oid and not s.oid and not s.is_revision_buf then
+    follow_rename(s)
+    if not alive(s) then
+      return
+    end
+  end
+  update_in_view(s)
+end
+
+local function set_keymaps(buf)
+  local function map(mode, lhs, rhs, desc)
+    vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = desc, silent = true })
+  end
+  local function nav(direction, diff_key)
+    return function()
+      if vim.wo.diff then
+        vim.cmd.normal({ diff_key, bang = true })
+      else
+        M.nav_hunk(direction)
+      end
+    end
+  end
+  map("n", "]h", nav("next", "]c"), "Next Hunk")
+  map("n", "[h", nav("prev", "[c"), "Prev Hunk")
+  map("n", "]H", function() M.nav_hunk("last") end, "Last Hunk")
+  map("n", "[H", function() M.nav_hunk("first") end, "First Hunk")
+  map({ "n", "x" }, "<leader>ghs", ":Gitsigns stage_hunk<CR>", "Stage Hunk")
+  map({ "n", "x" }, "<leader>ghr", ":Gitsigns reset_hunk<CR>", "Reset Hunk")
+  map("n", "<leader>ghS", M.stage_buffer, "Stage Buffer")
+  map("n", "<leader>ghu", M.undo_stage_hunk, "Undo Stage Hunk")
+  map("n", "<leader>ghR", M.reset_buffer, "Reset Buffer")
+  map("n", "<leader>ghp", M.preview_hunk_inline, "Preview Hunk Inline")
+  map("n", "<leader>ghb", function() M.blame_line({ full = true }) end, "Blame Line")
+  map("n", "<leader>ghB", function() M.blame() end, "Blame Buffer")
+  map("n", "<leader>ghd", function() M.diffthis() end, "Diff This")
+  map("n", "<leader>ghD", function() M.diffthis("~") end, "Diff This ~")
+  map({ "o", "x" }, "ih", ":<C-U>Gitsigns select_hunk<CR>", "GitSigns Select Hunk")
+end
+
+--- Attach in a task. Buffers named gitsigns://<gitdir>//<rev>:<path> show a revision.
+local function attach(buf)
+  if cache[buf] or not api.nvim_buf_is_loaded(buf) or api.nvim_buf_line_count(buf) > MAX_FILE_LENGTH then
+    return
+  end
+  local name = api.nvim_buf_get_name(buf)
+  local gitdir, revision, relpath = name:match("^gitsigns://(.-)//(:?[^:]+):(.+)$")
+  local file, repo
+  if gitdir then
+    repo = Repo.get_open(gitdir)
+    -- Conflict stages compare with the common ancestor.
+    revision = revision:match("^:[1-3]") and ":1" or revision ~= ":0" and revision or nil
+  else
+    if name == "" or vim.bo[buf].buftype ~= "" then
+      return
+    end
+    file = vim.uv.fs_realpath(name) or name
+    if vim.fn.isdirectory(file) == 1 then
+      return
+    end
+    repo = Repo.get(vim.fs.dirname(file))
+    relpath = repo and vim.fs.relpath(repo.toplevel, file)
+  end
+  if not repo then
+    return
+  end
+  local s = {
+    buf = buf,
+    repo = repo,
+    revision = revision,
+    is_revision_buf = gitdir ~= nil,
+    waiters = {},
+    undo = {},
+    head_oid = repo.head_oid,
+    drawn = {},
+  }
+  local info
+  if relpath and not (file and vim.startswith(file, repo.gitdir .. "/")) then
+    s.relpath = relpath
+    info = refresh_info(s)
+  end
+  local usable = api.nvim_buf_is_loaded(buf) and not cache[buf] and api.nvim_buf_get_name(buf) == name
+  if usable then
+    set_status(buf, { head = repo.head, root = repo.toplevel, gitdir = repo.gitdir })
+  end
+  if
+    not usable
+    or not info
+    -- Neither ignored nor untracked files get signs; `git add -N` makes them eligible.
+    or (not info.oid and not info.missing and not info.conflict)
+    or repo:check_attr("diff", relpath) == "unset"
+    or not api.nvim_buf_is_loaded(buf)
+    or cache[buf]
+  then
+    repo:unref()
+    return
+  end
+  s.file = repo.toplevel .. "/" .. s.relpath
+  s.encoding = M.encoding(buf)
+  s.stop_watching = repo:on_update(function()
+    repo_changed(s)
+  end)
+  set_keymaps(buf)
+  cache[buf] = s
+  api.nvim_buf_attach(buf, false, {
+    on_lines = function(_, _, _, first, last_old, last_new, bytes)
+      if cache[buf] ~= s then
+        return true
+      elseif first == last_old and last_old == last_new and bytes == 0 then
+        return
+      end
+      s.blame = nil
+      update_debounced(s)
+    end,
+    on_reload = function()
+      if cache[buf] == s then
+        s.tick, s.encoding, s.base = nil, M.encoding(buf), nil
+        update_debounced(s)
+      end
+    end,
+    on_detach = function()
+      -- Keep the signs: a reload detaches and attaches again.
+      if cache[buf] == s then
+        detach(buf, true)
+      end
+    end,
+  })
+  update_in_view(s)
+end
+
+function M.attach(buf)
+  Repo.async(attach, (buf or 0) == 0 and api.nvim_get_current_buf() or buf)
+end
+
+-- Hunks at the cursor or in a range ----------------------------------------------------------
+
+--- The unstaged hunk on line lnum, or the part of the hunks within {first, last}.
+local function unstaged_hunk(s, lnum, range)
+  local hunks = Hunks.diff_opts().linematch and diff(s.base, s.text, true) or s.hunks
+  local line_count = api.nvim_buf_line_count(s.buf)
+  if not range then
+    return Hunks.find(lnum, hunks, line_count)
+  elseif #s.text == 1 and s.text[1] == "" then
+    -- The only visible row stands for the deletion of everything.
+    return hunks[1]
+  end
+  return Hunks.create_partial(hunks, range[1], range[2], s.base, s.text)
+end
+
+--- The staged hunk on line lnum or within the range, in index coordinates so that its reverse
+--- applies to the index, and how many lines further down the buffer shows it.
+local function staged_hunk(s, lnum, range)
+  if not s.base_head then
+    return
+  end
+  local hunks = diff(s.base_head, s.base, true)
+  local function to_index(at)
+    local ret = at
+    for _, h in ipairs(s.hunks) do
+      if at > h.vend then
+        ret = ret - (h.added.count - h.removed.count)
+      end
+    end
+    return ret
+  end
+  local line_count = #s.base - (s.base[#s.base] == "" and 1 or 0)
+  if range then
+    return Hunks.create_partial(hunks, to_index(range[1]), to_index(range[2]), s.base_head, s.base)
+  end
+  local index_lnum = to_index(lnum)
+  return Hunks.find(index_lnum, hunks, line_count), lnum - index_lnum
+end
+M.unstaged_hunk, M.staged_hunk = unstaged_hunk, staged_hunk
+
+-- Staging ------------------------------------------------------------------------------------
+
+local function ensure_in_index(s)
+  if s.oid and not s.conflict then
+    return
+  end
+  local err
+  if s.oid then
+    -- Resolve to the common ancestor, which is what the hunks compare with.
+    err = s.repo:update_index(s.mode, s.oid, s.relpath, true)
+  else
+    _, err = s.repo:git({ "add", "--intent-to-add", "--", s.relpath })
+  end
+  refresh_info(s)
+  return err
+end
+
+--- A filtered file is staged whole: the hunks go into the checked out form of the index content.
+local function stage_filtered(s, hunks)
+  local function hash(lines)
+    return s.repo:hash_object(Repo.iconv(table.concat(lines, "\n"), "utf-8", s.encoding), s.relpath)
+  end
+  local base, err = hash(s.base)
+  if base ~= s.repo:index_info(s.relpath).oid then
+    return err or "Index changed; refresh before staging"
+  end
+  local new
+  new, err = hash(Hunks.apply_to_text(s.base, hunks))
+  return err or s.repo:update_index(s.mode, new, s.relpath)
+end
+
+--- Apply hunks to the index; returns an error message. For with_index actions.
+local function apply_to_index(s, hunks, invert)
+  if s.filter and invert then
+    return "Unstaging hunks is not supported for files with Git filters"
+  end
+  local err = ensure_in_index(s)
+  if not err and s.filter then
+    err = stage_filtered(s, hunks)
+  elseif not err then
+    local patch = table.concat(Hunks.create_patch(s.relpath, hunks, s.mode, invert), "\n") .. "\n"
+    _, err = s.repo:git(
+      { "apply", "--whitespace=nowarn", "--cached", "--unidiff-zero", "-" },
+      Repo.iconv(patch, "utf-8", s.encoding)
+    )
+  end
+  refresh_info(s)
+  invalidate(s)
+  if not err then
+    vim.schedule(function()
+      api.nvim_exec_autocmds("User", { pattern = "GitSignsChanged", modeline = false, data = { file = s.file } })
+    end)
+  end
+  return err
+end
+
+--- Make an action repeatable with `.`
+local function repeatable(fn)
+  return function(...)
+    local args, n = { ... }, select("#", ...)
+    M._repeat_action = function()
+      fn(unpack(args, 1, n))
+    end
+    vim.go.operatorfunc = "v:lua.require'weld.git'._repeat_action"
+    vim.cmd("normal! g@l")
+  end
+end
+
+--- Stage the hunk under the cursor or the lines {first, last}; on a staged hunk, unstage it.
+M.stage_hunk = repeatable(with_index(function(s, lnum, range)
+  local hunk = unstaged_hunk(s, lnum, range)
+  local invert = hunk == nil
+  hunk = hunk or staged_hunk(s, lnum, range)
+  if not hunk then
+    warn("No hunk to stage")
+    return
+  end
+  local err = apply_to_index(s, { hunk }, invert)
+  if err then
+    return err
+  elseif s.filter then
+    s.undo = {}
+  elseif invert then
+    -- It is no longer there to be undone.
+    s.undo = vim.tbl_filter(function(h)
+      return not (vim.deep_equal(h.added.lines, hunk.added.lines) and vim.deep_equal(h.removed.lines, hunk.removed.lines))
+    end, s.undo)
+  else
+    table.insert(s.undo, hunk)
+  end
+end))
+
+M.undo_stage_hunk = with_index(function(s)
+  local hunk = s.undo[#s.undo]
+  if not hunk then
+    print("No hunks to undo")
+    return
+  end
+  local err = apply_to_index(s, { hunk }, true)
+  if not err then
+    table.remove(s.undo)
+  end
+  return err
+end)
+
+M.stage_buffer = with_index(function(s)
+  local hunks = s.hunks
+  if #hunks == 0 then
+    print("No unstaged changes in file to stage")
+    return
+  end
+  local err = apply_to_index(s, hunks)
+  if not err then
+    s.undo = s.filter and {} or vim.list_extend(s.undo, hunks)
+  end
+  return err
+end)
+
+M.reset_buffer_index = with_index(function(s)
+  local _, err = s.repo:git({ "reset", "-q", "--", s.relpath })
+  s.undo = {}
+  refresh_info(s)
+  invalidate(s)
+  return err
+end)
+
+local function reset(s, hunk)
+  local first = hunk.type == "delete" and hunk.added.start or hunk.added.start - 1
+  if hunk.removed.no_nl_at_eof ~= hunk.added.no_nl_at_eof then
+    local eol = hunk.added.no_nl_at_eof or false
+    vim.bo[s.buf].endofline = eol
+    vim.bo[s.buf].fixendofline = eol
+  end
+  api.nvim_buf_set_lines(
+    s.buf, first, first + hunk.added.count, false,
+    to_buffer(s, hunk.removed.lines, hunk.removed.no_nl_at_eof)
   )
 end
 
+M.reset_hunk = repeatable(with_hunks(function(s, range)
+  local hunk = unstaged_hunk(s, api.nvim_win_get_cursor(0)[1], range)
+  if not hunk then
+    return warn("No hunk to reset")
+  end
+  reset(s, hunk)
+end))
+
+M.reset_buffer = with_hunks(function(s)
+  if #s.hunks == 0 then
+    return warn("No unstaged changes in the buffer to reset")
+  end
+  for i = #s.hunks, 1, -1 do
+    reset(s, s.hunks[i])
+  end
+end)
+
+-- Navigation ---------------------------------------------------------------------------------
+
+M.nav_hunk = function(direction)
+  local count = vim.v.count1
+  with_hunks(function(s)
+    local message = not vim.o.shortmess:find("S")
+    local hunks = Hunks.diff_opts().linematch and diff(s.base, s.text, true) or s.hunks
+    if #hunks == 0 then
+      return message and warn("No hunks")
+    end
+    local line_count = api.nvim_buf_line_count(s.buf)
+    local line = api.nvim_win_get_cursor(0)[1]
+    local index
+    for _ = 1, count do
+      index = Hunks.find_nearest(line, hunks, direction, vim.o.wrapscan, line_count)
+      if not index then
+        return message and warn("No more hunks")
+      end
+      line = (direction == "next" or direction == "last") and hunks[index].added.start or hunks[index].vend
+      line = math.max(math.min(line, line_count), 1)
+    end
+    local preview = require("weld.git.preview")
+    local popup_open = preview.popup_win("hunk") ~= nil
+    vim.cmd("normal! m'")
+    api.nvim_win_set_cursor(0, { line, vim.fn.getline(line):find("%S") and vim.fn.getline(line):find("%S") - 1 or 0 })
+    if vim.tbl_contains(vim.split(vim.o.foldopen, ","), "search") then
+      vim.cmd("silent! foldopen!")
+    end
+    if popup_open then
+      preview.close_popup("hunk")
+      preview.hunk(s)
+    elseif preview.inline_open(s.buf) then
+      -- Let CursorMoved clear the old preview first.
+      vim.schedule(M.preview_hunk_inline)
+    end
+    if message then
+      api.nvim_echo({ { ("Hunk %d of %d"):format(index, #hunks) } }, false, {})
+    end
+  end)()
+end
+
+--- Operator-pending mode needs the selection now, so this one does not go through a task.
+function M.select_hunk()
+  local s = M.attached()
+  if not s or not s.base then
+    return
+  end
+  if s.tick ~= api.nvim_buf_get_changedtick(s.buf) then
+    s.text = buffer_lines(s)
+  end
+  local opts = Hunks.diff_opts()
+  opts.linematch = nil
+  local hunks = Hunks.from_indices(s.base, s.text, Repo.diff_indices(s.base, s.text, opts))
+  local hunk = Hunks.find(api.nvim_win_get_cursor(0)[1], hunks, api.nvim_buf_line_count(s.buf))
+  if hunk then
+    vim.cmd("normal! " .. hunk.added.start .. (vim.fn.mode():find("v") and "GoV" or "GV") .. hunk.vend .. "G")
+  end
+end
+
+-- Views --------------------------------------------------------------------------------------
+
+M.preview_hunk = with_hunks(function(s)
+  require("weld.git.preview").hunk(s)
+end)
+
+M.preview_hunk_inline = with_hunks(function(s)
+  require("weld.git.preview").inline(s)
+end)
+
+M.blame_line = with_hunks(function(s, opts)
+  require("weld.git.blame").line(s, opts or {})
+end)
+
+M.blame = with_hunks(function(s)
+  require("weld.git.blame").buffer(s)
+end)
+
+M.diffthis = with_hunks(function(s, base)
+  require("weld.git.diffthis").diffthis(s, base)
+end)
+
+M.show = with_hunks(function(s, revision)
+  require("weld.git.diffthis").show(s, revision or "HEAD")
+end)
+
+--- Compare with another revision than the index; nil goes back to the index.
+M.change_base = with_hunks(function(s, revision)
+  s.revision = revision and (revision:gsub("^~", "HEAD~"):gsub("^%^", "HEAD^"))
+  refresh_info(s)
+  invalidate(s)
+  update(s)
+end)
+
 function M.browse(opts)
-  resolve_git_url(opts, function(url)
-    vim.ui.open(url)
-    vim.notify("Opened " .. url, vim.log.levels.INFO, { title = "weld" })
-  end)
+  return require("weld.git.browse").open(opts)
 end
 
-function M.yank_url(opts)
-  resolve_git_url(opts, function(url)
-    pcall(vim.fn.setreg, "+", url)
-    pcall(vim.fn.setreg, '"', url)
-    vim.notify("Yanked " .. url, vim.log.levels.INFO, { title = "weld" })
-  end)
+function M.build_remote_url(...)
+  return require("weld.git.browse").build_remote_url(...)
 end
 
-local function git_log_dir(opts)
-  if opts.root and opts.root ~= "" then
-    return vim.fs.normalize(opts.root)
+-- Setup --------------------------------------------------------------------------------------
+
+local COMMANDS = {
+  "attach", "blame", "blame_line", "change_base", "detach", "diffthis", "nav_hunk", "preview_hunk",
+  "preview_hunk_inline", "refresh", "reset_base", "reset_buffer", "reset_buffer_index", "reset_hunk",
+  "select_hunk", "show", "stage_buffer", "stage_hunk", "toggle_signs", "undo_stage_hunk",
+}
+
+local function command(args)
+  local name, arg = args.fargs[1], args.fargs[2]
+  if not vim.tbl_contains(COMMANDS, name) then
+    return M.notify_error(("%s is not a valid function or action"):format(name or ""))
+  elseif name == "stage_hunk" or name == "reset_hunk" then
+    M[name](args.range > 0 and { args.line1, args.line2 } or nil)
+  elseif name == "blame_line" then
+    M.blame_line({ full = arg == "full=true" or arg == "full" })
+  elseif name == "detach" then
+    detach(api.nvim_get_current_buf())
+  elseif name == "reset_base" then
+    M.change_base(nil)
+  elseif name == "attach" or name == "refresh" or name == "toggle_signs" then
+    M[name]()
+  else
+    M[name](arg)
   end
-  if opts.cwd and opts.cwd ~= "" then
-    return vim.fs.normalize(opts.cwd)
-  end
-  local ok_root, root_mod = pcall(require, "weld.root")
-  if ok_root and type(root_mod.git) == "function" then
-    return vim.fs.normalize(root_mod.git())
-  end
-  return vim.fs.normalize(vim.fs.root(0, ".git") or vim.uv.cwd() or vim.fn.getcwd())
 end
 
-function M.log(opts)
-  opts = opts or {}
-  local ui = require("weld.picker.ui")
-  local ok_icons, icons_mod = pcall(require, "weld.icons")
-  if ok_icons and type(icons_mod.setup) == "function" then
-    icons_mod.setup()
+local function mix(color, target)
+  local ret = 0
+  for _, shift in ipairs({ 16, 8, 0 }) do
+    local c = bit.band(bit.rshift(color, shift), 0xff)
+    ret = bit.bor(ret, bit.lshift(math.floor(c + (target - c) * 0.5), shift))
   end
-
-  local dir = git_log_dir(opts)
-  local file = opts.file
-  local limit = opts.limit or 200
-  local title = opts.title or (file and ("Git File History: " .. file) or "Git Log")
-  local diff_cache = {}
-  local inflight = {}
-  local MAX_DIFF_LINES = 3000
-
-  local function format_commit_lines(stdout)
-    local lines = split(stdout or "")
-    if #lines > MAX_DIFF_LINES then
-      local trimmed = vim.list_slice(lines, 1, MAX_DIFF_LINES)
-      trimmed[#trimmed + 1] = string.format("[... truncated %d more lines ...]", #lines - MAX_DIFF_LINES)
-      return trimmed
-    end
-    return #lines > 0 and lines or { "(empty commit diff)" }
-  end
-
-  local function open_commit_diff(hash)
-    if diff_cache[hash] then
-      scratch(diff_cache[hash], "diff")
-      return
-    end
-    local cmd = { "git", "-C", dir, "show", "--stat", "--patch", hash }
-    if file and file ~= "" then
-      cmd[#cmd + 1] = "--"
-      cmd[#cmd + 1] = file
-    end
-    vim.system(cmd, { text = true }, vim.schedule_wrap(function(res)
-      if res.code ~= 0 then
-        vim.notify(vim.trim(res.stderr or "Failed to load commit diff"), vim.log.levels.ERROR, { title = "weld" })
-        return
-      end
-      local lines = format_commit_lines(res.stdout)
-      diff_cache[hash] = lines
-      scratch(lines, "diff")
-    end))
-  end
-
-  local spec = {
-    title = title,
-    root = dir,
-    mode = "static",
-    initial_query = opts.query,
-    on_open = function(session)
-      session:set_loading(true)
-      local gen = session.gen
-
-      local orig_render = session.render_preview_now
-      session.render_preview_now = function(self)
-        local item = self:get_selected()
-        if not item or not item.data or not item.data.hash then
-          orig_render(self)
-          return
-        end
-        local hash = item.data.hash
-        local subject = item.data.subject or ""
-        local short_subject = #subject > 36 and (subject:sub(1, 35) .. "…") or subject
-        local preview_title = short_subject ~= "" and (hash .. " · " .. short_subject) or hash
-        if diff_cache[hash] then
-          item.preview_lines = diff_cache[hash]
-          item.preview_ft = "diff"
-          item.preview_title = preview_title
-          orig_render(self)
-          return
-        end
-
-        item.preview_lines = { "Loading commit " .. hash .. "..." }
-        item.preview_ft = nil
-        item.preview_title = hash
-        orig_render(self)
-
-        if inflight[hash] then
-          return
-        end
-        inflight[hash] = true
-        local cmd = { "git", "-C", dir, "show", "--stat", "--patch", hash }
-        if file and file ~= "" then
-          cmd[#cmd + 1] = "--"
-          cmd[#cmd + 1] = file
-        end
-        vim.system(cmd, { text = true }, vim.schedule_wrap(function(res)
-          inflight[hash] = nil
-          if res.code == 0 then
-            diff_cache[hash] = format_commit_lines(res.stdout)
-          else
-            diff_cache[hash] = { vim.trim(res.stderr or ("Failed to load commit " .. hash)) }
-          end
-          if self.closed then
-            return
-          end
-          local cur = self:get_selected()
-          if cur and cur.data and cur.data.hash == hash then
-            cur.preview_lines = diff_cache[hash]
-            cur.preview_ft = "diff"
-            local cur_subj = cur.data.subject or ""
-            local cur_short = #cur_subj > 36 and (cur_subj:sub(1, 35) .. "…") or cur_subj
-            cur.preview_title = cur_short ~= "" and (hash .. " · " .. cur_short) or hash
-            orig_render(self)
-          end
-        end))
-      end
-
-      local cmd = {
-        "git",
-        "-C",
-        dir,
-        "log",
-        "-n",
-        tostring(limit),
-        "--pretty=format:%h%x09%ad%x09%an%x09%s",
-        "--date=short",
-      }
-      if file and file ~= "" then
-        cmd[#cmd + 1] = "--"
-        cmd[#cmd + 1] = file
-      end
-
-      vim.system(cmd, { text = true }, vim.schedule_wrap(function(res)
-        if not session:is_valid(gen) then
-          return
-        end
-        if res.code ~= 0 then
-          session:set_loading(false)
-          session:set_status(vim.trim(res.stderr or "git log failed"))
-          session:set_items({})
-          return
-        end
-
-        local items = {}
-        local icon_prefix = " "
-        for _, line in ipairs(split(res.stdout or "")) do
-          local hash, date, author, subject = line:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t(.*)$")
-          if hash then
-            local hash_part = hash .. "  "
-            local date_part = date .. "  "
-            local author_part = author .. "  "
-            local body = hash_part .. date_part .. author_part .. subject
-            local display = icon_prefix .. body
-
-            local off_hash = #icon_prefix
-            local off_date = off_hash + #hash_part
-            local off_subj = off_date + #date_part + #author_part
-
-            items[#items + 1] = {
-              text = body,
-              display = display,
-              match_offset = #icon_prefix,
-              highlights = {
-                { 0, #icon_prefix, "WeldIconRed" },
-                { off_hash, off_hash + #hash, "FloatTitle" },
-                { off_date, off_subj, "Comment" },
-                { off_subj, #display, "Normal" },
-              },
-              preview_title = hash,
-              data = { hash = hash, date = date, author = author, subject = subject },
-            }
-          end
-        end
-
-        session:set_items(items)
-      end))
-    end,
-    on_confirm = function(item)
-      if not item or not item.data or not item.data.hash then
-        return
-      end
-      open_commit_diff(item.data.hash)
-    end,
-    actions = {
-      ["<C-y>"] = {
-        modes = { "i", "n" },
-        fn = function(session, item)
-          if not item or not item.data or not item.data.hash then
-            return
-          end
-          local hash = item.data.hash
-          pcall(vim.fn.setreg, "+", hash)
-          pcall(vim.fn.setreg, '"', hash)
-          session:close()
-          vim.notify("Yanked commit " .. hash, vim.log.levels.INFO, { title = "weld" })
-        end,
-      },
-    },
-  }
-
-  return ui.open(spec, {
-    opts = vim.deepcopy(opts),
-    resume_fn = function(resume_opts)
-      return M.log(resume_opts)
-    end,
-  })
-end
-
-function M.file_history(opts)
-  opts = opts or {}
-  local buf = buffer(opts.buf)
-  local name = api.nvim_buf_is_valid(buf) and api.nvim_buf_get_name(buf) or ""
-  if name == "" or vim.bo[buf].buftype ~= "" then
-    vim.notify("weld git: current buffer has no file on disk", vim.log.levels.WARN, { title = "weld" })
-    return nil
-  end
-  local root = vim.fs.root(buf, ".git")
-  if not root then
-    vim.notify("weld git: file is not inside a git repository", vim.log.levels.WARN, { title = "weld" })
-    return nil
-  end
-  local rel = vim.fs.relpath(root, name)
-  if not rel or rel == "" then
-    vim.notify("weld git: unable to resolve file path relative to git root", vim.log.levels.WARN, { title = "weld" })
-    return nil
-  end
-  return M.log(vim.tbl_extend("force", opts, {
-    root = root,
-    file = rel,
-    title = opts.title or ("Git File History: " .. rel),
-  }))
-end
-
-function M.diff_this()
-  local s = states[buffer()]
-  if not s or not s.base then return end
-  local win = api.nvim_get_current_win()
-  local was_diff = vim.wo[win].diff
-  vim.cmd.diffthis()
-  local buf = scratch(s.original, vim.bo[s.buf].filetype)
-  vim.cmd.diffthis()
-  api.nvim_create_autocmd("BufWipeout", {
-    buffer = buf, once = true,
-    callback = function()
-      if not was_diff and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == s.buf then
-        api.nvim_win_call(win, function() vim.cmd.diffoff() end)
-      end
-    end,
-  })
-end
-
-local function select_hunk()
-  local _, h = current()
-  if not h then return end
-  local first, last = range(h)
-  if vim.fn.mode():match("[vV\22]") then vim.cmd("normal! " .. string.char(27)) end
-  api.nvim_win_set_cursor(0, { first, 0 })
-  vim.cmd("normal! V")
-  api.nvim_win_set_cursor(0, { last, 0 })
+  return ret
 end
 
 local function highlights()
-  for kind, link in pairs({ Add = "@diff.plus", Change = "@diff.delta", Delete = "@diff.minus" }) do
-    api.nvim_set_hl(0, "WeldGit" .. kind, { link = link, default = true })
+  local function link(name, target)
+    api.nvim_set_hl(0, name, { link = target, default = true })
   end
+  link("GitSignsAdd", "@diff.plus")
+  link("GitSignsChange", "@diff.delta")
+  link("GitSignsDelete", "@diff.minus")
+  link("GitSignsChangedelete", "GitSignsChange")
+  link("GitSignsTopdelete", "GitSignsDelete")
+  link("GitSignsUntracked", "GitSignsAdd")
+  for _, kind in pairs(HL) do
+    link("GitSigns" .. kind .. "Cul", "GitSigns" .. kind)
+    -- Staged signs are the same colour at half strength.
+    local hl = api.nvim_get_hl(0, { name = "GitSigns" .. kind, link = false })
+    local target = vim.o.background == "light" and 255 or 0
+    api.nvim_set_hl(0, "GitSignsStaged" .. kind, { fg = hl.fg and mix(hl.fg, target), bg = hl.bg, default = true })
+    link("GitSignsStaged" .. kind .. "Cul", "GitSignsStaged" .. kind)
+  end
+  link("GitSignsAddPreview", "DiffAdd")
+  link("GitSignsDeletePreview", "DiffDelete")
+  link("GitSignsNoEOLPreview", "Constant")
+  link("GitSignsAddInline", "TermCursor")
+  link("GitSignsDeleteInline", "TermCursor")
+  link("GitSignsChangeInline", "TermCursor")
+  link("GitSignsDeleteVirtLn", "DiffDelete")
+  link("GitSignsDeleteVirtLnInLine", "GitSignsDeleteInline")
+  link("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
 end
 
 function M.setup()
-  local group = api.nvim_create_augroup("WeldGit", { clear = true })
   highlights()
-  api.nvim_create_autocmd("ColorScheme", { group = group, callback = highlights })
-  api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "FocusGained", "BufFilePost" }, {
-    group = group, callback = function(ev) M.refresh(ev.buf) end,
-  })
-  api.nvim_create_autocmd("BufUnload", {
-    group = group, callback = function(ev) states[ev.buf] = nil end,
-  })
-  api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
-    group = group,
-    callback = function(ev)
-      local s = states[ev.buf]
-      if not s then return end
-      s.edit = (s.edit or 0) + 1
-      local edit, generation = s.edit, s.generation
-      vim.defer_fn(function()
-        if valid(s, generation) and edit == s.edit then render(s) end
-      end, 150)
+  local function on(event, callback, pattern)
+    api.nvim_create_autocmd(event, { group = group, callback = callback, pattern = pattern })
+  end
+  on("ColorScheme", highlights)
+  local paused = false
+  on({ "QuickFixCmdPre", "QuickFixCmdPost" }, function(ev)
+    paused = ev.event == "QuickFixCmdPre"
+  end, "*vimgrep*")
+  on({ "BufFilePost", "BufRead", "BufNewFile", "BufWritePost" }, function(ev)
+    if not paused then
+      M.attach(ev.buf)
+    end
+  end)
+  on("BufFilePre", function(ev)
+    detach(ev.buf)
+  end)
+  on({ "TabEnter", "BufEnter" }, function()
+    for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+      local s = cache[api.nvim_win_get_buf(win)]
+      if s and s.deferred then
+        Repo.async(update_in_view, s)
+      end
+    end
+  end)
+  on("OptionSet", function()
+    local s = M.attached()
+    if s then
+      s.tick = nil
+      update_debounced(s)
+    end
+  end, { "fileformat", "bomb", "eol", "diffopt" })
+  on("BufWritePost", function(ev)
+    if cache[ev.buf] then
+      update_debounced(cache[ev.buf])
+    end
+  end)
+  on("BufReadCmd", function(ev)
+    require("weld.git.diffthis").read(ev.buf)
+  end, "gitsigns://*")
+  on("VimLeavePre", function()
+    for buf in pairs(cache) do
+      detach(buf, true)
+    end
+  end)
+
+  api.nvim_set_decoration_provider(ns, {
+    on_win = function(_, _, buf, top, bot)
+      if cache[buf] then
+        draw(cache[buf], top + 1, bot + 1)
+      end
+      return false
     end,
   })
 
-  local function map(lhs, action, desc)
-    vim.keymap.set("n", lhs, action, { desc = desc, silent = true })
-  end
-  map("]h", M.next_hunk, "Next hunk")
-  map("[h", M.prev_hunk, "Previous hunk")
-  map("]H", function() jump(-1, true) end, "Last hunk")
-  map("[H", function() jump(1, true) end, "First hunk")
-  map("<leader>ghp", M.preview_hunk, "Preview hunk")
-  map("<leader>ghs", M.stage_hunk, "Stage hunk")
-  map("<leader>ghr", M.reset_hunk, "Reset hunk")
-  map("<leader>ghS", function()
-    local s = states[buffer()]
-    if s and vim.bo[s.buf].modified then
-      return vim.notify("Save buffer before staging entire file", vim.log.levels.WARN)
+  api.nvim_create_user_command("Gitsigns", command, {
+    nargs = "+",
+    range = true,
+    desc = "Gitsigns subcommands",
+    complete = function(lead)
+      return vim.tbl_filter(function(name)
+        return vim.startswith(name, lead)
+      end, COMMANDS)
+    end,
+  })
+
+  vim.keymap.set({ "n", "x" }, "<leader>gB", function() M.browse() end, { desc = "Git Browse (open)" })
+  vim.keymap.set({ "n", "x" }, "<leader>gY", function()
+    M.browse({ open = function(url) vim.fn.setreg("+", url) end, notify = false })
+  end, { desc = "Git Browse (copy)" })
+
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) ~= "" then
+      M.attach(buf)
     end
-    if s then write(s, { "--literal-pathspecs", "add", "--", s.path }) end
-  end, "Stage file")
-  map("<leader>ghu", function()
-    local s = states[buffer()]
-    if s then write(s, { "--literal-pathspecs", "reset", "HEAD", "--", s.path }) end
-  end, "Unstage file")
-  map("<leader>ghR", function() reset(true) end, "Reset buffer to index")
-  map("<leader>ghb", M.blame_line, "Blame line")
-  map("<leader>ghB", function() blame(true) end, "Blame file")
-  map("<leader>ghd", M.diff_this, "Diff against index")
-  map("<leader>gb", M.blame_line, "Git Blame Line")
-  map("<leader>gl", function() M.log() end, "Git Log (Root)")
-  map("<leader>gL", function() M.log({ cwd = vim.uv.cwd() or vim.fn.getcwd(), title = "Git Log (cwd)" }) end, "Git Log (cwd)")
-  map("<leader>gf", function() M.file_history() end, "Git File History")
-  vim.keymap.set({ "n", "x" }, "<leader>gB", function() M.browse() end, { desc = "Git Browse", silent = true })
-  vim.keymap.set({ "n", "x" }, "<leader>gY", function() M.yank_url() end, { desc = "Git Yank URL", silent = true })
-  vim.keymap.set({ "o", "x" }, "ih", select_hunk, { desc = "Inner hunk" })
-  M.refresh()
+  end
 end
 
 return M
