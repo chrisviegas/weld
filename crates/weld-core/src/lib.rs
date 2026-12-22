@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use grep_matcher::Matcher as GrepMatcher;
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::sinks::UTF8;
 use grep_searcher::{BinaryDetection, SearcherBuilder};
@@ -16,13 +17,18 @@ pub struct RankedItem {
     pub index: usize,
     pub score: u32,
     pub text: String,
+    /// 0-based UTF-8 byte offsets of matched characters in `text`.
+    pub positions: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GrepMatch {
     pub path: String,
     pub line: u64,
+    /// 1-based UTF-8 byte column of the start of the match.
     pub column: usize,
+    /// 1-based exclusive UTF-8 byte column of the end of the match.
+    pub end_column: usize,
     pub text: String,
 }
 
@@ -43,7 +49,22 @@ pub struct GrepResult {
     pub cancelled: bool,
 }
 
-/// Fuzzy-rank `items` against `query` using nucleo-matcher (smart case + path bonus).
+fn char_indices_to_byte_positions(text: &str, char_positions: &[u32]) -> Vec<u32> {
+    if char_positions.is_empty() {
+        return Vec::new();
+    }
+    if text.is_ascii() {
+        return char_positions.to_vec();
+    }
+    let byte_offsets: Vec<u32> = text.char_indices().map(|(b, _)| b as u32).collect();
+    char_positions
+        .iter()
+        .filter_map(|&ci| byte_offsets.get(ci as usize).copied())
+        .collect()
+}
+
+/// Fuzzy-rank `items` against `query` using nucleo-matcher (smart case + path bonus),
+/// returning matched UTF-8 byte positions for UI highlighting.
 pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem> {
     if limit == 0 || items.is_empty() {
         return Vec::new();
@@ -58,6 +79,7 @@ pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem
                 index,
                 score: 0,
                 text: text.clone(),
+                positions: Vec::new(),
             })
             .collect();
     }
@@ -65,17 +87,23 @@ pub fn fuzzy_rank(query: &str, items: &[String], limit: usize) -> Vec<RankedItem
     let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
     let mut utf32_buf = Vec::new();
+    let mut char_pos_buf = Vec::new();
 
     let mut scored: Vec<RankedItem> = items
         .iter()
         .enumerate()
         .filter_map(|(index, text)| {
+            char_pos_buf.clear();
             let haystack = Utf32Str::new(text, &mut utf32_buf);
-            let score = pattern.score(haystack, &mut matcher)?;
+            let score = pattern.indices(haystack, &mut matcher, &mut char_pos_buf)?;
+            char_pos_buf.sort_unstable();
+            char_pos_buf.dedup();
+            let positions = char_indices_to_byte_positions(text, &char_pos_buf);
             Some(RankedItem {
                 index,
                 score,
                 text: text.clone(),
+                positions,
             })
         })
         .collect();
@@ -209,11 +237,15 @@ pub fn grep_files(
                     return Ok(false);
                 }
                 let trimmed = line.trim_end_matches(['\r', '\n']);
-                let col = trimmed.find(pattern).map(|i| i + 1).unwrap_or(1);
+                let (col, end_col) = match matcher.find(trimmed.as_bytes()) {
+                    Ok(Some(m)) => (m.start() + 1, m.end() + 1),
+                    _ => (1, 1),
+                };
                 matches.push(GrepMatch {
                     path: rel.clone(),
                     line: lnum,
                     column: col,
+                    end_column: end_col,
                     text: trimmed.to_string(),
                 });
                 if max_results > 0 && matches.len() >= max_results {
@@ -255,12 +287,23 @@ mod tests {
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].text, "lua/weld/bridge.lua");
         assert!(ranked[0].score > 0);
+        // "lua/weld/bridge.lua" -> b(9), r(10), d(12), g(13)
+        assert_eq!(ranked[0].positions, vec![9, 10, 12, 13]);
+    }
+
+    #[test]
+    fn fuzzy_rank_utf8_byte_positions() {
+        let items = vec!["café/bridge.lua".to_string()];
+        let ranked = fuzzy_rank("brdg", &items, 10);
+        assert_eq!(ranked.len(), 1);
+        // "café/" is 6 bytes ("c"=0, "a"=1, "f"=2, "é"=3..4, "/"=5), so "b" starts at byte 6
+        assert_eq!(ranked[0].positions, vec![6, 7, 9, 10]);
     }
 
     #[test]
     fn list_files_and_grep_work_and_respect_cancel() {
         let dir = tempdir().unwrap();
-        fs::write(dir.path().join("alpha.rs"), "fn hello_weld() {}\n").unwrap();
+        fs::write(dir.path().join("alpha.rs"), "fn Hello_Weld() {}\n").unwrap();
         fs::write(dir.path().join("beta.txt"), "nothing here\n").unwrap();
 
         let cancel = AtomicBool::new(false);
@@ -268,10 +311,13 @@ mod tests {
         assert_eq!(listed.files, vec!["alpha.rs", "beta.txt"]);
         assert!(!listed.cancelled);
 
-        let found = grep_files(dir.path(), "hello_weld", 100, &cancel).unwrap();
+        // Smart-case regex match finds exact 1-based byte columns even when case differs.
+        let found = grep_files(dir.path(), "hello_[a-z]+", 100, &cancel).unwrap();
         assert_eq!(found.matches.len(), 1);
         assert_eq!(found.matches[0].path, "alpha.rs");
         assert_eq!(found.matches[0].line, 1);
+        assert_eq!(found.matches[0].column, 4);
+        assert_eq!(found.matches[0].end_column, 14);
 
         cancel.store(true, Ordering::Relaxed);
         let cancelled = list_files(dir.path(), 100, &cancel).unwrap();

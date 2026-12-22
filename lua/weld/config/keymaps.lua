@@ -122,7 +122,9 @@ function M.setup()
 
   -- Inlay hints toggle
   map("n", "<leader>i", function()
-    vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled())
+    local next_state = not vim.lsp.inlay_hint.is_enabled()
+    vim.lsp.inlay_hint.enable(next_state)
+    vim.notify((next_state and "Enabled" or "Disabled") .. " Inlay Hints", vim.log.levels.INFO, { title = "weld" })
   end, { desc = "Toggle inlay hints" })
 
   -- Windows, tabs, files, quit

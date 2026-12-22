@@ -209,6 +209,7 @@ fn event_to_lua(lua: &Lua, ev: JobEvent) -> LuaResult<LuaTable> {
                 row.set("path", m.path)?;
                 row.set("line", m.line)?;
                 row.set("column", m.column)?;
+                row.set("end_column", m.end_column)?;
                 row.set("text", m.text)?;
                 matches_tbl.raw_set(i + 1, row)?;
             }
@@ -293,6 +294,7 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
                             row.set("index", r.index + 1)?;
                             row.set("score", r.score)?;
                             row.set("text", r.text)?;
+                            row.set("positions", r.positions)?;
                             out.raw_set(i + 1, row)?;
                         }
                         Ok(out)
