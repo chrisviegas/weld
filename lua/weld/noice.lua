@@ -492,13 +492,15 @@ local function cmdline_draw()
   if views.cmdline and views.cmdline.bottom ~= bottom then
     hide("cmdline")
   end
-  local view = show("cmdline", lines, config, {
-    wo = {
-      eventignorewin = "all",
-      winhighlight = bottom and "Normal:NoiceCmdline,IncSearch:,CurSearch:,Search:"
-        or "Normal:NoiceCmdlinePopup,FloatBorder:NoiceCmdlinePopupBorder,IncSearch:,CurSearch:,Search:",
-    },
-  })
+  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all" } })
+  local winhighlight = bottom and "Normal:NoiceCmdline,IncSearch:,CurSearch:,Search:"
+    or ("Normal:NoiceCmdlinePopup,FloatBorder:NoiceCmdlinePopupBorder%s,IncSearch:,CurSearch:,Search:"):format(
+      format and format.name or ""
+    )
+  if view.winhighlight ~= winhighlight then
+    view.winhighlight = winhighlight
+    api.nvim_set_option_value("winhighlight", winhighlight, { scope = "local", win = view.win })
+  end
   view.bottom = bottom
   if format and format.lang then
     for _, mark in ipairs(syntax(format.lang, text)) do
@@ -1166,6 +1168,8 @@ local function set_highlights()
     CmdlinePrompt = "Title",
     CmdlinePopup = "Normal",
     CmdlinePopupBorder = "DiagnosticSignInfo",
+    CmdlinePopupTitle = "DiagnosticSignInfo",
+    CmdlinePopupBorderSearch = "DiagnosticSignWarn",
     Confirm = "Normal",
     ConfirmBorder = "DiagnosticSignInfo",
     Mini = "MsgArea",
@@ -1197,7 +1201,8 @@ local function set_highlights()
   api.nvim_set_hl(0, "NoiceFormatProgressDone", search)
   for _, format in ipairs(vim.list_extend({ INPUT }, FORMATS)) do
     api.nvim_set_hl(0, "NoiceCmdlineIcon" .. format.name, { link = "NoiceCmdlineIcon", default = true })
-    api.nvim_set_hl(0, "NoiceCmdlinePopupTitle" .. format.name, { link = "NoiceCmdlinePopupBorder", default = true })
+    api.nvim_set_hl(0, "NoiceCmdlinePopupBorder" .. format.name, { link = "NoiceCmdlinePopupBorder", default = true })
+    api.nvim_set_hl(0, "NoiceCmdlinePopupTitle" .. format.name, { link = "NoiceCmdlinePopupBorder" .. format.name, default = true })
   end
 end
 

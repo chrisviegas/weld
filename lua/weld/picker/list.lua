@@ -44,7 +44,7 @@ function M.new(picker)
   self.picker = picker
   self.selected = {}
   self.selected_map = {}
-  local winhl = H.winhl("WeldPickerList", { CursorLine = "Visual" })
+  local winhl = H.winhl("SnacksPickerList", { CursorLine = "Visual" })
   self.winhl = winhl
   self.win = Win.new(U.merge(picker.opts.win.list, {
     minimal = true,
@@ -333,7 +333,7 @@ function M:format(item)
       from, to = re:match_str(text)
     end
     if ok and from then
-      extmarks[#extmarks + 1] = { col = from, end_col = to, hl_group = "WeldPickerMatch" }
+      extmarks[#extmarks + 1] = { col = from, end_col = to, hl_group = "SnacksPickerMatch" }
     end
   end
   return text, extmarks

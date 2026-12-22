@@ -18,9 +18,9 @@ local function float(options)
 end
 
 -- `padded` holds one blank column on each side of the docs; the scrollbar uses the right one.
-local menu = float({ winhighlight = "Normal:WeldCompletionNormal,CursorLine:WeldCompletionSelected,Search:None", scrolloff = 2 })
+local menu = float({ winhighlight = "Normal:BlinkCmpMenu,FloatBorder:BlinkCmpMenuBorder,CursorLine:BlinkCmpMenuSelection,Search:None", scrolloff = 2 })
 local docs = float({
-  winhighlight = "Normal:WeldCompletionNormal,FloatBorder:WeldCompletionNormal,EndOfBuffer:WeldCompletionNormal", scrolloff = 0,
+  winhighlight = "Normal:BlinkCmpDoc,FloatBorder:BlinkCmpDocBorder,EndOfBuffer:BlinkCmpDoc", scrolloff = 0,
   wrap = true, linebreak = true,
 })
 docs.padded = true
@@ -107,8 +107,8 @@ local function scrollbar(f)
   local size = math.max(1, math.floor(height * height / total + 0.5) - 1)
   local offset = math.min(math.floor(above / (total - height) * (height - size) + 0.5), height - 1)
   local base = { relative = "win", win = f.win, width = 1, col = config.width + (f.padded and 1 or 0) }
-  bar(f, "gutter", "WeldCompletionGutter", vim.tbl_extend("force", base, { row = 0, height = height, zindex = 1002 }))
-  bar(f, "thumb", "WeldCompletionThumb", vim.tbl_extend("force", base, {
+  bar(f, "gutter", "BlinkCmpScrollBarGutter", vim.tbl_extend("force", base, { row = 0, height = height, zindex = 1002 }))
+  bar(f, "thumb", "BlinkCmpScrollBarThumb", vim.tbl_extend("force", base, {
     row = offset, height = math.max(1, math.min(size, height - offset)), zindex = 1003,
   }))
   redraw()
@@ -186,18 +186,18 @@ local function row_marks(row)
     from, to = math.min(start + from, finish), math.min(start + to, finish)
     if from < to then marks[#marks + 1] = { from, to, group } end
   end
-  mark(0, #row.label, row.deprecated and "WeldCompletionDeprecated" or "WeldCompletionNormal")
-  mark(#row.label, #row.text, "WeldCompletionDetail")
+  mark(0, #row.label, row.deprecated and "BlinkCmpLabelDeprecated" or "BlinkCmpLabel")
+  mark(#row.label, #row.text, "BlinkCmpLabelDetail")
   if row.item.source == "lsp" and not row.deprecated then
     for _, m in ipairs(label_syntax(row.label)) do mark(m[1], m[2], m[3]) end
   end
   if not row.item.loading then
     for _, at in ipairs(require("weld.bridge").complete_offsets(drawn.line, drawn.col, row.item.label)) do
-      mark(at, at + 1, "WeldCompletionMatch")
+      mark(at, at + 1, "BlinkCmpLabelMatch")
     end
   end
   if row.description ~= "" then
-    marks[#marks + 1] = { row.width - 1 - #row.description, row.width - 1, "WeldCompletionDetail" }
+    marks[#marks + 1] = { row.width - 1 - #row.description, row.width - 1, "BlinkCmpLabelDescription" }
   end
   row.marks = marks
   return marks
@@ -217,32 +217,35 @@ api.nvim_set_decoration_provider(ns, {
       if m[3] then mark(m[1], m[2], m[3], m[4]) end
     end
     -- 'cursorline' sits below the label colours; its background has to win over theirs.
-    if line + 1 == selected then mark(0, row.width, "WeldCompletionSelected", 10000) end
+    if line + 1 == selected then mark(0, row.width, "BlinkCmpMenuSelection", 10000) end
   end,
 })
 
 function M.highlights()
-  local p = require("weld.theme").palette() or {}
-  local function mix(from, to, amount)
-    local channels = {}
-    for at = 2, 6, 2 do
-      local x, y = tonumber(from:sub(at, at + 1), 16), tonumber(to:sub(at, at + 1), 16)
-      channels[#channels + 1] = ("%02x"):format(math.floor(x + (y - x) * amount + 0.5))
-    end
-    return "#" .. table.concat(channels)
+  local groups = {
+    LabelDeprecated = "PmenuExtra",
+    LabelDetail = "PmenuExtra",
+    LabelDescription = "PmenuExtra",
+    Source = "PmenuExtra",
+    Kind = "PmenuKind",
+    ScrollBarThumb = "PmenuThumb",
+    ScrollBarGutter = "PmenuSbar",
+    GhostText = "NonText",
+    Menu = "Pmenu",
+    MenuBorder = "Pmenu",
+    MenuSelection = "PmenuSel",
+    Doc = "NormalFloat",
+    DocBorder = "NormalFloat",
+    DocSeparator = "NormalFloat",
+    DocCursorLine = "Visual",
+    SignatureHelp = "NormalFloat",
+    SignatureHelpBorder = "NormalFloat",
+    SignatureHelpActiveParameter = "LspSignatureActiveParameter",
+  }
+  for _, kind in ipairs(Kinds) do
+    groups["Kind" .. kind] = "BlinkCmpKind"
   end
-  local float = mix(p.background, "#000000", 0.25)
-  for name, value in pairs({
-    Normal = { fg = p.foreground, bg = float },
-    Selected = { bg = mix(p.background, p.color8, 0.8) },
-    Match = { fg = p.color4, bold = true },
-    Detail = { fg = p.color8 },
-    Deprecated = { fg = p.color8, strikethrough = true },
-    Gutter = { bg = mix(float, p.foreground, 0.05) },
-    Thumb = { bg = p.color8 },
-  }) do
-    api.nvim_set_hl(0, "WeldCompletion" .. name, value)
-  end
+  require("weld.hl").set("BlinkCmp", groups)
 end
 
 -- Placement ------------------------------------------------------------------
@@ -433,7 +436,7 @@ function M.show_docs(item)
     if #detail > 0 then highlight(vim.bo.filetype, 0, #detail) end
     if #detail > 0 and #body > 0 then
       api.nvim_buf_set_extmark(docs.buf, ns, #detail, 0, {
-        virt_text = { { ("─"):rep(DOCS_WIDTH), "WeldCompletionNormal" } }, virt_text_pos = "overlay",
+        virt_text = { { ("─"):rep(DOCS_WIDTH), "BlinkCmpDocSeparator" } }, virt_text_pos = "overlay",
       })
     end
     if #body > 0 then highlight("markdown", #lines - #body, #lines) end

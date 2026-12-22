@@ -58,6 +58,7 @@ local function sync(self)
 end
 
 local function patch_engine()
+  require("weld.hl").set("Copilot", { Suggestion = "Comment", Annotation = "Comment" })
   require("vim.lsp.inline_completion")
   local engine = require("vim.lsp._capability").all.inline_completion
   local handler, show = engine.handler, engine.show
@@ -74,6 +75,11 @@ local function patch_engine()
       local after = vim.api.nvim_buf_get_lines(self.bufnr, row, row + 1, false)[1]:sub(col + 1)
       while after ~= "" and text:sub(-1) == after:sub(-1) do text, after = text:sub(1, -2), after:sub(1, -2) end
       mark.virt_text[1][1] = text
+    end
+    for _, line in ipairs({ mark.virt_text, unpack(mark.virt_lines or {}) }) do
+      for _, chunk in ipairs(line) do
+        chunk[2] = chunk[2] == "ComplHintMore" and "CopilotAnnotation" or "CopilotSuggestion"
+      end
     end
     vim.api.nvim_buf_set_extmark(self.bufnr, ns, row, col, {
       id = id, virt_text = mark.virt_text, virt_lines = mark.virt_lines, virt_text_pos = "inline", hl_mode = "combine",

@@ -1,2 +1,2 @@
--- Lets `:colorscheme` (and the colorscheme picker, which restores it) name the weld theme.
-require("weld.theme").apply()
+-- aether's rules on the theme's palette, while the plugin of the theme's colorscheme is not on disk.
+require("weld.theme").load_aether("weld-omarchy")

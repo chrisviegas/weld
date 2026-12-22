@@ -77,23 +77,23 @@ local function rows()
     ret[#ret + 1] = chunks
   end
   for _, line in ipairs(LOGO) do
-    centered({ { line, "Title" } })
+    centered({ { line, "SnacksDashboardHeader" } })
   end
   vim.list_extend(ret, { {}, {}, {} })
   for _, item in ipairs(ITEMS) do
     ret[#ret + 1] = {
-      { item.icon .. "  ", "Special" },
-      { item.desc .. (" "):rep(WIDTH - 5 - #item.desc), "Special" },
-      { " " .. item.key, "Number" },
+      { item.icon .. "  ", "SnacksDashboardIcon" },
+      { item.desc .. (" "):rep(WIDTH - 5 - #item.desc), "SnacksDashboardDesc" },
+      { " " .. item.key, "SnacksDashboardKey" },
       item = item,
     }
     ret[#ret + 1] = {}
   end
   centered({
-    { "⚡ Neovim loaded ", "Title" },
-    { "1", "Special" },
-    { " plugin in ", "Title" },
-    { math.floor(startup_ms * 100 + 0.5) / 100 .. "ms", "Special" },
+    { "⚡ Neovim loaded ", "SnacksDashboardFooter" },
+    { "1", "SnacksDashboardSpecial" },
+    { " plugin in ", "SnacksDashboardFooter" },
+    { math.floor(startup_ms * 100 + 0.5) / 100 .. "ms", "SnacksDashboardSpecial" },
   })
   return ret
 end
@@ -134,6 +134,15 @@ end
 
 --- Fills `buf` with the dashboard and shows it in `win`; `on_close` runs when the buffer goes away.
 local function attach(buf, win, on_close)
+  require("weld.hl").set("SnacksDashboard", {
+    Desc = "Special",
+    Footer = "Title",
+    Header = "Title",
+    Icon = "Special",
+    Key = "Number",
+    Normal = "Normal",
+    Special = "Special",
+  })
   local group = api.nvim_create_augroup("weld_dashboard_buf", { clear = true })
   local eventignore = vim.o.eventignore
   vim.o.eventignore = "all"
@@ -152,6 +161,7 @@ local function attach(buf, win, on_close)
     spell = false,
     statuscolumn = "",
     winbar = "",
+    winhighlight = "Normal:SnacksDashboardNormal,NormalFloat:SnacksDashboardNormal",
     wrap = false,
   }) do
     api.nvim_set_option_value(name, value, { scope = "local", win = win })

@@ -1,21 +1,6 @@
 -- Faithful parity with LazyVim's native autocmds + user's personal overrides.
 local M = {}
 
-local TRANSPARENT_GROUPS = {
-  "Normal",
-  "NormalFloat",
-  "FloatBorder",
-  "Pmenu",
-  "Terminal",
-  "EndOfBuffer",
-  "FoldColumn",
-  "Folded",
-  "SignColumn",
-  "LineNr",
-  "CursorLineNr",
-  "NormalNC",
-}
-
 local function augroup(name)
   return vim.api.nvim_create_augroup("weld_" .. name, { clear = true })
 end
@@ -25,17 +10,6 @@ function M.apply_visual_overrides()
     bg = vim.o.background == "light" and "#d6d0ca" or "#3b3432",
     ctermbg = vim.o.background == "light" and 252 or 237,
   })
-  -- When weld-omarchy is active, weld.theme owns transparency (including transparent=false).
-  if vim.g.colors_name == "weld-omarchy" then
-    return
-  end
-  for _, name in ipairs(TRANSPARENT_GROUPS) do
-    local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
-    if ok and type(hl) == "table" then
-      hl.bg = nil
-      pcall(vim.api.nvim_set_hl, 0, name, hl)
-    end
-  end
 end
 
 function M.setup()
@@ -187,7 +161,7 @@ function M.setup()
     end,
   })
 
-  -- Visible ColorColumn + transparency on ColorScheme
+  -- Visible ColorColumn on ColorScheme
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = augroup("visual_overrides"),
     callback = M.apply_visual_overrides,

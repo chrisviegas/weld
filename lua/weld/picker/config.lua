@@ -209,7 +209,7 @@ local highlights = {
   Prompt = "Special",
   InputSearch = "@keyword",
   Special = "Special",
-  Label = "WeldPickerSpecial",
+  Label = "SnacksPickerSpecial",
   Totals = "NonText",
   File = "", -- basename of a file path
   Link = "Comment",
@@ -268,8 +268,8 @@ local highlights = {
   GitStatusAdded = "Added",
   GitStatusModified = "DiagnosticWarn",
   GitStatusDeleted = "Removed",
-  GitStatusRenamed = "WeldPickerGitStatus",
-  GitStatusCopied = "WeldPickerGitStatus",
+  GitStatusRenamed = "SnacksPickerGitStatus",
+  GitStatusCopied = "SnacksPickerGitStatus",
   GitStatusUntracked = "NonText",
   GitStatusIgnored = "NonText",
   GitStatusUnmerged = "DiagnosticError",
@@ -311,15 +311,10 @@ local highlights = {
   IconTypeParameter = "@lsp.type.typeParameter",
   IconVariable = "@variable",
   Rule = "@punctuation.special.markdown",
-  -- Used by the other weld UIs
-  Border = "FloatBorder",
-  LineNr = "LineNr",
-  PreviewLine = "CursorLine",
-  Selection = "Visual",
 }
 
 function M.set_highlights()
-  U.set_hl(highlights, { prefix = "WeldPicker" })
+  require("weld.hl").set("SnacksPicker", highlights)
 end
 
 local L = {}

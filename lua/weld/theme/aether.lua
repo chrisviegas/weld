@@ -12,21 +12,49 @@ function M.blend(foreground, alpha, background)
   return ret
 end
 
--- Colors of the theme's own aether spec, or the same names derived from colors.toml.
-function M.colors(dir, p)
-  local ok, spec = pcall(dofile, vim.fs.joinpath(dir, "neovim.lua"))
-  for _, plugin in ipairs(ok and type(spec) == "table" and spec or {}) do
-    if type(plugin) == "table" and plugin.name == "aether" then
-      local colors = vim.tbl_get(plugin, "opts", "colors")
-      if colors and colors.bg and colors.fg then
-        return colors
-      end
-    end
-  end
+-- aether's palette, which the theme's `colors` override.
+local DEFAULTS = {
+  accent = "#ad523c",
+  cursor = "#a2aebb",
+  foreground = "#a2aebb",
+  background = "#1a1d24",
+  selection_foreground = "#dfe6eb",
+  selection_background = "#4a5366",
+  bg = "#1a1d24",
+  lighter_bg = "#242830",
+  selection = "#2c3040",
+  muted = "#4a5366",
+  dark_fg = "#6b7688",
+  fg = "#a2aebb",
+  light_fg = "#c0ccd5",
+  bright_fg = "#dfe6eb",
+  red = "#ad523c",
+  yellow = "#d4a05a",
+  orange = "#c47a4e",
+  green = "#5e9a7e",
+  cyan = "#5b9ea0",
+  blue = "#5a8faa",
+  magenta = "#8b6e9e",
+  brown = "#7d5440",
+  dark_bg = "#13161c",
+  darker_bg = "#0e1015",
+  bright_red = "#c46e5a",
+  bright_yellow = "#e0b87a",
+  bright_green = "#7eb89a",
+  bright_cyan = "#7ebcbe",
+  bright_blue = "#7aaac2",
+  bright_magenta = "#a68eba",
+}
+
+local current = DEFAULTS
+
+-- aether's colors from the palette in colors.toml.
+function M.from_palette(p)
   local bg, fg = p.background, p.foreground
   return {
     bg = bg,
     dark_bg = M.blend(bg, 0.75, "#000000"),
+    darker_bg = M.blend(bg, 0.5, "#000000"),
     lighter_bg = M.blend(fg, 0.05, bg),
     fg = fg,
     dark_fg = p.color8,
@@ -47,6 +75,48 @@ function M.colors(dir, p)
     selection = p.selection_background,
     selection_foreground = p.selection_foreground,
     selection_background = p.selection_background,
+  }
+end
+
+function M.is_light(colors)
+  local rgb = tonumber((colors.bg or DEFAULTS.bg):sub(2), 16)
+  local r, g, b = bit.rshift(rgb, 16), bit.band(bit.rshift(rgb, 8), 0xff), bit.band(rgb, 0xff)
+  return 0.299 * r + 0.587 * g + 0.114 * b > 128
+end
+
+function M.apply(name, colors)
+  local c = vim.tbl_extend("force", DEFAULTS, colors or {})
+  c.magenta = colors and colors.purple or c.magenta
+  c.bright_magenta = colors and colors.bright_purple or c.bright_magenta
+  current = c
+  vim.cmd("highlight clear")
+  vim.g.colors_name = name
+  for group, spec in pairs(M.groups(c)) do
+    vim.api.nvim_set_hl(0, group, type(spec) == "string" and { link = spec } or spec)
+  end
+  -- stylua: ignore
+  for i, color in ipairs({
+    c.bg, c.red, c.green, c.yellow, c.blue, c.magenta, c.cyan, c.dark_fg,
+    c.lighter_bg, c.bright_red, c.bright_green, c.bright_yellow, c.bright_blue, c.bright_magenta, c.bright_cyan, c.fg,
+  }) do
+    vim.g["terminal_color_" .. i - 1] = color
+  end
+end
+
+--- aether's lualine theme.
+function M.lualine()
+  local c = current
+  local function mode(accent)
+    return { a = { bg = accent, fg = c.darker_bg, gui = "bold" }, b = { bg = c.dark_bg, fg = accent } }
+  end
+  local normal = mode(c.yellow)
+  normal.c = { bg = c.bg, fg = c.fg }
+  return {
+    normal = normal,
+    insert = mode(c.green),
+    command = mode(c.orange),
+    visual = mode(c.bright_magenta),
+    replace = mode(c.bright_red),
   }
 end
 

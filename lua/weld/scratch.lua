@@ -140,9 +140,15 @@ function M.open(opts)
 
   local icon, icon_hl = require("weld.icons").file(scratch.file, scratch.ft)
   local width, height = math.min(100, vim.o.columns - 4), math.min(30, vim.o.lines - 4)
-  local footer = { { " q ", "DiagnosticVirtualTextInfo" }, { " close ", "DiagnosticInfo" } }
+  require("weld.hl").set("Snacks", {
+    Footer = "FloatFooter",
+    FooterDesc = "DiagnosticInfo",
+    FooterKey = "DiagnosticVirtualTextInfo",
+    Title = "FloatTitle",
+  })
+  local footer = { { " ", "SnacksFooter" }, { " q ", "SnacksFooterKey" }, { " close ", "SnacksFooterDesc" }, { " ", "SnacksFooter" } }
   if scratch.ft == "lua" then
-    vim.list_extend(footer, { { " <cr> ", "DiagnosticVirtualTextInfo" }, { " run ", "DiagnosticInfo" } })
+    vim.list_extend(footer, { { " <cr> ", "SnacksFooterKey" }, { " run ", "SnacksFooterDesc" }, { " ", "SnacksFooter" } })
   end
   local win = api.nvim_open_win(buf, true, {
     relative = "editor",
@@ -154,7 +160,7 @@ function M.open(opts)
     border = "rounded",
     title = {
       { " " .. icon .. " ", icon_hl },
-      { scratch.name .. ((scratch.count or 1) > 1 and " " .. scratch.count or "") .. " ", "FloatTitle" },
+      { scratch.name .. ((scratch.count or 1) > 1 and " " .. scratch.count or "") .. " ", "SnacksTitle" },
     },
     title_pos = "center",
     footer = footer,

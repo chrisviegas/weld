@@ -358,11 +358,14 @@ function Picker:init_layout(layout)
   if self.preview.main then
     layout.layout.backdrop = false
   end
+  H.winhl("SnacksPicker") -- the groups that the ones of each window link to
+  require("weld.hl").set("Snacks", { Title = "FloatTitle", Footer = "FloatFooter" })
   self.layout = require("weld.picker.layout").new({
     layout = layout.layout,
     fullscreen = layout.fullscreen,
     hidden = layout.hidden,
-    box_wo = { winhighlight = H.winhl("WeldPickerBox") },
+    -- snacks puts its default window style over the box groups, so the title and footer are the general ones
+    box_wo = { winhighlight = H.winhl("SnacksPickerBox") .. ",FloatTitle:SnacksTitle,FloatFooter:SnacksFooter" },
     wins = { input = self.input.win, list = self.list.win, preview = self.preview.win },
     on_close = function()
       self:close()
@@ -463,7 +466,7 @@ function Picker:update_titles()
   local toggles = {}
   for _, toggle in ipairs(C.toggles) do
     if self.opts[toggle.name] == toggle.value then
-      toggles[#toggles + 1] = { " " .. toggle.icon .. " ", "WeldPickerToggle" }
+      toggles[#toggles + 1] = { " " .. toggle.icon .. " ", "SnacksPickerToggle" }
       toggles[#toggles + 1] = { " ", "FloatTitle" }
     end
   end

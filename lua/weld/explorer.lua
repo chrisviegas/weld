@@ -122,10 +122,14 @@ end
 ---------------------------------------------------------------------------------------------------
 
 local faded = {}
+local highlights_ready = false
+
+local function resolved(name)
+  return api.nvim_get_hl(0, { name = name, link = false })
+end
 
 local function blend(group, amount)
-  local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
-  local hl = api.nvim_get_hl(0, { name = group, link = false })
+  local normal, hl = resolved("Normal"), resolved(group)
   local dark = vim.o.background == "dark"
   local fg = hl.fg or normal.fg or (dark and 0xffffff or 0)
   local bg = hl.bg or normal.bg or (dark and 0 or 0xffffff)
@@ -134,68 +138,89 @@ local function blend(group, amount)
     local f, b = bit.band(bit.rshift(fg, shift), 0xff), bit.band(bit.rshift(bg, shift), 0xff)
     out = out * 256 + math.floor(f * amount + b * (1 - amount))
   end
-  return { fg = out, bg = hl.bg, bold = hl.bold, italic = hl.italic }
+  return { fg = out, bg = hl.bg, bold = hl.bold, italic = hl.italic, underline = hl.underline, undercurl = hl.undercurl }
 end
 
 local function fade(group, amount)
   local name = ("%s_%d"):format(group, amount * 100)
   if not faded[name] then
     faded[name] = true
-    api.nvim_set_hl(0, name, blend(group, amount))
+    local spec = blend(group, amount)
+    spec.default = true
+    api.nvim_set_hl(0, name, spec)
   end
   return name
 end
 
-local function setup_highlights()
-  faded = {}
-  local p = require("weld.theme").palette()
-  local border = api.nvim_get_hl(0, { name = "FloatBorder", link = false }).fg or 0x444444
-  local dot = { link = "NeoTreeDotfile" }
-  for name, spec in pairs({
-    Normal = { link = "Normal" },
-    NormalNC = { link = "NormalNC" },
-    SignColumn = { link = "SignColumn" },
-    StatusLine = { link = "StatusLine" },
-    StatusLineNC = { link = "StatusLineNC" },
-    VertSplit = { link = "VertSplit" },
-    WinSeparator = { link = "WinSeparator" },
-    EndOfBuffer = { link = "EndOfBuffer" },
-    FloatBorder = { link = "FloatBorder" },
-    FloatNormal = { link = "NormalFloat" },
-    TitleBar = { bg = border },
-    BufferNumber = { link = "SpecialChar" },
-    Message = { fg = blend("Normal", 0.3).fg, italic = true },
-    Dotfile = { fg = 0x626262 },
-    HiddenByName = dot,
-    CursorLine = { link = "CursorLine" },
-    DimText = { fg = p.color8 },
-    DirectoryName = { fg = p.color4 },
-    DirectoryIcon = { fg = p.color4 },
-    FileIcon = { link = "NeoTreeDirectoryIcon" },
-    FileName = { fg = p.foreground },
-    FileNameOpened = { fg = p.foreground },
-    FilterTerm = { link = "SpecialChar" },
-    RootName = { fg = p.color4, bold = true },
-    IndentMarker = { link = "NeoTreeDimText" },
-    Expander = { link = "NeoTreeDimText" },
-    Modified = { fg = 0xd7d787 },
-    GitAdded = { fg = p.color2 },
-    GitDeleted = { fg = p.color9 },
-    GitModified = { fg = p.color3 },
-    GitConflict = { fg = p.color9 },
-    GitIgnored = { fg = p.color8 },
-    Ignored = dot,
-    GitRenamed = { link = "NeoTreeGitModified" },
-    GitStaged = { link = "NeoTreeGitAdded" },
-    GitUnstaged = { link = "NeoTreeGitModified" },
-    GitUntracked = { link = "NeoTreeGitModified" },
-    FileStats = { fg = blend("Normal", 0.4).fg },
-    FileStatsHeader = { fg = blend("Directory", 0.5).fg, bold = true },
-    Selected = { link = "Question" },
-  }) do
-    spec.default = true
-    api.nvim_set_hl(0, "NeoTree" .. name, spec)
+--- Defines a group unless the colorscheme gave it both colours: a link to the first of `links` that has
+--- colours, else `spec`. Without a spec the first link is taken as it is. Returns the colours it stands for.
+local function define(name, links, spec)
+  name = "NeoTree" .. name
+  local hl = resolved(name)
+  if hl.fg and hl.bg then
+    return hl
   end
+  for _, link in ipairs(links) do
+    local target = resolved(link)
+    if target.fg or target.bg or not spec then
+      api.nvim_set_hl(0, name, { link = link, default = true })
+      return target
+    end
+  end
+  spec.default = true
+  api.nvim_set_hl(0, name, spec)
+  return spec
+end
+
+-- Runs when the first tree opens and on ColorScheme: the order matters, later groups read earlier ones.
+local function setup_highlights()
+  faded, highlights_ready = {}, true
+  local normal = define("Normal", { "Normal" })
+  local normal_nc = define("NormalNC", { "NormalNC", "NeoTreeNormal" })
+  define("SignColumn", { "SignColumn" })
+  define("StatusLine", { "StatusLine" })
+  define("StatusLineNC", { "StatusLineNC" })
+  define("VertSplit", { "VertSplit" })
+  define("WinSeparator", { "WinSeparator" })
+  define("EndOfBuffer", { "EndOfBuffer" })
+  local border = define("FloatBorder", { "FloatBorder" }, { fg = 0x444444, bg = normal_nc.bg })
+  define("FloatNormal", { "NormalFloat" })
+  define("TitleBar", {}, { fg = normal.bg == border.fg and normal.fg or normal.bg, bg = border.fg })
+
+  local dim = blend("NeoTreeNormal", 0.3).fg
+  define("BufferNumber", { "SpecialChar" })
+  define("Message", {}, { fg = dim, italic = true })
+  define("Dotfile", {}, { fg = 0x626262 })
+  define("HiddenByName", { "NeoTreeDotfile" })
+  define("CursorLine", { "CursorLine" }, { bold = true })
+  define("DimText", {}, { fg = dim })
+  define("DirectoryName", { "Directory" }, {})
+  define("DirectoryIcon", { "Directory" }, { fg = 0x73cef4 })
+  define("FileIcon", { "NeoTreeDirectoryIcon" })
+  define("FileName", {}, {})
+  define("FileNameOpened", {}, { bold = true })
+  define("FilterTerm", { "SpecialChar" })
+  define("RootName", {}, { bold = true, italic = true })
+  define("IndentMarker", { "NeoTreeDimText" })
+  define("Expander", { "NeoTreeDimText" })
+  define("Modified", {}, { fg = 0xd7d787 })
+
+  define("GitAdded", { "GitGutterAdd", "GitSignsAdd", "Added" }, { fg = 0x5faf5f })
+  define("GitDeleted", { "GitGutterDelete", "GitSignsDelete", "Removed" }, { fg = 0xff5900 })
+  define("GitModified", { "GitGutterChange", "GitSignsChange", "Changed" }, { fg = 0xd7af5f })
+  local conflict = define("GitConflict", {}, { fg = 0xff8700, bold = true, italic = true })
+  define("GitIgnored", { "NeoTreeDotfile" })
+  define("Ignored", { "NeoTreeDotfile" })
+  define("GitRenamed", { "NeoTreeGitModified" })
+  define("GitStaged", { "NeoTreeGitAdded" })
+  define("GitUnstaged", { "NeoTreeGitConflict" })
+  define("GitUntracked", {}, { fg = conflict.fg, italic = true })
+
+  define("FileStats", {}, { fg = blend("NeoTreeNormal", 0.4).fg })
+  local root = blend("NeoTreeRootName", 0.5)
+  root.bg = nil
+  define("FileStatsHeader", {}, root)
+  define("Selected", { "Question" })
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -214,7 +239,7 @@ local function open_popup(title, config, on_close)
     height = 1,
     style = "minimal",
     border = { "▕", { " ", "NeoTreeTitleBar" }, "▏", "▏", " ", "▔", " ", "▕" },
-    title = { { " " .. title .. " ", "NeoTreeTitleBar" } },
+    title = { { " " .. title .. " ", { "NormalFloat", "NeoTreeTitleBar" } } },
     title_pos = "left",
     zindex = 50,
   }, config or {}))
@@ -1415,6 +1440,9 @@ local function show(S, enter)
     vim.b[S.buf].weld_explorer_key = S.key
     M._map(S)
   end
+  if not highlights_ready then
+    setup_highlights()
+  end
   if S.position == "current" then
     S.win = S.target_win
     api.nvim_win_set_buf(S.win, S.buf)
@@ -2273,7 +2301,7 @@ local function show_help(title, prefix)
     for row = 0, #lines - 1 do
       local spans = row < 2 and { { 0, #lines[row + 1], "Comment" } }
         or row == 3 and { { 0, #lines[4], "NeoTreeRootName" } }
-        or row > 3 and { { 0, 15, "NeoTreeFilterTerm" }, { 15, 19, "NeoTreeDimText" } }
+        or row > 3 and { { 0, 15, "NeoTreeFilterTerm" }, { 15, 19, "NeoTreeDimText" }, { 19, math.huge, "NeoTreeNormal" } }
         or {}
       for _, span in ipairs(spans) do
         api.nvim_buf_set_extmark(buf, NS, row, span[1], { end_col = math.min(span[2], #lines[row + 1]), hl_group = span[3] })
@@ -3090,14 +3118,14 @@ local function protect_window(buf)
 end
 
 local function start()
-  setup_highlights()
-
   local function on(events, callback, pattern)
     api.nvim_create_autocmd(events, { group = GROUP, pattern = pattern, callback = callback })
   end
   on("ColorScheme", function()
-    setup_highlights()
-    render_all()
+    if highlights_ready then
+      setup_highlights()
+      render_all()
+    end
   end)
   on("WinEnter", function(ev)
     local win, tab = api.nvim_get_current_win(), api.nvim_get_current_tabpage()

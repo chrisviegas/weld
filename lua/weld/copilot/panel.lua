@@ -29,7 +29,7 @@ local function header()
     virt_text = { { (" %s %s/%s solutions (Duplicates hidden) [%s]"):format(
       state.status == "done" and "Synthesized" or "Synthesizing",
       state.received or "?", state.expected or "?", state.status or "..."
-    ), "Comment" } },
+    ), "CopilotAnnotation" } },
     virt_text_pos = "overlay",
     hl_mode = "combine",
   })
@@ -46,7 +46,7 @@ local function add(solution)
   api.nvim_buf_set_lines(buf, -1, -1, false, vim.list_extend({ "", "" }, vim.list_extend(lines, { "" })))
   api.nvim_buf_set_extmark(buf, ns, row, 0, {
     id = row + 1,
-    virt_text = { { ("[copilot]  :id:%s: :score:%s:"):format(solution.solutionId, solution.score), "Comment" } },
+    virt_text = { { ("[copilot]  :id:%s: :score:%s:"):format(solution.solutionId, solution.score), "CopilotAnnotation" } },
     virt_text_pos = "overlay",
     hl_mode = "combine",
   })

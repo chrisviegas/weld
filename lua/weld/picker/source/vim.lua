@@ -189,10 +189,15 @@ end
 function M.colorschemes()
   local items = {}
   local files = vim.fn.globpath(vim.o.runtimepath, "colors/*", false, true)
+  -- the list previews its first entry at once: the theme in use, not weld's own aether
+  if files[1] and vim.endswith(files[1], "/colors/aether.lua") then
+    files[#files + 1] = table.remove(files, 1)
+  end
+  vim.list_extend(files, require("weld.theme").colorschemes())
   for _, file in ipairs(files) do
     local name = vim.fn.fnamemodify(file, ":t:r")
     local ext = vim.fn.fnamemodify(file, ":e")
-    if ext == "vim" or ext == "lua" then
+    if (ext == "vim" or ext == "lua") and name ~= "weld-omarchy" then
       items[#items + 1] = {
         text = name,
         file = file,

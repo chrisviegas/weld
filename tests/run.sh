@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs every suite, or the ones named: tests/run.sh [core ui ...]
-# State is isolated, and clipboard tools are replaced so nothing reaches the system clipboard.
+# State is isolated, clipboard tools are replaced so nothing reaches the system clipboard, and git stays offline.
 cd "$(dirname "$0")/.." || exit 1
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -9,7 +9,7 @@ for tool in wl-copy wl-paste xclip xsel; do
   printf '#!/bin/sh\n[ -t 0 ] || cat >/dev/null\n' >"$tmp/bin/$tool"
   chmod +x "$tmp/bin/$tool"
 done
-export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state"
+export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" GIT_ALLOW_PROTOCOL=file
 
 [ $# -gt 0 ] || set -- $(basename -s .lua tests/*.lua | grep -vx clipboard)
 failed=0
