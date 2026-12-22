@@ -35,6 +35,26 @@ local function mason_path()
   end
 end
 
+local commands = {}
+
+-- `cmd` for servers that a project may ship in its own node_modules, as nvim-lspconfig runs them.
+function M.project_cmd(cmd)
+  local function start(dispatchers, config)
+    local argv = vim.list_slice(cmd)
+    local bin = config and config.root_dir and vim.fs.joinpath(config.root_dir, "node_modules/.bin", cmd[1])
+    if bin and vim.fn.executable(bin) == 1 then
+      argv[1] = bin
+    end
+    return lsp.rpc.start(argv, dispatchers)
+  end
+  commands[start] = cmd
+  return start
+end
+
+function M.executable(config)
+  return (commands[config.cmd] or config.cmd)[1]
+end
+
 -- `markers` plus every file of `names` above `file` that mentions `field`.
 function M.markers_with_field(markers, names, field, file)
   markers = vim.list_slice(markers)
@@ -293,9 +313,10 @@ local function report_missing(buf)
   end
   for _, name in ipairs(M.SERVERS) do
     local config = lsp.config[name]
-    if vim.list_contains(config.filetypes, ft) and vim.fn.executable(config.cmd[1]) ~= 1 then
-      local install = require("weld.health").install_hint(config.cmd[1])
-      local msg = ("%s: `%s` is not installed (%s). See :WeldTools"):format(ft, config.cmd[1], install)
+    local bin = M.executable(config)
+    if vim.list_contains(config.filetypes, ft) and vim.fn.executable(bin) ~= 1 then
+      local install = require("weld.health").install_hint(bin)
+      local msg = ("%s: `%s` is not installed (%s). See :WeldTools"):format(ft, bin, install)
       vim.notify_once(msg, vim.log.levels.WARN)
     end
   end

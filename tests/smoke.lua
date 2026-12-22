@@ -82,7 +82,7 @@ check("root_and_lsp", function()
   assert(#lsp_mod.SERVERS == 18, "expected 18 LSP servers")
   for _, name in ipairs(lsp_mod.SERVERS) do
     local cfg = vim.lsp.config[name]
-    assert(cfg and type(cfg.cmd) == "table", "missing lsp config: " .. name)
+    assert(cfg and lsp_mod.executable(cfg), "missing lsp config: " .. name)
   end
   assert(vim.fn.executable("lua-language-server") == 1, "Mason PATH missing lua-language-server")
 end)

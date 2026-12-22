@@ -79,7 +79,7 @@ function M.pick()
       name = name,
       clients = clients,
       config = config,
-      bin = type(config.cmd) == "table" and vim.fn.exepath(config.cmd[1]) or "",
+      bin = config.cmd and vim.fn.exepath(require("weld.lsp").executable(config)) or "",
       enabled = #clients > 0 or vim.lsp.is_enabled(name),
       here = vim.iter(clients):any(function(client)
         return client.attached_buffers[buf] ~= nil

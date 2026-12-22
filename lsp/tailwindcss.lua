@@ -1,5 +1,5 @@
 return {
-  cmd = { "tailwindcss-language-server", "--stdio" },
+  cmd = require("weld.lsp").project_cmd({ "tailwindcss-language-server", "--stdio" }),
   -- lspconfig's list without markdown, like LazyVim.
   -- stylua: ignore
   filetypes = {

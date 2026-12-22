@@ -141,6 +141,9 @@ local function create(id, cmd, opts)
   end)
   on("TermClose", function()
     local status = vim.v.event.status
+    if terminals[id] ~= term then
+      return -- closed by us
+    end
     if status ~= 0 then
       vim.notify(("Terminal exited with code %d.\nCheck for any errors."):format(status), vim.log.levels.ERROR)
       return

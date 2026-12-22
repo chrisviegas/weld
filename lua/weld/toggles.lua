@@ -69,8 +69,7 @@ function M.setup()
       return vim.g.autoformat ~= false
     end,
     set = function(state)
-      vim.g.autoformat = state
-      vim.b.autoformat = nil
+      require("weld.format").enable(state)
     end,
   }):map("<leader>uf")
 
@@ -78,13 +77,10 @@ function M.setup()
     id = "auto_format_buffer",
     name = "Auto Format (Buffer)",
     get = function()
-      if vim.b.autoformat ~= nil then
-        return vim.b.autoformat
-      end
-      return vim.g.autoformat ~= false
+      return require("weld.format").enabled()
     end,
     set = function(state)
-      vim.b.autoformat = state
+      require("weld.format").enable(state, true)
     end,
   }):map("<leader>uF")
 

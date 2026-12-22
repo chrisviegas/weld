@@ -14,7 +14,7 @@ local configs = {
 }
 
 return {
-  cmd = { "vscode-eslint-language-server", "--stdio" },
+  cmd = require("weld.lsp").project_cmd({ "vscode-eslint-language-server", "--stdio" }),
   filetypes = {
     "javascript",
     "javascriptreact",

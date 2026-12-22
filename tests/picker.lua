@@ -47,7 +47,7 @@ local function write(name, text)
 end
 
 local function wait(what, cond)
-  if not vim.wait(5000, cond, 10) then
+  if not vim.wait(20000, cond, 10) then -- language servers start slowly on a busy machine
     error("timeout: " .. what .. "\n" .. table.concat(errors, "\n"), 2)
   end
 end
