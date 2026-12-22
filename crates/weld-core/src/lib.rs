@@ -23,16 +23,19 @@ pub mod theme;
 pub mod visuals;
 
 pub use complete::{CompletionEntry, CompletionMatch, Frecency};
-pub use explorer::{DirEntryItem, GitStatusMap, git_status_tree, list_dir};
+pub use explorer::{
+    DirEntryItem, GitStatusMap, TreeFindOptions, copy_path, git_status_tree, list_dir, remove_path,
+    tree_find,
+};
 pub use git::{TodoMatch, git_branch, scan_todos};
 pub use lint::{LintDiagnostic, LintRequest, LintResult, run_lint};
 pub use markdown::render_markdown_html;
 pub use replace::{
-    ReplaceApplyResult, ReplaceOptions, ReplacePreviewMatch, ReplacePreviewResult, apply_replace,
+    FileEdits, ReplaceApplyResult, ReplaceOptions, ReplacePreviewResult, apply_edits, apply_replace,
     preview_replace,
 };
 pub use snippets::{SnippetEntry, query_snippets, snippets_for_ft};
-pub use store::{read_optional, write_atomic};
+pub use store::{overwrite, read_optional, write_atomic};
 pub use theme::{DerivedColors, ThemeData, ThemePalette, load_theme};
 pub use visuals::{ColorSpan, scan_colors};
 

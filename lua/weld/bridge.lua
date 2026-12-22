@@ -122,8 +122,28 @@ function M.submit_replace_apply(opts, cb)
   return safe_submit(function(mod, o) return mod.submit_replace_apply(o) end, cb, opts)
 end
 
-function M.submit_git_status_tree(root, cb)
-  return safe_submit(function(mod, r) return mod.submit_git_status_tree(r) end, cb, root)
+function M.submit_replace_edits(root, files, cb)
+  return safe_submit(function(mod, r, f) return mod.submit_replace_edits(r, f) end, cb, root, files)
+end
+
+function M.submit_git_status_tree(root, untracked_all, cb)
+  return safe_submit(function(mod, r, all) return mod.submit_git_status_tree(r, all) end, cb, root, untracked_all)
+end
+
+function M.submit_scan_dirs(dirs, cb)
+  return safe_submit(function(mod, d) return mod.submit_scan_dirs(d) end, cb, dirs)
+end
+
+function M.submit_tree_find(opts, cb)
+  return safe_submit(function(mod, o) return mod.submit_tree_find(o) end, cb, opts)
+end
+
+function M.submit_copy_path(src, dst, cb)
+  return safe_submit(function(mod, s, d) return mod.submit_copy_path(s, d) end, cb, src, dst)
+end
+
+function M.submit_remove_path(path, cb)
+  return safe_submit(function(mod, p) return mod.submit_remove_path(p) end, cb, path)
 end
 
 function M.submit_lint(opts, cb)
@@ -184,8 +204,8 @@ function M.shutdown()
   end)
 end
 
-function M.scan_colors(lines)
-  return native.load().scan_colors(lines)
+function M.scan_colors(lines, tailwind)
+  return native.load().scan_colors(lines, tailwind)
 end
 
 function M.render_markdown_html(markdown)
