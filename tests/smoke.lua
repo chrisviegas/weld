@@ -1,9 +1,9 @@
 -- End-to-end headless verification suite for the full `weld` stack.
 -- Run with:
---   nvim --headless -u /home/viegas/Work/weld/nvim-config/init.lua \
---     --cmd 'set columns=120 lines=40' "+luafile /home/viegas/Work/weld/tests/smoke.lua" +qa!
+--   nvim --headless -u nvim-config/init.lua --cmd 'set columns=120 lines=40' "+luafile tests/smoke.lua" +qa!
 
 local api = vim.api
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 local passed = 0
 local total = 0
 
@@ -38,16 +38,17 @@ check("rust_core_bridge", function()
   local ranked = bridge.fuzzy_rank("brdg", { "lua/weld/bridge.lua", "README.md" }, 5)
   assert(#ranked == 1 and ranked[1].text == "lua/weld/bridge.lua" and ranked[1].positions[1] == 9, "fuzzy_rank mismatch")
 
-  assert(bridge.git_branch("/home/viegas/Work/weld/lua/weld/init.lua") == "main", "rust git_branch failed")
+  local branch = vim.trim(vim.fn.system({ "git", "-C", root, "branch", "--show-current" }))
+  assert(bridge.git_branch(root .. "/lua/weld/init.lua") == branch, "rust git_branch failed")
 
-  local entries = bridge.list_dir("/home/viegas/Work/weld", false)
+  local entries = bridge.list_dir(root, false)
   assert(#entries > 3 and entries[1].is_dir == true, "rust list_dir failed")
 
   local todos = bridge.scan_todos("-- TODO: rust speed\n-- FIXME(core): test")
   assert(#todos == 2 and todos[1].tag == "TODO" and todos[2].tag == "FIXME", "rust scan_todos failed")
 
   local done, res
-  bridge.submit_grep("/home/viegas/Work/weld", "luaopen_weld_[a-z]+", 20, function(ev)
+  bridge.submit_grep(root, "luaopen_weld_[a-z]+", 20, function(ev)
     done, res = true, ev
   end)
   assert(vim.wait(3000, function() return done end), "grep job timed out")
@@ -65,7 +66,7 @@ check("theme_statusline_statuscolumn", function()
   local mode_hl = api.nvim_get_hl(0, { name = "WeldStatusModeNormal", link = false })
   assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "statusline pill missing")
 
-  vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
+  vim.cmd.edit(root .. "/lua/weld/init.lua")
   local rendered = require("weld.statusline").render()
   assert(rendered:find("NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find("main", 1, true),
     "statusline render incomplete: " .. rendered)
@@ -74,8 +75,8 @@ end)
 
 -- 3. Root detection & 18 LSP configs + Mason PATH
 check("root_and_lsp", function()
-  vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
-  assert(require("weld.root").get() == "/home/viegas/Work/weld", "root mismatch")
+  vim.cmd.edit(root .. "/lua/weld/init.lua")
+  assert(require("weld.root").get() == root, "root mismatch")
   local lsp_mod = require("weld.lsp")
   assert(#lsp_mod.SERVERS == 18, "expected 18 LSP servers")
   for _, name in ipairs(lsp_mod.SERVERS) do
@@ -87,7 +88,7 @@ end)
 
 -- 4. Tree-sitter + 14 textobject queries
 check("treesitter", function()
-  vim.cmd("edit /home/viegas/Work/weld/lua/weld/bridge.lua")
+  vim.cmd.edit(root .. "/lua/weld/bridge.lua")
   local buf = api.nvim_get_current_buf()
   assert(vim.treesitter.highlighter.active[buf] ~= nil, "TS highlighter not active")
   assert(vim.wo.foldmethod == "expr" and vim.wo.foldexpr == "v:lua.vim.treesitter.foldexpr()", "TS folds not active")
@@ -155,7 +156,7 @@ end)
 
 -- 8. File Explorer Sidebar (Rust list_dir)
 check("explorer", function()
-  vim.cmd("edit /home/viegas/Work/weld/lua/weld/init.lua")
+  vim.cmd.edit(root .. "/lua/weld/init.lua")
   local exp = require("weld.explorer")
   exp.toggle()
   assert(exp.is_open(), "explorer did not open")
@@ -165,7 +166,7 @@ end)
 
 -- 9. Git signs, hunks & Floating Terminal
 check("git_and_terminal", function()
-  vim.cmd("edit /home/viegas/Work/weld/README.md")
+  vim.cmd.edit(root .. "/README.md")
   local git = require("weld.git")
   git.refresh(0)
   vim.wait(500, function() return false end)
@@ -198,7 +199,7 @@ check("harpoon_sessions_trouble", function()
 
   local harpoon = require("weld.harpoon")
   harpoon.setup({ state_file = tmp .. "/harpoon.json" })
-  vim.cmd("edit /home/viegas/Work/weld/README.md")
+  vim.cmd.edit(root .. "/README.md")
   assert(harpoon.add() == 1 and #harpoon.list() == 1, "harpoon rust store failed")
 
   local trouble = require("weld.trouble")

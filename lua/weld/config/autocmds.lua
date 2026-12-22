@@ -39,9 +39,11 @@ function M.apply_visual_overrides()
 end
 
 function M.setup()
-  -- Detect Docker Compose files accurately so `docker_compose_language_service` attaches.
+  -- Docker Compose (so its language server attaches) and the filetypes LazyVim's util.dot/markdown extras add.
   vim.filetype.add({
+    extension = { mdx = "markdown.mdx", rasi = "rasi", rofi = "rasi", wofi = "rasi" },
     filename = {
+      ["vifmrc"] = "vim",
       ["docker-compose.yml"] = "yaml.docker-compose",
       ["docker-compose.yaml"] = "yaml.docker-compose",
       ["compose.yml"] = "yaml.docker-compose",
@@ -50,8 +52,15 @@ function M.setup()
     pattern = {
       ["docker%-compose%..*%.ya?ml"] = "yaml.docker-compose",
       ["compose%..*%.ya?ml"] = "yaml.docker-compose",
+      [".*/waybar/config"] = "jsonc",
+      [".*/mako/config"] = "dosini",
+      [".*/kitty/.+%.conf"] = "kitty",
+      [".*/hypr/.+%.conf"] = "hyprlang",
+      ["%.env%.[%w_.-]+"] = "sh",
     },
   })
+
+  vim.treesitter.language.register("bash", "kitty")
 
   -- Reload files changed externally
   vim.api.nvim_create_autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
@@ -101,7 +110,7 @@ function M.setup()
   -- Close utility buffers with q
   vim.api.nvim_create_autocmd("FileType", {
     group = augroup("close_with_q"),
-    pattern = { "checkhealth", "dbout", "help", "lspinfo", "notify", "qf", "startuptime" },
+    pattern = { "checkhealth", "dbout", "gitsigns-blame", "grug-far", "help", "lspinfo", "notify", "qf", "startuptime" },
     callback = function(event)
       vim.bo[event.buf].buflisted = false
       vim.schedule(function()

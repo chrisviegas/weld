@@ -2,19 +2,24 @@
 local M = {}
 
 local herdr_dir = { h = "left", j = "down", k = "up", l = "right" }
-local tmux_dir = { h = "-L", j = "-D", k = "-U", l = "-R" }
+local tmux_dir = { h = "-L", j = "-D", k = "-U", l = "-R", p = "-l" }
+local tmux_was_last = false
 
+-- Move between splits and hand off to herdr/tmux at the edge. "p" goes back to the previous window or tmux pane.
 local function pane_nav(key)
   return function()
     local before = vim.api.nvim_get_current_win()
-    vim.cmd.wincmd(key)
+    if not (key == "p" and tmux_was_last) then
+      vim.cmd.wincmd(key)
+    end
     if vim.api.nvim_get_current_win() ~= before then
       return
     end
-    if vim.env.HERDR_PANE_ID then
+    if vim.env.HERDR_PANE_ID and herdr_dir[key] then
       vim.system({ "herdr", "pane", "focus", "--pane", vim.env.HERDR_PANE_ID, "--direction", herdr_dir[key] })
     elseif vim.env.TMUX then
-      vim.system({ "tmux", "select-pane", tmux_dir[key] })
+      vim.system({ "tmux", "select-pane", "-t", vim.env.TMUX_PANE, tmux_dir[key] })
+      tmux_was_last = true
     end
   end
 end
@@ -50,6 +55,13 @@ function M.setup()
   map("n", "<C-j>", pane_nav("j"), { desc = "Go to lower window/pane" })
   map("n", "<C-k>", pane_nav("k"), { desc = "Go to upper window/pane" })
   map("n", "<C-l>", pane_nav("l"), { desc = "Go to right window/pane" })
+  map("n", "<C-\\>", pane_nav("p"), { desc = "Go to previous tmux pane" })
+  vim.api.nvim_create_autocmd("WinEnter", {
+    group = vim.api.nvim_create_augroup("weld_pane_nav", { clear = true }),
+    callback = function()
+      tmux_was_last = false
+    end,
+  })
 
   -- Move windows
   map("n", "<C-S-h>", "<C-w>H", { desc = "Move window left" })
@@ -80,9 +92,7 @@ function M.setup()
   -- Clear hlsearch + stop snippet on <Esc>
   map({ "i", "n", "s" }, "<Esc>", function()
     vim.cmd("noh")
-    if vim.snippet and vim.snippet.active() then
-      vim.snippet.stop()
-    end
+    vim.snippet.stop()
     return "<Esc>"
   end, { expr = true, desc = "Escape and clear hlsearch" })
 
@@ -99,35 +109,16 @@ function M.setup()
   map("i", ".", ".<c-g>u")
   map("i", ";", ";<c-g>u")
 
+  map("n", "<leader>K", "<cmd>norm! K<cr>", { desc = "Keywordprg" })
+
   -- Save & better indenting
   map({ "i", "x", "n", "s" }, "<C-s>", "<cmd>w<cr><esc>", { desc = "Save file" })
   map("x", "<", "<gv")
   map("x", ">", ">gv")
 
-  -- Comments below/above (safe when commentstring is empty, preserves unnamed register)
-  local function add_comment(below)
-    return function()
-      local cs = vim.bo.commentstring
-      if not cs or cs == "" or not cs:find("%%s") then
-        vim.cmd("normal! " .. (below and "o" or "O"))
-        vim.cmd("startinsert!")
-        return
-      end
-      local prefix, suffix = cs:match("^(.-)%%s(.*)$")
-      prefix = (prefix or ""):gsub("%s+$", "") .. " "
-      suffix = suffix or ""
-      local row = vim.api.nvim_win_get_cursor(0)[1]
-      local cur_line = vim.api.nvim_buf_get_lines(0, row - 1, row, false)[1] or ""
-      local indent = cur_line:match("^(%s*)") or ""
-      local target_row = below and row or (row - 1)
-      local text = indent .. prefix .. suffix
-      vim.api.nvim_buf_set_lines(0, target_row, target_row, false, { text })
-      vim.api.nvim_win_set_cursor(0, { target_row + 1, #indent + #prefix })
-      vim.cmd("startinsert")
-    end
-  end
-  map("n", "gco", add_comment(true), { desc = "Add comment below" })
-  map("n", "gcO", add_comment(false), { desc = "Add comment above" })
+  -- Comments below/above. Goes through `gcc` so the contextual commentstring applies; "_ keeps the clipboard intact.
+  map("n", "gco", 'o<esc>V"_cx<esc><cmd>normal gcc<cr>fxa<bs>', { desc = "Add Comment Below" })
+  map("n", "gcO", 'O<esc>V"_cx<esc><cmd>normal gcc<cr>fxa<bs>', { desc = "Add Comment Above" })
 
   -- Diagnostics & quickfix/loclist
   map("n", "<leader>cd", vim.diagnostic.open_float, { desc = "Line diagnostics" })
@@ -137,15 +128,30 @@ function M.setup()
   map("n", "[e", diag_jump(false, "ERROR"), { desc = "Prev error" })
   map("n", "]w", diag_jump(true, "WARN"), { desc = "Next warning" })
   map("n", "[w", diag_jump(false, "WARN"), { desc = "Prev warning" })
-  map("n", "[q", vim.cmd.cprev, { desc = "Previous quickfix" })
-  map("n", "]q", vim.cmd.cnext, { desc = "Next quickfix" })
+  -- [q / ]q live in weld.trouble (they follow the Trouble panel when it is open)
+  local function toggle_list(is_open, open, close)
+    return function()
+      local ok, err = pcall(is_open() and close or open)
+      if not ok then
+        vim.notify(err, vim.log.levels.ERROR)
+      end
+    end
+  end
+  map("n", "<leader>xl", toggle_list(function()
+    return vim.fn.getloclist(0, { winid = 0 }).winid ~= 0
+  end, vim.cmd.lopen, vim.cmd.lclose), { desc = "Location List" })
+  map("n", "<leader>xq", toggle_list(function()
+    return vim.fn.getqflist({ winid = 0 }).winid ~= 0
+  end, vim.cmd.copen, vim.cmd.cclose), { desc = "Quickfix List" })
 
-  -- Inlay hints toggle
   map("n", "<leader>i", function()
-    local next_state = not vim.lsp.inlay_hint.is_enabled()
-    vim.lsp.inlay_hint.enable(next_state)
-    vim.notify((next_state and "Enabled" or "Disabled") .. " Inlay Hints", vim.log.levels.INFO, { title = "weld" })
+    vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled())
   end, { desc = "Toggle inlay hints" })
+  map("n", "<leader>uI", function()
+    vim.treesitter.inspect_tree()
+    vim.api.nvim_input("I")
+  end, { desc = "Inspect Tree" })
+  map("n", "<leader>ui", vim.show_pos, { desc = "Inspect Pos" })
 
   -- Windows (<leader>w proxies standard <C-w> commands like LazyVim), tabs, files, quit
   map("n", "<leader>-", "<C-W>s", { desc = "Split window below", remap = true })
