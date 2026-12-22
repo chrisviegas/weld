@@ -546,6 +546,10 @@ local function confirm_draw(prompt)
     table.insert(line, 1, { " " })
   end
   local width = math.min(width_of(lines) + 1, vim.o.columns - 2)
+  local height = 0
+  for _, line in ipairs(lines) do
+    height = height + math.max(1, math.ceil(width_of({ line }) / width))
+  end
   local view = show(
     "confirm",
     lines,
@@ -560,9 +564,16 @@ local function confirm_draw(prompt)
       row = 2,
       col = math.floor((vim.o.columns - width - 2) / 2),
       width = width,
-      height = math.min(#lines, vim.o.lines - 4),
+      height = math.min(height, vim.o.lines - 4),
     },
-    { wo = { eventignorewin = "all", wrap = true, winhighlight = "Normal:NoiceConfirm,FloatBorder:NoiceConfirmBorder" } }
+    {
+      wo = {
+        eventignorewin = "all",
+        wrap = true,
+        linebreak = false,
+        winhighlight = "Normal:NoiceConfirm,FloatBorder:NoiceConfirmBorder",
+      },
+    }
   )
   cursor = { win = view.win, row = #lines, col = #line_text(lines[#lines]) - 1 }
   show_cursor()

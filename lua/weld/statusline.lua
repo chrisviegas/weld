@@ -131,10 +131,15 @@ local branches = {} ---@type table<string, string|false> cleared by the timer
 
 local function branch()
   local name = api.nvim_buf_get_name(0)
-  local path = name ~= "" and not name:find("^%w+://") and name or vim.uv.cwd() or "."
+  if name:find("^term://") then
+    name = vim.fn.expand(name:match("^term://(.-)//") or "")
+  elseif name:find("^[%w-]+://") then
+    return false
+  end
+  local path = name ~= "" and name or vim.uv.cwd() or "."
   if branches[path] == nil then
     local ok, result = pcall(require("weld.bridge").git_branch, path)
-    branches[path] = ok and result or false
+    branches[path] = ok and result and result:gsub("^(%x%x%x%x%x%x)%x%x$", "%1") or false -- a detached HEAD: six digits
   end
   return branches[path]
 end
