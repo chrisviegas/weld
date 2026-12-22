@@ -4,17 +4,12 @@ local M = {}
 local DEFAULT_PATH = vim.fn.expand("~/.local/state/omarchy/current/theme/colors.toml")
 local DEBOUNCE_MS = 80
 
+-- ~/.config/nvim/plugin/after/transparency.lua
 local TRANSPARENT_GROUPS = {
   "Normal",
   "NormalNC",
   "NormalFloat",
   "FloatBorder",
-  "FloatTitle",
-  "WeldPickerBorder",
-  "DiagnosticSignError",
-  "DiagnosticSignWarn",
-  "DiagnosticSignInfo",
-  "DiagnosticSignHint",
   "Pmenu",
   "Terminal",
   "EndOfBuffer",
@@ -23,6 +18,9 @@ local TRANSPARENT_GROUPS = {
   "SignColumn",
   "LineNr",
   "CursorLineNr",
+  "WhichKeyFloat",
+  "NeoTreeNormal",
+  "NeoTreeNormalNC",
 }
 
 local state = {
@@ -35,210 +33,17 @@ local state = {
   timer = nil,
 }
 
-local function build_highlights(p, d, is_light, transparent)
-  local bg = p.background
-  local fg = p.foreground
-  local accent = p.accent
-  local sel_bg = p.selection_background
-  local sel_fg = p.selection_foreground
-
-  local red = p.color1
-  local green = p.color2
-  local yellow = p.color3
-  local blue = p.color4
-  local magenta = p.color5
-  local cyan = p.color6
-  local muted = p.color8
-  local bright_red = p.color9
-  local bright_green = p.color10
-  local bright_yellow = p.color11
-  local bright_blue = p.color12
-  local bright_magenta = p.color13
-  local bright_cyan = p.color14
-
-  local bg_subtle = d.bg_subtle
-  local bg_surface = d.bg_surface
-  local bg_float = d.bg_float
-  local bg_accent = d.bg_accent
-  local border = d.border
-  local subtle = d.subtle
-  local comment_fg = d.comment_fg
-  local delimiter_fg = d.delimiter_fg
-  local bracket_fg = d.bracket_fg
-
-  local err_bg = d.err_bg
-  local warn_bg = d.warn_bg
-  local info_bg = d.info_bg
-  local hint_bg = d.hint_bg
-
-  local diff_add_bg = d.diff_add_bg
-  local diff_change_bg = d.diff_change_bg
-  local diff_delete_bg = d.diff_delete_bg
-  local diff_text_bg = d.diff_text_bg
-
-  local normal_bg = nil
-  local float_bg = nil
-  local folded_bg = nil
-  if not transparent then
-    normal_bg = bg
-    float_bg = bg_float
-    folded_bg = bg_subtle
-  end
-
-  local groups = {
-    -- Editor chrome
-    Normal = { fg = fg, bg = normal_bg },
-    NormalNC = { fg = fg, bg = normal_bg },
-    NormalFloat = { fg = fg, bg = float_bg },
-    FloatBorder = { fg = border, bg = float_bg },
-    FloatTitle = { fg = accent, bg = float_bg, bold = true },
-    CursorLine = { bg = bg_subtle },
-    CursorLineNr = { fg = accent, bg = normal_bg, bold = true },
-    LineNr = { fg = subtle, bg = normal_bg },
-    SignColumn = { fg = subtle, bg = normal_bg },
-    EndOfBuffer = { fg = subtle, bg = normal_bg },
-    Terminal = { fg = fg, bg = normal_bg },
-    ColorColumn = {
-      bg = d.color_column,
-      ctermbg = is_light and 252 or 237,
-    },
-    Visual = { fg = sel_fg, bg = sel_bg },
-    Search = { fg = bg, bg = yellow },
-    IncSearch = { fg = bg, bg = accent, bold = true },
-    CurSearch = { fg = bg, bg = bright_yellow, bold = true },
-    Pmenu = { fg = fg, bg = float_bg },
-    PmenuSel = { fg = fg, bg = bg_accent, bold = true },
-    PmenuSbar = { bg = bg_surface },
-    PmenuThumb = { bg = border },
-    StatusLine = { fg = fg, bg = bg_surface },
-    StatusLineNC = { fg = muted, bg = bg_subtle },
-    WinSeparator = { fg = border },
-    Folded = { fg = muted, bg = folded_bg },
-    FoldColumn = { fg = subtle, bg = normal_bg },
-    MatchParen = { fg = bright_yellow, bg = bg_accent, bold = true },
-    NonText = { fg = subtle },
-    SpecialKey = { fg = subtle },
-    Title = { fg = accent, bold = true },
-    Directory = { fg = blue, bold = true },
-    ErrorMsg = { fg = red, bold = true },
-    WarningMsg = { fg = yellow, bold = true },
-    MoreMsg = { fg = green, bold = true },
-    Question = { fg = cyan, bold = true },
-    ModeMsg = { fg = accent, bold = true },
-    ComplHint = { fg = muted, italic = true },
-    ComplHintMore = { fg = accent, italic = true },
-
-    -- Classic syntax
-    Comment = { fg = comment_fg, italic = true },
-    Constant = { fg = bright_yellow },
-    String = { fg = green },
-    Character = { fg = bright_green },
-    Number = { fg = yellow },
-    Boolean = { fg = yellow, bold = true },
-    Float = { fg = yellow },
-    Identifier = { fg = fg },
-    Function = { fg = blue },
-    Statement = { fg = magenta },
-    Conditional = { fg = magenta },
-    Repeat = { fg = magenta },
-    Label = { fg = magenta },
-    Operator = { fg = cyan },
-    Keyword = { fg = magenta },
-    Exception = { fg = red },
-    PreProc = { fg = cyan },
-    Include = { fg = magenta },
-    Define = { fg = magenta },
-    Macro = { fg = bright_cyan },
-    PreCondit = { fg = cyan },
-    Type = { fg = bright_blue },
-    StorageClass = { fg = magenta },
-    Structure = { fg = bright_blue },
-    Typedef = { fg = bright_blue },
-    Special = { fg = bright_cyan },
-    SpecialChar = { fg = bright_yellow },
-    Tag = { fg = red },
-    Delimiter = { fg = delimiter_fg },
-    SpecialComment = { fg = cyan, italic = true },
-    Debug = { fg = red },
-    Underlined = { fg = accent, underline = true },
-    Error = { fg = red, bold = true },
-    Todo = { fg = bg, bg = yellow, bold = true },
-
-    -- Tree-sitter groups
-    ["@comment"] = { link = "Comment" },
-    ["@keyword"] = { fg = magenta },
-    ["@function"] = { fg = blue },
-    ["@function.builtin"] = { fg = bright_cyan },
-    ["@method"] = { fg = blue },
-    ["@function.method"] = { fg = blue },
-    ["@type"] = { fg = bright_blue },
-    ["@type.builtin"] = { fg = cyan },
-    ["@variable"] = { fg = fg },
-    ["@variable.builtin"] = { fg = red },
-    ["@variable.parameter"] = { fg = bright_magenta },
-    ["@property"] = { fg = bright_blue },
-    ["@field"] = { fg = bright_blue },
-    ["@variable.member"] = { fg = bright_blue },
-    ["@string"] = { fg = green },
-    ["@string.escape"] = { fg = bright_yellow },
-    ["@number"] = { fg = yellow },
-    ["@boolean"] = { fg = yellow, bold = true },
-    ["@constant"] = { fg = bright_yellow },
-    ["@constant.builtin"] = { fg = bright_yellow, bold = true },
-    ["@operator"] = { fg = cyan },
-    ["@punctuation"] = { fg = delimiter_fg },
-    ["@punctuation.bracket"] = { fg = bracket_fg },
-    ["@punctuation.delimiter"] = { fg = delimiter_fg },
-    ["@punctuation.special"] = { fg = cyan },
-    ["@tag"] = { fg = red },
-    ["@tag.attribute"] = { fg = yellow },
-    ["@tag.delimiter"] = { fg = muted },
-    ["@markup.heading"] = { fg = accent, bold = true },
-    ["@markup.raw"] = { fg = green },
-    ["@markup.link"] = { fg = bright_blue, underline = true },
-    ["@markup.link.url"] = { fg = cyan, underline = true },
-    ["@diff.plus"] = { fg = green },
-    ["@diff.minus"] = { fg = red },
-    ["@diff.delta"] = { fg = blue },
-
-    -- Diagnostics & LSP
-    DiagnosticError = { fg = red },
-    DiagnosticWarn = { fg = yellow },
-    DiagnosticInfo = { fg = blue },
-    DiagnosticHint = { fg = cyan },
-    DiagnosticOk = { fg = green },
-    DiagnosticVirtualTextError = { fg = red, bg = err_bg },
-    DiagnosticVirtualTextWarn = { fg = yellow, bg = warn_bg },
-    DiagnosticVirtualTextInfo = { fg = blue, bg = info_bg },
-    DiagnosticVirtualTextHint = { fg = cyan, bg = hint_bg },
-    DiagnosticUnderlineError = { sp = red, undercurl = true },
-    DiagnosticUnderlineWarn = { sp = yellow, undercurl = true },
-    DiagnosticUnderlineInfo = { sp = blue, undercurl = true },
-    DiagnosticUnderlineHint = { sp = cyan, undercurl = true },
-    DiagnosticSignError = { fg = red, bg = normal_bg },
-    DiagnosticSignWarn = { fg = yellow, bg = normal_bg },
-    DiagnosticSignInfo = { fg = blue, bg = normal_bg },
-    DiagnosticSignHint = { fg = cyan, bg = normal_bg },
-    LspInlayHint = { fg = muted, bg = bg_subtle, italic = true },
-    LspSignatureActiveParameter = { fg = bright_yellow, bg = bg_accent, bold = true },
-
-    -- Picker
-    WeldPickerPrompt = { fg = accent, bold = true },
-    WeldPickerBorder = { fg = border, bg = float_bg },
-    WeldPickerMatch = { fg = bright_yellow, bold = true },
-    WeldPickerDir = { fg = muted },
-    WeldPickerLineNr = { fg = subtle },
-    WeldPickerPreviewLine = { bg = bg_accent },
-    WeldPickerSelection = { fg = fg, bg = bg_accent, bold = true },
-
-    -- Diff
-    DiffAdd = { bg = diff_add_bg },
-    DiffChange = { bg = diff_change_bg },
-    DiffDelete = { fg = bright_red, bg = diff_delete_bg },
-    DiffText = { bg = diff_text_bg, bold = true },
-  }
-
-  return groups
+local function build_highlights()
+  local aether = require("weld.theme.aether")
+  return vim.tbl_extend("error", aether.groups(aether.colors(vim.fs.dirname(state.path), state.palette)), {
+    WeldPickerPrompt = "Special",
+    WeldPickerBorder = "FloatBorder",
+    WeldPickerMatch = "Special",
+    WeldPickerDir = "NonText",
+    WeldPickerLineNr = "LineNr",
+    WeldPickerPreviewLine = "Visual",
+    WeldPickerSelection = "CursorLine",
+  })
 end
 
 local function close_handle(h)
@@ -358,11 +163,8 @@ function M.apply(opts)
   vim.o.background = is_light and "light" or "dark"
   vim.g.colors_name = "weld-omarchy"
 
-  local derived = vim.deepcopy(loaded.derived)
-  derived.color_column = is_light and "#d6d0ca" or "#3b3432"
-  local highlights = build_highlights(palette, derived, is_light, state.transparent)
-  for group, spec in pairs(highlights) do
-    vim.api.nvim_set_hl(0, group, spec)
+  for group, spec in pairs(build_highlights()) do
+    vim.api.nvim_set_hl(0, group, type(spec) == "string" and { link = spec } or spec)
   end
 
   for i = 0, 15 do

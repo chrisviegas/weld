@@ -58,7 +58,7 @@ end)
 
 -- 2. Omarchy Rust theme, transparency, statuscolumn & statusline
 check("theme_statusline_statuscolumn", function()
-  assert(vim.o.winborder == "rounded", "winborder should be rounded")
+  assert(vim.api.nvim_get_hl(0, { name = "Type", link = false }).bold, "aether syntax colors missing")
   assert(vim.g.colors_name == "weld-omarchy", "expected weld-omarchy colorscheme")
   local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
   assert(normal.bg == nil, "Normal should stay transparent")
