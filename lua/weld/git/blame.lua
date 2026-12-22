@@ -83,12 +83,17 @@ function M.run(repo, path, text, opts)
           commit.author, commit.author_mail = none.author, none.author_mail
           commit.committer, commit.committer_mail = none.committer, none.committer_mail
         end
+        entry.filename = value
         for i = 0, size - 1 do
-          entries[first + i] = vim.tbl_extend("force", commit, entry, {
-            orig_lnum = entry.orig_lnum + i,
-            final_lnum = first + i,
-            filename = value,
-          })
+          local line_entry = {} -- vim.tbl_extend for every line is most of the time in long files
+          for k, v in pairs(commit) do
+            line_entry[k] = v
+          end
+          for k, v in pairs(entry) do
+            line_entry[k] = v
+          end
+          line_entry.orig_lnum, line_entry.final_lnum = entry.orig_lnum + i, first + i
+          entries[first + i] = line_entry
         end
         entry = nil
       else
@@ -259,10 +264,12 @@ local function render(s, entries, buf, win)
     author_width = math.max(author_width, vim.fn.strdisplaywidth(e.author))
   end
   local lines, marks, heads, width, run_length = {}, {}, {}, 0, 0
+  local hls = {} -- by commit: a call to Neovim for every line is what takes time in long files
   for i, e in ipairs(entries) do
     local before, after = entries[i - 1], entries[i + 1]
     local more = after and after.sha == e.sha
-    local hl = hash_hl(e.sha)
+    hls[e.sha] = hls[e.sha] or hash_hl(e.sha)
+    local hl = hls[e.sha]
     if before and before.sha == e.sha then
       run_length = run_length + 1
       lines[i] = more and "│" or "┕"
@@ -302,11 +309,13 @@ local function draw_heat(buf, win, entries, ids)
     min_time, max_time = math.min(min_time, e.author_time), math.max(max_time, e.author_time)
   end
   max_time = ids.live and os.time() or max_time
+  local width, hls = api.nvim_win_get_width(win), {}
   for i, e in ipairs(entries) do
+    hls[e.author_time] = hls[e.author_time] or heat_hl(min_time, max_time, e.author_time)
     ids[i] = api.nvim_buf_set_extmark(buf, ns, i - 1, 0, {
       id = ids[i],
-      virt_text_win_col = api.nvim_win_get_width(win) - 1,
-      virt_text = { { "┃", heat_hl(min_time, max_time, e.author_time) } },
+      virt_text_win_col = width - 1,
+      virt_text = { { "┃", hls[e.author_time] } },
     })
   end
 end
