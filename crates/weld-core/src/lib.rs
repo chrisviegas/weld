@@ -10,6 +10,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use serde::{Deserialize, Serialize};
 
+pub mod complete;
 pub mod explorer;
 pub mod git;
 pub mod lint;
@@ -21,6 +22,7 @@ pub mod store;
 pub mod theme;
 pub mod visuals;
 
+pub use complete::{CompletionEntry, CompletionMatch, Frecency};
 pub use explorer::{DirEntryItem, GitStatusMap, git_status_tree, list_dir};
 pub use git::{TodoMatch, git_branch, scan_todos};
 pub use lint::{LintDiagnostic, LintRequest, LintResult, run_lint};
