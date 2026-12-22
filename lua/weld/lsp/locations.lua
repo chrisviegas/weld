@@ -61,11 +61,11 @@ local function pick(title, items)
     local chunks
     if item.name then
       local icon, hl = icons.lsp_kind(item.kind)
-      chunks = { { icon .. " ", hl }, { item.name .. "  " }, { file, "WeldPickerDir" }, { place, "WeldPickerLineNr" } }
+      chunks = { { icon .. " ", hl }, { item.name .. "  " }, { file, "SnacksPickerDir" }, { place, "LineNr" } }
     else
       local icon, hl = icons.file(file)
       local dir, base = file:match("^(.*/)([^/]*)$")
-      chunks = { { icon .. " ", hl }, { dir or "", "WeldPickerDir" }, { base or file }, { place, "WeldPickerLineNr" } }
+      chunks = { { icon .. " ", hl }, { dir or "", "SnacksPickerDir" }, { base or file }, { place, "LineNr" } }
       chunks[#chunks + 1] = { "  " .. vim.trim(item.text or "") }
     end
     local display, highlights = "", {}

@@ -123,14 +123,6 @@ function M.icon(name, cat, opts)
   return icons.file(name)
 end
 
-function M.set_hl(groups, opts)
-  for name, hl in pairs(groups) do
-    hl = type(hl) == "string" and { link = hl } or vim.deepcopy(hl)
-    hl.default = true
-    api.nvim_set_hl(0, (opts and opts.prefix or "") .. name, hl)
-  end
-end
-
 -- Leave visual mode and return what was selected.
 function M.visual()
   local mode = fn.mode()
@@ -168,7 +160,7 @@ function M.pick_win(main)
       row = math.max(0, math.floor((api.nvim_win_get_height(win) - 3) / 2)),
       col = math.max(0, math.floor((api.nvim_win_get_width(win) - 7) / 2)),
     })
-    vim.wo[overlay].winhighlight = "NormalFloat:WeldPickerPickWin" .. (win == main and "Current" or "")
+    vim.wo[overlay].winhighlight = "NormalFloat:SnacksPickerPickWin" .. (win == main and "Current" or "")
     overlays[c] = { win = win, overlay = overlay }
   end
   vim.cmd("redraw!")

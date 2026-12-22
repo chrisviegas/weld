@@ -1554,11 +1554,12 @@ local LAZYVIM_SPEC = {
 -- Setup -------------------------------------------------------------------------------------------
 
 local HIGHLIGHTS = {
-  WhichKey = "DiagnosticHint",
-  WhichKeyGroup = "Directory",
-  WhichKeyDesc = "Statement",
-  WhichKeySeparator = "WeldIconMuted",
-  WhichKeyValue = "WeldIconMuted",
+  WhichKey = "Function",
+  WhichKeyGroup = "Keyword",
+  WhichKeyDesc = "Identifier",
+  WhichKeySeparator = "Comment",
+  WhichKeyValue = "Comment",
+  WhichKeyIcon = "@markup.link",
   WhichKeyNormal = "NormalFloat",
   WhichKeyTitle = "FloatTitle",
   WhichKeyBorder = "FloatBorder",
@@ -1584,8 +1585,14 @@ local function load()
     parse({ item.lhs, mode = item.mode, [item.group and "group" or "desc"] = item.desc }, mappings)
   end
 
-  for name, link in pairs(HIGHLIGHTS) do
-    api.nvim_set_hl(0, name, { link = link, default = true })
+  require("weld.hl").set("", HIGHLIGHTS)
+  -- The icon colours of the first theme; another colorscheme brings back the links above, as in which-key.
+  for name in pairs(HIGHLIGHTS) do
+    local color = name:match("^WhichKeyIcon(.+)")
+    local mini = color and api.nvim_get_hl(0, { name = "MiniIcons" .. color })
+    if mini and (mini.link or mini.fg) and api.nvim_get_hl(0, { name = name }).default then
+      api.nvim_set_hl(0, name, { link = "MiniIcons" .. color })
+    end
   end
 
   local group = api.nvim_create_augroup("WeldWhichKey", { clear = true })

@@ -332,13 +332,14 @@ function M.select(command)
         text = text,
         match_offset = #prefix,
         display = prefix .. text,
-        highlights = current and { { 0, #"✔", "DiagnosticOk" } } or {},
+        highlights = current and { { 0, #"✔", "VenvSelectMarker" } } or {},
         data = venv,
       }
     end, arrange(found, dir))
     if session then
       return session:set_items(items)
     end
+    vim.api.nvim_set_hl(0, "VenvSelectMarker", { fg = "#00FF00" })
     session = require("weld.picker.ui").open({
       title = "Virtual environments",
       mode = "static",

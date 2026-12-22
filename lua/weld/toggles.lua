@@ -10,7 +10,7 @@ function Toggle:toggle()
   local state = not self.get()
   self.set(state)
   vim.notify(
-    (state and "Enabled " or "Disabled ") .. self.name,
+    (state and "Enabled" or "Disabled") .. " **" .. self.name .. "**",
     state and vim.log.levels.INFO or vim.log.levels.WARN,
     { title = self.name }
   )
@@ -138,7 +138,7 @@ function M.setup()
       return vim.o.background == "dark"
     end,
     set = function(state)
-      require("weld.theme").apply({ background = state and "dark" or "light" })
+      vim.o.background = state and "dark" or "light"
     end,
   }):map("<leader>ub")
 

@@ -30,40 +30,41 @@ local icons = {
   },
 }
 
-U.set_hl({
+require("weld.hl").set("SnacksGh", {
   Green = { fg = "#28a745" },
   Purple = { fg = "#6f42c1" },
   Gray = { fg = "#6a737d" },
   Red = { fg = "#d73a49" },
   Branch = "@markup.link",
-  IssueOpen = "WeldGhGreen",
-  IssueCompleted = "WeldGhPurple",
-  IssueOther = "WeldGhGray",
-  PrOpen = "WeldGhGreen",
-  PrClosed = "WeldGhRed",
-  PrMerged = "WeldGhPurple",
-  PrDraft = "WeldGhGray",
-  PrOther = "WeldGhGray",
+  IssueOpen = "SnacksGhGreen",
+  IssueCompleted = "SnacksGhPurple",
+  IssueOther = "SnacksGhGray",
+  PrOpen = "SnacksGhGreen",
+  PrClosed = "SnacksGhRed",
+  PrMerged = "SnacksGhPurple",
+  PrDraft = "SnacksGhGray",
   Label = "@property",
   Delim = "@punctuation.delimiter",
   UserBadge = "DiagnosticInfo",
   AuthorBadge = "DiagnosticWarn",
   ReactionBadge = "Special",
   StatBadge = "Special",
+  Stat = function()
+    return { fg = U.color("SignColumn") }
+  end,
   PrClean = "DiagnosticInfo",
   PrUnstable = "DiagnosticWarn",
   PrDirty = "DiagnosticError",
   PrBlocked = "DiagnosticError",
   CheckPending = "DiagnosticWarn",
-  CheckSuccess = "WeldGhGreen",
-  CheckFailure = "WeldGhRed",
-  CheckSkipped = "WeldGhGray",
-  ReviewApproved = "WeldGhGreen",
+  CheckSuccess = "SnacksGhGreen",
+  CheckFailure = "SnacksGhRed",
+  CheckSkipped = "SnacksGhStat",
+  ReviewApproved = "SnacksGhGreen",
   ReviewChangesRequested = "DiagnosticError",
   ReviewPending = "DiagnosticWarn",
-  ReviewCommented = "WeldGhGray",
-  ReviewDismissed = "WeldGhGray",
-}, { prefix = "WeldGh" })
+  ReviewCommented = {},
+})
 
 local common = "author,body,closedAt,createdAt,labels,number,reactionGroups,state,title,updatedAt,url"
 local list_fields = {
@@ -145,7 +146,7 @@ end
 
 local function status_icon(item)
   local status = icons[item.type][item.status] and item.status or "other"
-  return icons[item.type][status], "WeldGh" .. U.title(item.type) .. U.title(status)
+  return icons[item.type][status], "SnacksGh" .. U.title(item.type) .. U.title(status)
 end
 
 local function labels(item)
@@ -159,10 +160,10 @@ end
 
 function M.format(item, picker)
   local icon, icon_hl = status_icon(item)
-  local ret = { { U.align(icon, 2), icon_hl }, { " " }, { U.align(item.hash, 8), "WeldPickerDimmed" } }
+  local ret = { { U.align(icon, 2), icon_hl }, { " " }, { U.align(item.hash, 8), "SnacksPickerDimmed" } }
   H.extend(ret, F.commit_message(item, picker))
   if not item.data.author.is_bot then
-    vim.list_extend(ret, { { " " }, { "@" .. item.data.author.login, "WeldPickerGitAuthor" } })
+    vim.list_extend(ret, { { " " }, { "@" .. item.data.author.login, "SnacksPickerGitAuthor" } })
   end
   return vim.list_extend(ret, labels(item))
 end
@@ -187,7 +188,7 @@ local function checks(rollup)
   local ret, bar = {}, {}
   for _, status in ipairs({ "success", "failure", "pending", "skipped" }) do
     if stats[status] then
-      local hl = "WeldGhCheck" .. U.title(status)
+      local hl = "SnacksGhCheck" .. U.title(status)
       vim.list_extend(ret, H.badge(icons.checks[status] .. " " .. stats[status], hl))
       ret[#ret + 1] = { " " }
       bar[#bar + 1] = { icons.block:rep(stats[status]), hl }
@@ -199,9 +200,9 @@ end
 
 local function changes(data)
   local added, removed = data.additions or 0, data.deletions or 0
-  local ret = H.badge(icons.file .. data.changedFiles, "WeldGhStatBadge")
+  local ret = H.badge(icons.file .. data.changedFiles, "SnacksGhStatBadge")
   ret[#ret + 1] = { " " }
-  for _, stat in ipairs({ { "+", added, "WeldGhGreen" }, { "-", removed, "WeldGhRed" } }) do
+  for _, stat in ipairs({ { "+", added, "SnacksGhGreen" }, { "-", removed, "SnacksGhRed" } }) do
     if stat[2] > 0 then
       vim.list_extend(ret, { { stat[1] .. stat[2], stat[3] }, { " " } })
     end
@@ -210,9 +211,9 @@ local function changes(data)
     local unit = math.ceil((added + removed) / 5)
     local a, d = math.floor((0.5 + added) / unit), math.floor((0.5 + removed) / unit)
     vim.list_extend(ret, {
-      { icons.block:rep(a), "WeldGhGreen" },
-      { icons.block:rep(d), "WeldGhRed" },
-      { icons.block:rep(math.max(5 - a - d, 0)), "WeldGhGray" },
+      { icons.block:rep(a), "SnacksGhGreen" },
+      { icons.block:rep(d), "SnacksGhRed" },
+      { icons.block:rep(math.max(5 - a - d, 0)), "SnacksGhGray" },
     })
   end
   return ret
@@ -224,7 +225,7 @@ local function reactions(groups)
     local count = group.users and group.users.totalCount or 0
     if count > 0 then
       local name = group.content:lower()
-      vim.list_extend(ret, H.badge((icons.reactions[name] or name) .. " " .. count, "WeldGhReactionBadge"))
+      vim.list_extend(ret, H.badge((icons.reactions[name] or name) .. " " .. count, "SnacksGhReactionBadge"))
     end
   end
   return ret
@@ -246,20 +247,20 @@ local function properties(item)
   if data.baseRefName then
     vim.list_extend(status, {
       { " " },
-      { data.baseRefName, "WeldGhBranch" },
-      { " ← ", "WeldGhDelim" },
-      { data.headRefName, "WeldGhBranch" },
+      { data.baseRefName, "SnacksGhBranch" },
+      { " ← ", "SnacksGhDelim" },
+      { data.headRefName, "SnacksGhBranch" },
     })
   end
   local ret = {
     { "Status", status },
     { "Repo", { { icons.logo, "Special" }, { item.repo, "@markup.link" } } },
-    { "Author", H.badge(icons.user .. " " .. data.author.login, "WeldGhUserBadge") },
+    { "Author", H.badge(icons.user .. " " .. data.author.login, "SnacksGhUserBadge") },
   }
   for _, name in ipairs({ "created", "updated", "closed", "merged" }) do
     local time = timestamp(data[name .. "At"])
     if time then
-      ret[#ret + 1] = { U.title(name), { { U.reltime(time), "WeldPickerGitDate" } } }
+      ret[#ret + 1] = { U.title(name), { { U.reltime(time), "SnacksPickerGitDate" } } }
     end
   end
   vim.list_extend(ret, {
@@ -273,12 +274,12 @@ local function properties(item)
       local merge = (data.mergeStateStatus or ""):lower()
       merge = icons.merge_status[merge] and merge or "dirty"
       ret[#ret + 1] =
-        { "Merge Status", { { icons.merge_status[merge] .. " " .. U.title(merge), "WeldGhPr" .. U.title(merge) } } }
+        { "Merge Status", { { icons.merge_status[merge] .. " " .. U.title(merge), "SnacksGhPr" .. U.title(merge) } } }
     end
     local ok = data.mergeable == "MERGEABLE"
     vim.list_extend(ret, {
       { "Checks", checks(data.statusCheckRollup or {}) },
-      { "Mergeable", { { ok and icons.checkmark or icons.crossmark, ok and "WeldGhPrClean" or "WeldGhPrDirty" } } },
+      { "Mergeable", { { ok and icons.checkmark or icons.crossmark, ok and "SnacksGhPrClean" or "SnacksGhPrDirty" } } },
       { "Changes", changes(data) },
     })
   end
@@ -306,20 +307,20 @@ local function threads(item)
       local header = { { " * " } }
       if thread.state then
         local state = thread.state:lower()
-        H.extend(header, H.badge(icons.review[state] or icons.pr.open, "WeldGhReview" .. U.title(state):gsub(" ", "")))
+        H.extend(header, H.badge(icons.review[state] or icons.pr.open, "SnacksGhReview" .. U.title(state):gsub(" ", "")))
       end
       local login = thread.author and thread.author.login or "ghost"
-      H.extend(header, H.badge(icons.user .. " " .. login, "WeldGhUserBadge"))
+      H.extend(header, H.badge(icons.user .. " " .. login, "SnacksGhUserBadge"))
       if thread.state then
         local text = ({ changes_requested = "requested changes", commented = "reviewed" })[thread.state:lower()]
-        header[#header + 1] = { (text or thread.state:lower()) .. " ", "WeldGhLabel" }
+        header[#header + 1] = { (text or thread.state:lower()) .. " ", "SnacksGhLabel" }
       end
       local time = timestamp(at(thread))
       if time then
-        header[#header + 1] = { U.reltime(time) .. " ", "WeldPickerGitDate" }
+        header[#header + 1] = { U.reltime(time) .. " ", "SnacksPickerGitDate" }
       end
       if login == item.data.author.login then
-        H.extend(header, H.badge("Author", "WeldGhAuthorBadge"))
+        H.extend(header, H.badge("Author", "SnacksGhAuthorBadge"))
       end
       H.extend(header, reactions(thread.reactionGroups))
       ret[#ret + 1] = header
@@ -338,10 +339,10 @@ end
 
 local function render(buf, item)
   local lines = { F.commit_message(item, {}), {} }
-  vim.list_extend(lines[1], { { " " }, { item.hash, "WeldPickerDimmed" } })
+  vim.list_extend(lines[1], { { " " }, { item.hash, "SnacksPickerDimmed" } })
   for _, prop in ipairs(properties(item)) do
     if #prop[2] > 0 then
-      local line = { { prop[1], "WeldGhLabel" }, { ":", "WeldGhDelim" }, { " " } }
+      local line = { { prop[1], "SnacksGhLabel" }, { ":", "SnacksGhDelim" }, { " " } }
       lines[#lines + 1] = H.extend(line, prop[2])
     end
   end
@@ -427,7 +428,7 @@ local function checkboxes(title, entries, on_confirm)
       layout = { layout = { max_width = 50 } },
       format = function(it, picker)
         local added = it.item.added ~= picker.list:is_selected(it) -- what the confirm will do
-        return H.extend({ { added and "󰱒 " or "󰄱 ", "WeldPickerDelim" }, { " " } }, it.item.label)
+        return H.extend({ { added and "󰱒 " or "󰄱 ", "SnacksPickerDelim" }, { " " } }, it.item.label)
       end,
       confirm = function(picker)
         local selected = picker:selected({ fallback = true })

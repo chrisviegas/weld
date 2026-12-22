@@ -857,25 +857,21 @@ local function links(group)
     return { fg = api.nvim_get_hl(0, { name = name, link = false }).fg, bold = bold, default = true }
   end
   local hl = {
-    DiffviewPrimary = fg("Function", true), DiffviewFilePanelTitle = fg("Function", true),
-    DiffviewSecondary = fg("String"), DiffviewFilePanelCounter = fg("Identifier"), DiffviewDim1 = fg("Comment"),
-    DiffviewFilePanelPath = fg("Comment"), DiffviewFilePanelFileName = fg("Normal"),
-    DiffviewFilePanelInsertions = fg("diffAdded"), DiffviewFilePanelDeletions = fg("diffRemoved"),
+    DiffviewPrimary = fg("Function"), DiffviewSecondary = fg("String"), DiffviewDim1 = fg("Comment"),
+    DiffviewFilePanelTitle = fg("Label", true), DiffviewFilePanelCounter = fg("Identifier", true),
+    DiffviewFilePanelFileName = fg("Normal"),
   }
-  for name, from in pairs({
-    Added = "diffAdded", Untracked = "diffChanged", Modified = "diffChanged", Renamed = "diffChanged",
-    Copied = "diffChanged", TypeChange = "diffChanged", Unmerged = "DiagnosticWarn", Unknown = "diffRemoved",
-    Deleted = "diffRemoved", Broken = "diffRemoved",
-  }) do
-    hl["DiffviewStatus" .. name] = fg(from)
-  end
   for name, link in pairs({
     Normal = "Normal", NonText = "NonText", CursorLine = "CursorLine", WinSeparator = "WinSeparator",
     EndOfBuffer = "EndOfBuffer", StatusLine = "StatusLine", StatusLineNC = "StatusLineNC",
-    FilePanelRootPath = "DiffviewFilePanelTitle", FilePanelSelected = "Type", FilePanelConflicts = "DiagnosticSignWarn",
+    FilePanelRootPath = "DiffviewFilePanelTitle", FilePanelPath = "Comment", FilePanelSelected = "Type",
+    FilePanelInsertions = "diffAdded", FilePanelDeletions = "diffRemoved", FilePanelConflicts = "DiagnosticSignWarn",
     FolderName = "Directory", FolderSign = "PreProc", Hash = "Identifier", Reference = "Function",
-    ReflogSelector = "Special", StatusIgnored = "Comment", DiffAdd = "DiffAdd", DiffDelete = "DiffDelete",
-    DiffChange = "DiffChange", DiffText = "DiffText",
+    ReflogSelector = "Special", DiffAdd = "DiffAdd", DiffDelete = "DiffDelete", DiffChange = "DiffChange",
+    DiffText = "DiffText", StatusAdded = "diffAdded", StatusUntracked = "diffAdded", StatusModified = "diffChanged",
+    StatusRenamed = "diffChanged", StatusCopied = "diffChanged", StatusTypeChange = "diffChanged",
+    StatusUnmerged = "diffChanged", StatusUnknown = "diffRemoved", StatusDeleted = "diffRemoved",
+    StatusBroken = "diffRemoved", StatusIgnored = "Comment",
   }) do
     hl["Diffview" .. name] = { link = link, default = true }
   end

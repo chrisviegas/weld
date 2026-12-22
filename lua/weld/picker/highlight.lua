@@ -191,7 +191,7 @@ function M.rule()
     {
       col = 0,
       virt_text_win_col = 0,
-      virt_text = { { string.rep("-", math.max(vim.o.columns, 500)), "WeldPickerRule" } },
+      virt_text = { { string.rep("-", math.max(vim.o.columns, 500)), "SnacksPickerRule" } },
       priority = 100,
     },
   }
@@ -203,7 +203,7 @@ function M.matches(line, positions, offset)
     table.insert(line, {
       col = pos - 1 + offset,
       end_col = pos + offset,
-      hl_group = "WeldPickerMatch",
+      hl_group = "SnacksPickerMatch",
     })
   end
   return line
@@ -265,10 +265,10 @@ function M.markdown(line)
     ["^### .*"] = "@markup.heading.3.markdown",
     ["^#### .*"] = "@markup.heading.4.markdown",
     ["^##### .*"] = "@markup.heading.5.markdown",
-    ["`.-`"] = "WeldPickerCode",
+    ["`.-`"] = "SnacksPickerCode",
     ["^%s*[%-%*]"] = "@markup.list.markdown",
-    ["%*.-%*"] = "WeldPickerItalic",
-    ["%*%*.-%*%*"] = "WeldPickerBold",
+    ["%*.-%*"] = "SnacksPickerItalic",
+    ["%*%*.-%*%*"] = "SnacksPickerBold",
   })
 end
 
@@ -284,10 +284,10 @@ function M.winhl(prefix, links)
   local ret = {}
   local groups = {}
   for k, v in pairs(winhl) do
-    groups[v] = links[k] or (prefix == "WeldPicker" and k or ("WeldPicker" .. v))
+    groups[v] = links[k] or (prefix == "SnacksPicker" and k or ("SnacksPicker" .. v))
     ret[#ret + 1] = ("%s:%s%s"):format(k, prefix, v)
   end
-  U.set_hl(groups, { prefix = prefix, default = true })
+  require("weld.hl").set(prefix, groups)
   return table.concat(ret, ",")
 end
 
@@ -544,7 +544,7 @@ local function badge_hl(color)
     fg = yiq >= 128 and dark or light
   end
 
-  local hl_group = ("WeldBadge_%s_%s"):format(fg:sub(2), bg:sub(2))
+  local hl_group = ("SnacksBadge_%s_%s"):format(fg:sub(2), bg:sub(2))
   api.nvim_set_hl(0, hl_group, { fg = fg, bg = bg })
   api.nvim_set_hl(0, hl_group .. "Inv", { fg = bg })
   badge_cache[key] = { hl = hl_group, color = color }

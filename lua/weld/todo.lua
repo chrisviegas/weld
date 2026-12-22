@@ -358,7 +358,7 @@ function M.setup()
     end,
   })
   api.nvim_create_autocmd("WinScrolled", { group = group, callback = update })
-  api.nvim_create_autocmd("ColorScheme", { group = group, callback = setup_highlights })
+  api.nvim_create_autocmd("ColorScheme", { group = group, callback = vim.schedule_wrap(setup_highlights) })
   vim.tbl_map(attach, api.nvim_list_wins())
 
   local function map(lhs, rhs, desc)

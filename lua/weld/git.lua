@@ -929,32 +929,40 @@ local function mix(color, target)
 end
 
 local function highlights()
-  local function link(name, target)
-    api.nvim_set_hl(0, name, { link = target, default = true })
+  -- A link to the first candidate that has colours.
+  local function derive(name, ...)
+    local function is_set(group)
+      local hl = api.nvim_get_hl(0, { name = group, link = false })
+      return hl.fg or hl.bg or hl.reverse or hl.ctermfg or hl.ctermbg or hl.cterm and hl.cterm.reverse
+    end
+    if not is_set(name) then
+      api.nvim_set_hl(0, name, { link = vim.iter({ ... }):find(is_set) or (...), default = true })
+    end
   end
-  link("GitSignsAdd", "@diff.plus")
-  link("GitSignsChange", "@diff.delta")
-  link("GitSignsDelete", "@diff.minus")
-  link("GitSignsChangedelete", "GitSignsChange")
-  link("GitSignsTopdelete", "GitSignsDelete")
-  link("GitSignsUntracked", "GitSignsAdd")
+  derive("GitSignsAdd", "GitGutterAdd", "SignifySignAdd", "DiffAddedGutter", "Added", "DiffAdd")
+  derive("GitSignsChange", "GitGutterChange", "SignifySignChange", "DiffModifiedGutter", "Changed", "DiffChange")
+  derive("GitSignsDelete", "GitGutterDelete", "SignifySignDelete", "DiffRemovedGutter", "Removed", "DiffDelete")
+  derive("GitSignsChangedelete", "GitSignsChange")
+  derive("GitSignsTopdelete", "GitSignsDelete")
+  derive("GitSignsUntracked", "GitSignsAdd")
   for _, kind in pairs(HL) do
-    link("GitSigns" .. kind .. "Cul", "GitSigns" .. kind)
+    derive("GitSigns" .. kind .. "Cul", "GitSigns" .. kind)
     -- Staged signs are the same colour at half strength.
     local hl = api.nvim_get_hl(0, { name = "GitSigns" .. kind, link = false })
     local target = vim.o.background == "light" and 255 or 0
     api.nvim_set_hl(0, "GitSignsStaged" .. kind, { fg = hl.fg and mix(hl.fg, target), bg = hl.bg, default = true })
-    link("GitSignsStaged" .. kind .. "Cul", "GitSignsStaged" .. kind)
+    derive("GitSignsStaged" .. kind .. "Cul", "GitSignsStaged" .. kind)
   end
-  link("GitSignsAddPreview", "DiffAdd")
-  link("GitSignsDeletePreview", "DiffDelete")
-  link("GitSignsNoEOLPreview", "Constant")
-  link("GitSignsAddInline", "TermCursor")
-  link("GitSignsDeleteInline", "TermCursor")
-  link("GitSignsChangeInline", "TermCursor")
-  link("GitSignsDeleteVirtLn", "DiffDelete")
-  link("GitSignsDeleteVirtLnInLine", "GitSignsDeleteInline")
-  link("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
+  derive("GitSignsAddPreview", "GitGutterAddLine", "SignifyLineAdd", "DiffAdd")
+  derive("GitSignsDeletePreview", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
+  derive("GitSignsNoEOLPreview", "DiffNoEOL", "Constant")
+  derive("GitSignsAddInline", "TermCursor")
+  derive("GitSignsDeleteInline", "TermCursor")
+  derive("GitSignsChangeInline", "TermCursor")
+  derive("GitSignsDeleteLnInline", "GitSignsDeleteInline")
+  derive("GitSignsDeleteVirtLn", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")
+  derive("GitSignsDeleteVirtLnInLine", "GitSignsDeleteLnInline")
+  derive("GitSignsVirtLnum", "GitSignsDeleteVirtLn")
 end
 
 function M.setup()

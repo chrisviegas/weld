@@ -1324,6 +1324,9 @@ function Section:listen()
 end
 
 function Section:stop()
+  if not self.listening then
+    return
+  end
   self.listening = false
   pcall(api.nvim_del_augroup_by_name, self.augroup)
 end
@@ -2114,12 +2117,16 @@ end
 local LINKS = {
   Normal = "NormalFloat",
   NormalNC = "NormalFloat",
+  Text = "Normal",
   Preview = "Visual",
   Filename = "Directory",
   Basename = "TroubleFilename",
   IconDirectory = "Special",
   Source = "Comment",
+  Code = "Special",
   Pos = "LineNr",
+  Count = "TabLineSel",
+  Indent = "LineNr",
   IndentFoldClosed = "CursorLineNr",
   IndentFoldOpen = "TroubleIndent",
   IndentTop = "TroubleIndent",
@@ -2158,16 +2165,14 @@ local LINKS = {
 }
 
 local status_groups = {}
+local breadcrumbs
 
 local function setup_highlights()
   status_groups = {}
-  local p = require("weld.theme").palette()
-  local specs = {
-    Text = { fg = p.color8 },
-    Count = { fg = p.color13, bg = p.color8 },
-    Indent = { fg = p.color8 },
-    Code = { fg = p.color8 },
-  }
+  if breadcrumbs then
+    breadcrumbs.stale = true
+  end
+  local specs = {}
   for name, link in pairs(LINKS) do
     specs[name] = { link = link }
   end
@@ -2297,8 +2302,6 @@ function M.open_items(items)
   end, items)
   return M.open(has_text and "picker" or "picker_files")
 end
-
-local breadcrumbs
 
 --- Symbols around the cursor of the main window, as statusline text on `hl_group`'s background.
 function M.statusline(hl_group)

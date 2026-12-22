@@ -135,7 +135,7 @@ local FILETYPES = {
   Yellow = [[
 󰭁:8th 󰫮:abnf,aidl,antlr4,authzed,autohotkey 󰀵:applescript 󰪶:asciidoc 󰫯:b,bp 󱉟:bib 󰾡:bpftrace 󰹳:change 󰞸:corn 󰫰:cqlang
 󰝚:cue 󰒓:cvsrc,esmtprc,lftp,litestep,nanorc,ora,pamenv,screen,squid,wget 󰙲:cynpp 󰫱:dafny,debsources,djot,docbk
-󰙅:dirpager,neo-tree,neo-tree-popup :dotenv :eelixir 󱕫:eiffel :epuppet 󰫲:euphoria4 󰫳:faust,fusion :fennel
+󰙅:dirpager,neo-tree,neo-tree-popup,weld_explorer_popup :dotenv :eelixir 󱕫:eiffel :epuppet 󰫲:euphoria4 󰫳:faust,fusion :fennel
 :gdscript 󰊢:gitattributes 󰫴:groff,gsp 󰫵:haste,hylo 󰋘:hex 󰓎:hollywood 󰌝:htmlcheetah 󰫶:ishd 󰌞:javascript
 󱨎:jjdescription 󰘦:json,jsonc,jsonl 󰫷:jsonnet 󰫹:leex,lsl 󰪂:leo 󰫺:m4,moo 󰗚:man,manual :mininotify,mininotify-history
 󰫻:n1ql,ncf :nim 󱊈:nqc :openscad 󰍔:pandoc 󰌇:pem :postscr 󰜆:prescribe :prolog 󱘻:prql 󰫽:pyrex 󰌠:python 󰫿:racc,rcs
@@ -180,7 +180,7 @@ local LSP_KINDS = {
   Variable = "󰀫",
 }
 
-local DEFAULT = { "\u{f0214}", "WeldIconGrey" }
+local DEFAULT = { "\u{f0214}", "MiniIconsGrey" }
 local files, extensions, filetypes ---@type table<string, string[]>, table<string, string[]>, table<string, string[]>
 local matched = {} ---@type table<string, string[]|false> names only filetype detection knows
 
@@ -188,7 +188,7 @@ local function parse(source)
   local icons = {}
   for color, text in pairs(source) do
     for glyph, names in text:gmatch("([^%s:]+):(%S+)") do
-      local icon = color == "Same" and filetypes[glyph] or { glyph, "WeldIcon" .. color }
+      local icon = color == "Same" and filetypes[glyph] or { glyph, "MiniIcons" .. color }
       for name in names:gmatch("[^,]+") do
         icons[name] = icon
       end
@@ -200,30 +200,6 @@ end
 local function detect(filename)
   local ok, ft = pcall(vim.filetype.match, { filename = filename, contents = { "" } })
   return ok and ft and filetypes[ft]
-end
-
-function M.refresh_highlights()
-  local palette = require("weld.theme").palette() or {}
-  for name, link in pairs({
-    Azure = "Function",
-    Blue = "DiagnosticInfo",
-    Cyan = "DiagnosticHint",
-    Green = "DiagnosticOk",
-    Grey = "Normal",
-    Orange = "DiagnosticWarn",
-    Purple = "Constant",
-    Red = "DiagnosticError",
-    Yellow = "DiagnosticWarn",
-  }) do
-    api.nvim_set_hl(0, "WeldIcon" .. name, { link = link })
-  end
-  for name, color in pairs({ Accent = "accent", Magenta = "color5", BrightCyan = "color14", Muted = "color8" }) do
-    api.nvim_set_hl(0, "WeldIcon" .. name, palette[color] and { fg = palette[color] } or { link = "Normal" })
-  end
-end
-
-function M.dir(expanded)
-  return expanded and "" or "", "WeldIconBlue"
 end
 
 ---@param path? string
@@ -259,10 +235,16 @@ function M.lsp_kind(kind)
 end
 
 function M.setup()
-  M.refresh_highlights()
-  api.nvim_create_autocmd("ColorScheme", {
-    group = api.nvim_create_augroup("WeldIcons", { clear = true }),
-    callback = M.refresh_highlights,
+  require("weld.hl").set("MiniIcons", {
+    Azure = "Function",
+    Blue = "DiagnosticInfo",
+    Cyan = "DiagnosticHint",
+    Green = "DiagnosticOk",
+    Grey = {},
+    Orange = "DiagnosticWarn",
+    Purple = "Constant",
+    Red = "DiagnosticError",
+    Yellow = "DiagnosticWarn",
   })
 end
 

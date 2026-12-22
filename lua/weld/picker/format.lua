@@ -59,8 +59,8 @@ function M.filename(item, picker)
   end
   ret[#ret + 1] = { U.align(icon, picker.opts.formatters.file.icon_width), hl, virtual = true }
 
-  local base_hl = item.filename_hl or (item.dir and "WeldPickerDirectory" or "WeldPickerFile")
-  local dir_hl = "WeldPickerDir"
+  local base_hl = item.filename_hl or (item.dir and "SnacksPickerDirectory" or "SnacksPickerFile")
+  local dir_hl = "SnacksPickerDir"
 
   if picker.opts.formatters.file.filename_only then
     path = vim.fn.fnamemodify(item.file, ":t")
@@ -88,11 +88,11 @@ function M.filename(item, picker)
     }
   end
   if item.pos and item.pos[1] > 0 then
-    ret[#ret + 1] = { ":", "WeldPickerDelim" }
-    ret[#ret + 1] = { tostring(item.pos[1]), "WeldPickerRow" }
+    ret[#ret + 1] = { ":", "SnacksPickerDelim" }
+    ret[#ret + 1] = { tostring(item.pos[1]), "SnacksPickerRow" }
     if item.pos[2] > 0 then
-      ret[#ret + 1] = { ":", "WeldPickerDelim" }
-      ret[#ret + 1] = { tostring(item.pos[2]), "WeldPickerCol" }
+      ret[#ret + 1] = { ":", "SnacksPickerDelim" }
+      ret[#ret + 1] = { tostring(item.pos[2]), "SnacksPickerCol" }
     end
   end
   ret[#ret + 1] = { " " }
@@ -103,7 +103,7 @@ function M.file(item, picker)
   local ret = {}
 
   if item.label then
-    ret[#ret + 1] = { item.label, "WeldPickerLabel" }
+    ret[#ret + 1] = { item.label, "SnacksPickerLabel" }
     ret[#ret + 1] = { " ", virtual = true }
   end
 
@@ -122,7 +122,7 @@ function M.file(item, picker)
   vim.list_extend(ret, M.filename(item, picker))
 
   if item.comment then
-    table.insert(ret, { item.comment, "WeldPickerComment" })
+    table.insert(ret, { item.comment, "SnacksPickerComment" })
     table.insert(ret, { " " })
   end
 
@@ -144,26 +144,26 @@ function M.commit_message(item, picker)
   if not type then
     type, breaking, body = msg:match("^(%S+)(!?):%s*(.*)$")
   end
-  local msg_hl = "WeldPickerGitMsg"
+  local msg_hl = "SnacksPickerGitMsg"
   if type and body then
     local dimmed = vim.tbl_contains({ "chore", "bot", "build", "ci", "style", "test" }, type)
-    msg_hl = dimmed and "WeldPickerDimmed" or "WeldPickerGitMsg"
+    msg_hl = dimmed and "SnacksPickerDimmed" or "SnacksPickerGitMsg"
     ret[#ret + 1] =
-      { type, breaking ~= "" and "WeldPickerGitBreaking" or dimmed and "WeldPickerBold" or "WeldPickerGitType" }
+      { type, breaking ~= "" and "SnacksPickerGitBreaking" or dimmed and "SnacksPickerBold" or "SnacksPickerGitType" }
     if scope and scope ~= "" then
-      ret[#ret + 1] = { scope, "WeldPickerGitScope" }
+      ret[#ret + 1] = { scope, "SnacksPickerGitScope" }
     end
     if breaking ~= "" then
-      ret[#ret + 1] = { "!", "WeldPickerGitBreaking" }
+      ret[#ret + 1] = { "!", "SnacksPickerGitBreaking" }
     end
-    ret[#ret + 1] = { ":", "WeldPickerDelim" }
+    ret[#ret + 1] = { ":", "SnacksPickerDelim" }
     ret[#ret + 1] = { " " }
     msg = body
   end
   ret[#ret + 1] = { msg, msg_hl }
   H.markdown(ret)
   H.highlight(ret, {
-    ["#%d+"] = "WeldPickerGitIssue",
+    ["#%d+"] = "SnacksPickerGitIssue",
   })
   return ret
 end
@@ -171,20 +171,20 @@ end
 function M.git_log(item, picker)
   local a = U.align
   local ret = {}
-  ret[#ret + 1] = { picker.opts.icons.git.commit, "WeldPickerGitCommit" }
+  ret[#ret + 1] = { picker.opts.icons.git.commit, "SnacksPickerGitCommit" }
   local c = item.commit or item.branch or "HEAD"
-  ret[#ret + 1] = { a(c, 8, { truncate = true }), "WeldPickerGitCommit" }
+  ret[#ret + 1] = { a(c, 8, { truncate = true }), "SnacksPickerGitCommit" }
   ret[#ret + 1] = { " " }
 
   if item.date then
-    ret[#ret + 1] = { a(item.date, 16), "WeldPickerGitDate" }
+    ret[#ret + 1] = { a(item.date, 16), "SnacksPickerGitDate" }
   end
   ret[#ret + 1] = { " " }
 
   H.extend(ret, M.commit_message(item, picker))
 
   if item.author then
-    ret[#ret + 1] = { " <" .. item.author .. ">", "WeldPickerGitAuthor" }
+    ret[#ret + 1] = { " <" .. item.author .. ">", "SnacksPickerGitAuthor" }
   end
   return ret
 end
@@ -192,9 +192,9 @@ end
 function M.git_stash(item, picker)
   local a = U.align
   local ret = {}
-  ret[#ret + 1] = { a(item.stash, 10), "WeldPickerIdx" }
+  ret[#ret + 1] = { a(item.stash, 10), "SnacksPickerIdx" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(item.branch, 10, { truncate = true }), "WeldPickerGitBranch" }
+  ret[#ret + 1] = { a(item.branch, 10, { truncate = true }), "SnacksPickerGitBranch" }
   ret[#ret + 1] = { " " }
   H.extend(ret, M.git_log(item, picker))
   return ret
@@ -215,7 +215,7 @@ function M.tree(item, picker)
     table.insert(indent, 1, icon)
     node = node.parent
   end
-  ret[#ret + 1] = { table.concat(indent), "WeldPickerTree" }
+  ret[#ret + 1] = { table.concat(indent), "SnacksPickerTree" }
   return ret
 end
 
@@ -224,28 +224,28 @@ function M.undo(item, picker)
   local entry = item.item
   local a = U.align
   if item.current then
-    ret[#ret + 1] = { a("", 2), "WeldPickerUndoCurrent" }
+    ret[#ret + 1] = { a("", 2), "SnacksPickerUndoCurrent" }
   else
     ret[#ret + 1] = { a("", 2) }
   end
   vim.list_extend(ret, M.tree(item, picker))
   local w = api.nvim_strwidth(ret[#ret][1])
 
-  ret[#ret + 1] = { tostring(entry.seq), "WeldPickerIdx" }
+  ret[#ret + 1] = { tostring(entry.seq), "SnacksPickerIdx" }
   ret[#ret + 1] = { " " }
   ret[#ret + 1] = { a(" ", 8 - w - #tostring(entry.seq)) }
-  ret[#ret + 1] = { a(U.reltime(entry.time), 15), "WeldPickerTime" }
+  ret[#ret + 1] = { a(U.reltime(entry.time), 15), "SnacksPickerTime" }
   ret[#ret + 1] = { " " }
   local function num(v, prefix)
     v = v or 0
     return a((v and v > 0 and prefix .. v or ""), 4)
   end
-  ret[#ret + 1] = { num(item.added, "+"), "WeldPickerUndoAdded" }
+  ret[#ret + 1] = { num(item.added, "+"), "SnacksPickerUndoAdded" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { num(item.removed, "-"), "WeldPickerUndoRemoved" }
+  ret[#ret + 1] = { num(item.removed, "-"), "SnacksPickerUndoRemoved" }
   if entry.save then
     ret[#ret + 1] = { " " }
-    ret[#ret + 1] = { a(picker.opts.icons.undo.saved, 2), "WeldPickerUndoSaved" }
+    ret[#ret + 1] = { a(picker.opts.icons.undo.saved, 2), "SnacksPickerUndoSaved" }
   end
   return ret
 end
@@ -258,7 +258,7 @@ function M.lsp_symbol(item, picker)
   end
   local kind = item.lsp_kind or item.kind or "Unknown"
   kind = picker.opts.icons.kinds[kind] and kind or "Unknown"
-  local kind_hl = "WeldPickerIcon" .. kind
+  local kind_hl = "SnacksPickerIcon" .. kind
   ret[#ret + 1] = { picker.opts.icons.kinds[kind], kind_hl }
   ret[#ret + 1] = { " " }
   local name = vim.trim(item.name:gsub("\r?\n", " "))
@@ -279,7 +279,7 @@ function M.ui_select(opts)
     local ret = {}
     local idx = tostring(item.idx)
     idx = (" "):rep(#tostring(count) - #idx) .. idx
-    ret[#ret + 1] = { idx .. ".", "WeldPickerIdx" }
+    ret[#ret + 1] = { idx .. ".", "SnacksPickerIdx" }
     ret[#ret + 1] = { " " }
 
     if opts.kind == "codeaction" then
@@ -288,7 +288,7 @@ function M.ui_select(opts)
       ret[#ret + 1] = { action.title }
       if client then
         ret[#ret + 1] = { " " }
-        ret[#ret + 1] = { ("[%s]"):format(client.name), "WeldPickerSpecial" }
+        ret[#ret + 1] = { ("[%s]"):format(client.name), "SnacksPickerSpecial" }
       end
     elseif opts.format_item then
       local t = opts.format_item(item.item, true)
@@ -340,10 +340,10 @@ end
 
 function M.command(item)
   local ret = {}
-  ret[#ret + 1] = { item.cmd, "WeldPickerCmd" .. (item.cmd:find("^[a-z]") and "Builtin" or "") }
+  ret[#ret + 1] = { item.cmd, "SnacksPickerCmd" .. (item.cmd:find("^[a-z]") and "Builtin" or "") }
   if item.desc then
     ret[#ret + 1] = { " " }
-    ret[#ret + 1] = { item.desc, "WeldPickerDesc" }
+    ret[#ret + 1] = { item.desc, "SnacksPickerDesc" }
   end
   return ret
 end
@@ -361,12 +361,12 @@ function M.diagnostic(item, picker)
   ret[#ret + 1] = { " " }
 
   if diag.source then
-    ret[#ret + 1] = { diag.source, "WeldPickerDiagnosticSource" }
+    ret[#ret + 1] = { diag.source, "SnacksPickerDiagnosticSource" }
     ret[#ret + 1] = { " " }
   end
 
   if diag.code then
-    ret[#ret + 1] = { ("(%s)"):format(diag.code), "WeldPickerDiagnosticCode" }
+    ret[#ret + 1] = { ("(%s)"):format(diag.code), "SnacksPickerDiagnosticCode" }
     ret[#ret + 1] = { " " }
   end
   vim.list_extend(ret, M.filename(item, picker))
@@ -377,11 +377,11 @@ function M.autocmd(item)
   local ret = {}
   local au = item.item
   local a = U.align
-  ret[#ret + 1] = { a(au.event, 15), "WeldPickerAuEvent" }
+  ret[#ret + 1] = { a(au.event, 15), "SnacksPickerAuEvent" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(au.pattern, 10), "WeldPickerAuPattern" }
+  ret[#ret + 1] = { a(au.pattern, 10), "SnacksPickerAuPattern" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(tostring(au.group_name or ""), 15), "WeldPickerAuGroup" }
+  ret[#ret + 1] = { a(tostring(au.group_name or ""), 15), "SnacksPickerAuGroup" }
   ret[#ret + 1] = { " " }
   if au.command ~= "" then
     H.format(item, au.command, ret, { lang = "vim" })
@@ -400,11 +400,11 @@ end
 function M.man(item)
   local a = U.align
   local ret = {}
-  ret[#ret + 1] = { a(item.page, 20), "WeldPickerManPage" }
+  ret[#ret + 1] = { a(item.page, 20), "SnacksPickerManPage" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { ("(%s)"):format(item.section), "WeldPickerManSection" }
+  ret[#ret + 1] = { ("(%s)"):format(item.section), "SnacksPickerManSection" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { item.desc, "WeldPickerManDesc" }
+  ret[#ret + 1] = { item.desc, "SnacksPickerManDesc" }
   return ret
 end
 
@@ -415,21 +415,21 @@ function M.keymap(item, picker)
   local a = U.align
 
   local lhs = U.normkey(k.lhs)
-  ret[#ret + 1] = { k.mode, "WeldPickerKeymapMode" }
+  ret[#ret + 1] = { k.mode, "SnacksPickerKeymapMode" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(lhs, 15), "WeldPickerKeymapLhs" }
+  ret[#ret + 1] = { a(lhs, 15), "SnacksPickerKeymapLhs" }
   ret[#ret + 1] = { " " }
   local icon_nowait = picker.opts.icons.keymaps.nowait
 
   if k.nowait == 1 then
-    ret[#ret + 1] = { icon_nowait, "WeldPickerKeymapNowait" }
+    ret[#ret + 1] = { icon_nowait, "SnacksPickerKeymapNowait" }
   else
     ret[#ret + 1] = { (" "):rep(api.nvim_strwidth(icon_nowait)) }
   end
   ret[#ret + 1] = { " " }
 
   if k.buffer and k.buffer > 0 then
-    ret[#ret + 1] = { a("buf:" .. k.buffer, 6), "WeldPickerBufNr" }
+    ret[#ret + 1] = { a("buf:" .. k.buffer, 6), "SnacksPickerBufNr" }
   else
     ret[#ret + 1] = { a("", 6) }
   end
@@ -454,15 +454,15 @@ function M.keymap(item, picker)
     elseif rhs:lower():find("^<plug>") then
       ret[#ret + 1] = { "<Plug>", "NonText" }
       local plug = rhs:sub(7):gsub("^%(", ""):gsub("%)$", "")
-      ret[#ret + 1] = { "(", "WeldPickerDelim" }
+      ret[#ret + 1] = { "(", "SnacksPickerDelim" }
       H.format(item, plug, ret, { lang = "vim" })
-      ret[#ret + 1] = { ")", "WeldPickerDelim" }
+      ret[#ret + 1] = { ")", "SnacksPickerDelim" }
     elseif rhs:find("v:lua%.") then
       ret[#ret + 1] = { "v:lua", "NonText" }
-      ret[#ret + 1] = { ".", "WeldPickerDelim" }
+      ret[#ret + 1] = { ".", "SnacksPickerDelim" }
       H.format(item, rhs:sub(7), ret, { lang = "lua" })
     else
-      ret[#ret + 1] = { k.rhs, "WeldPickerKeymapRhs" }
+      ret[#ret + 1] = { k.rhs, "SnacksPickerKeymapRhs" }
     end
   else
     ret[#ret + 1] = { "callback", "Function" }
@@ -496,15 +496,15 @@ function M.git_status(item, picker)
   local a = U.align
   local s = vim.trim(status):sub(1, 1)
   local hls = {
-    ["A"] = "WeldPickerGitStatusAdded",
-    ["M"] = "WeldPickerGitStatusModified",
-    ["D"] = "WeldPickerGitStatusDeleted",
-    ["R"] = "WeldPickerGitStatusRenamed",
-    ["C"] = "WeldPickerGitStatusCopied",
-    ["?"] = "WeldPickerGitStatusUntracked",
+    ["A"] = "SnacksPickerGitStatusAdded",
+    ["M"] = "SnacksPickerGitStatusModified",
+    ["D"] = "SnacksPickerGitStatusDeleted",
+    ["R"] = "SnacksPickerGitStatusRenamed",
+    ["C"] = "SnacksPickerGitStatusCopied",
+    ["?"] = "SnacksPickerGitStatusUntracked",
   }
-  local hl = hls[s] or "WeldPickerGitStatus"
-  hl = status:sub(1, 1) == "M" and "WeldPickerGitStatusStaged" or hl
+  local hl = hls[s] or "SnacksPickerGitStatus"
+  hl = status:sub(1, 1) == "M" and "SnacksPickerGitStatusStaged" or hl
   ret[#ret + 1] = { a(status, 2, { align = "right" }), hl }
   ret[#ret + 1] = { " " }
   if item.rename then
@@ -514,7 +514,7 @@ function M.git_status(item, picker)
     vim.list_extend(ret, M.filename(item, picker))
     item.file = file
     item._path = nil
-    ret[#ret + 1] = { "-> ", "WeldPickerDelim" }
+    ret[#ret + 1] = { "-> ", "SnacksPickerDelim" }
     ret[#ret + 1] = { " " }
   end
   vim.list_extend(ret, M.filename(item, picker))
@@ -525,13 +525,13 @@ function M.file_git_status(item, picker)
   local ret = {}
   local status = require("weld.picker.source.git").git_status(item.status)
 
-  local hl = "WeldPickerGitStatus"
+  local hl = "SnacksPickerGitStatus"
   if status.unmerged then
-    hl = "WeldPickerGitStatusUnmerged"
+    hl = "SnacksPickerGitStatusUnmerged"
   elseif status.staged then
-    hl = "WeldPickerGitStatusStaged"
+    hl = "SnacksPickerGitStatusStaged"
   else
-    hl = "WeldPickerGitStatus" .. status.status:sub(1, 1):upper() .. status.status:sub(2)
+    hl = "SnacksPickerGitStatus" .. status.status:sub(1, 1):upper() .. status.status:sub(2)
   end
 
   item.filename_hl = hl
@@ -552,9 +552,9 @@ end
 function M.register(item)
   local ret = {}
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { "[", "WeldPickerDelim" }
-  ret[#ret + 1] = { item.reg, "WeldPickerRegister" }
-  ret[#ret + 1] = { "]", "WeldPickerDelim" }
+  ret[#ret + 1] = { "[", "SnacksPickerDelim" }
+  ret[#ret + 1] = { item.reg, "SnacksPickerRegister" }
+  ret[#ret + 1] = { "]", "SnacksPickerDelim" }
   ret[#ret + 1] = { " " }
   ret[#ret + 1] = { item.value }
   return ret
@@ -562,9 +562,9 @@ end
 
 function M.buffer(item, picker)
   local ret = {}
-  ret[#ret + 1] = { U.align(tostring(item.buf), 3), "WeldPickerBufNr" }
+  ret[#ret + 1] = { U.align(tostring(item.buf), 3), "SnacksPickerBufNr" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { U.align(item.flags, 2, { align = "right" }), "WeldPickerBufFlags" }
+  ret[#ret + 1] = { U.align(item.flags, 2, { align = "right" }), "SnacksPickerBufFlags" }
   ret[#ret + 1] = { " " }
 
   vim.list_extend(ret, M.filename(item, picker))
@@ -572,18 +572,18 @@ function M.buffer(item, picker)
   if item.buftype ~= "" then
     ret[#ret + 1] = { " " }
     vim.list_extend(ret, {
-      { "[", "WeldPickerDelim" },
-      { item.buftype, "WeldPickerBufType" },
-      { "]", "WeldPickerDelim" },
+      { "[", "SnacksPickerDelim" },
+      { item.buftype, "SnacksPickerBufType" },
+      { "]", "SnacksPickerDelim" },
     })
   end
 
   if item.name == "" and item.filetype ~= "" then
     ret[#ret + 1] = { " " }
     vim.list_extend(ret, {
-      { "[", "WeldPickerDelim" },
-      { item.filetype, "WeldPickerFileType" },
-      { "]", "WeldPickerDelim" },
+      { "[", "SnacksPickerDelim" },
+      { item.filetype, "SnacksPickerFileType" },
+      { "]", "SnacksPickerDelim" },
     })
   end
 
@@ -597,9 +597,9 @@ function M.selected(item, picker)
   local width = math.max(api.nvim_strwidth(selected), api.nvim_strwidth(unselected))
   local ret = {}
   if picker.list:is_selected(item) then
-    ret[#ret + 1] = { a(selected, width), "WeldPickerSelected", virtual = true }
+    ret[#ret + 1] = { a(selected, width), "SnacksPickerSelected", virtual = true }
   else
-    ret[#ret + 1] = { a(unselected, width), "WeldPickerUnselected", virtual = true }
+    ret[#ret + 1] = { a(unselected, width), "SnacksPickerUnselected", virtual = true }
   end
   return ret
 end
@@ -609,13 +609,13 @@ function M.icon(item, picker)
   local ret = {}
 
   local icon_width = api.nvim_strwidth(item.icon)
-  ret[#ret + 1] = { a(item.icon, icon_width > 3 and 15 or 3), "WeldPickerIcon" }
+  ret[#ret + 1] = { a(item.icon, icon_width > 3 and 15 or 3), "SnacksPickerIcon" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(item.source, 10), "WeldPickerIconSource" }
+  ret[#ret + 1] = { a(item.source, 10), "SnacksPickerIconSource" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(item.name, 30), "WeldPickerIconName" }
+  ret[#ret + 1] = { a(item.name, 30), "SnacksPickerIconName" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(item.category, 8), "WeldPickerIconCategory" }
+  ret[#ret + 1] = { a(item.category, 8), "SnacksPickerIconCategory" }
   return ret
 end
 
@@ -623,15 +623,15 @@ function M.notification(item, picker)
   local a = U.align
   local ret = {}
   local notif = item.item
-  ret[#ret + 1] = { a(os.date("%R", notif.time), 5), "WeldPickerTime" }
+  ret[#ret + 1] = { a(os.date("%R", notif.time), 5), "SnacksPickerTime" }
   ret[#ret + 1] = { " " }
   if item.severity then
     vim.list_extend(ret, M.severity(item, picker))
   end
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { a(notif.title or "", 15), "Title" }
+  ret[#ret + 1] = { a(notif.title or "", 15), "SnacksNotifierHistoryTitle" }
   ret[#ret + 1] = { " " }
-  ret[#ret + 1] = { notif.msg, "WeldPickerNotificationMessage" }
+  ret[#ret + 1] = { notif.msg, "SnacksPickerNotificationMessage" }
   H.markdown(ret)
   return ret
 end
