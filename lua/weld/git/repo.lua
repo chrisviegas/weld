@@ -148,6 +148,11 @@ function M.get_open(gitdir)
   return repo
 end
 
+function Repo:ref()
+  self.refs = self.refs + 1
+  return self
+end
+
 function Repo:unref()
   self.refs = self.refs - 1
   if self.refs == 0 then
@@ -243,7 +248,9 @@ end
 
 --- Run git here. Returns stdout, an error message when it failed, and the exit code.
 function Repo:git(args, stdin)
-  local r = M.system(vim.list_extend({ "git", "-C", self.toplevel }, args), { stdin = stdin })
+  -- Without optional locks a read never writes the index, which would look like a change.
+  local cmd = { "git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=false", "-C", self.toplevel }
+  local r = M.system(vim.list_extend(cmd, args), { stdin = stdin })
   local err = r.code ~= 0 and (vim.trim(r.stderr) ~= "" and vim.trim(r.stderr) or "git " .. args[1] .. " failed") or nil
   return r.stdout, err, r.code
 end

@@ -17,7 +17,7 @@ local function log(p, flags, title)
       return not a:match("^%-%-max%-count=")
     end, args)
     table.insert(list, 1, "--max-count=" .. (shown or 0) + page)
-    return git.log(list, internal.graph, files)
+    return git.log(list, internal.graph, files, true)
   end, { header = title, files = files, graph = internal.graph, decorate = internal.decorate })
 end
 

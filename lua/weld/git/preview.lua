@@ -13,7 +13,7 @@ local inline -- {buf, win} of the inline preview
 -- Captured lines are {text = string, marks = {{start_col, end_col, hl, priority}}} ------------
 
 --- Lines first..first+count-1 of a source text with tree-sitter highlights.
-local function capture(source, first, count, ft)
+function M.capture(source, first, count, ft)
   local lines = {}
   for i = 1, count do
     lines[i] = { text = source[first + i - 1] or "", marks = {} }
@@ -166,13 +166,37 @@ end
 
 local INLINE = { add = "GitSignsAddInline", change = "GitSignsChangeInline", delete = "GitSignsDeleteInline" }
 
+--- Colour what changed within a line for this redraw.
+function M.word_diff_line(s, ns, row)
+  local hunk = s and s.hunks and Hunks.find(row + 1, s.hunks)
+  local text = api.nvim_buf_get_lines(s.buf, row, row + 1, false)[1]
+  if not hunk or not text or vim.fn.foldclosed(row + 1) ~= -1 then
+    return
+  end
+  hunk.words = hunk.words or select(2, Hunks.word_diff(hunk.removed.lines, hunk.added.lines))
+  for _, r in ipairs(hunk.words) do
+    if r[1] == row + 2 - hunk.added.start then
+      local kind = r[2]:gsub("^%l", string.upper)
+      local hl, opts = "GitSigns" .. kind .. "LnInline", { ephemeral = true, priority = 1000 }
+      -- Deletions are shown on the column they were at.
+      local last = math.max(r[4], r[3] + 1)
+      if last > #text and last == r[3] + 1 then
+        opts.virt_text, opts.virt_text_pos = { { " ", hl } }, "overlay"
+      else
+        opts.end_col, opts.hl_group = last, hl
+      end
+      pcall(api.nvim_buf_set_extmark, s.buf, ns, row, r[3], opts)
+    end
+  end
+end
+
 --- Popup lines ("-old", "+new") of a hunk, with syntax and word diff.
 --- @param old string[] text the hunk removes from
 --- @param new string[] text it adds to
 --- @param added_start? integer line in `new` when it is not hunk.added.start
 function M.hunk_lines(hunk, old, new, ft, added_start)
-  local removed = capture(old, hunk.removed.start, hunk.removed.count, ft)
-  local added = capture(new, added_start or hunk.added.start, hunk.added.count, ft)
+  local removed = M.capture(old, hunk.removed.start, hunk.removed.count, ft)
+  local added = M.capture(new, added_start or hunk.added.start, hunk.added.count, ft)
   local function texts(lines)
     return vim.tbl_map(function(l)
       return l.text
@@ -242,20 +266,89 @@ function M.clear_inline()
   end
 end
 
---- The statuscolumn of `lnum`, recoloured, as the prefix of a removed line.
-local function prefix_chunks(win, lnum)
+local function number_chunk(win, lnum, width, absolute)
+  local cursor = api.nvim_win_get_cursor(win)[1]
+  local relative = not absolute and vim.wo[win].relativenumber
+  local current = relative and lnum == cursor
+  local hl = "LineNr"
+  if relative and not current then
+    hl = lnum < cursor and "LineNrAbove" or "LineNrBelow"
+  end
+  local shown = relative and not (current and vim.wo[win].number) and math.abs(cursor - lnum) or lnum
+  local fmt = (current and vim.wo[win].number and "%-" or "%") .. math.max(width - 1, 1) .. "d"
+  return { fmt:format(shown) .. " ", { hl, "GitSignsVirtLnum" } }
+end
+
+--- What the columns left of the text show for `lnum`, as the prefix of a removed line.
+--- `absolute` leaves out what depends on the cursor and the buffer, for lines of another text.
+local function prefix_chunks(win, lnum, absolute)
   local width = vim.fn.getwininfo(win)[1].textoff
+  if width == 0 then
+    return {}
+  end
   local fmt = vim.wo[win].statuscolumn
-  local ok, data = false, nil
-  if fmt ~= "" then
-    ok, data = pcall(api.nvim_eval_statusline, fmt, { winid = win, use_statuscol_lnum = lnum, maxwidth = width })
+  if fmt ~= "" and not absolute then
+    local ok, data = pcall(api.nvim_eval_statusline, fmt, {
+      winid = win, use_statuscol_lnum = lnum, maxwidth = width, highlights = true,
+    })
+    if ok then
+      local text, chunks = data.str .. (" "):rep(width - data.width), {}
+      for i, hl in ipairs(data.highlights) do
+        local groups = vim.list_extend(vim.list_slice(hl.groups or { hl.group }), { "GitSignsVirtLnum" })
+        chunks[i] = { text:sub(hl.start + 1, data.highlights[i + 1] and data.highlights[i + 1].start or #text), groups }
+      end
+      return chunks
+    end
   end
-  if not ok then
-    local number = vim.wo[win].number or vim.wo[win].relativenumber
-    data = { str = number and ("%" .. math.max(width - 1, 1) .. "d "):format(lnum) or "" }
-    data.width = #data.str
+  local number = vim.wo[win].number or vim.wo[win].relativenumber
+  local digits = #tostring(api.nvim_buf_line_count(api.nvim_win_get_buf(win)))
+  local number_width = number and math.min(width, math.max(vim.wo[win].numberwidth - 1, digits) + 1) or 0
+  local chunks = { { (" "):rep(width - number_width), { "Normal", "GitSignsVirtLnum" } } }
+  if number_width > 0 then
+    chunks[2] = number_chunk(win, lnum, number_width, absolute)
   end
-  return { data.str .. (" "):rep(width - data.width), "GitSignsVirtLnum" }
+  return chunks
+end
+
+--- Capture the lines a hunk removes from `old`, coloured like removed lines, with a word diff
+--- against the `added` lines when given.
+function M.removed_lines(hunk, old, added, ft)
+  local lines = M.capture(old, hunk.removed.start, hunk.removed.count, ft)
+  local texts = {}
+  for i, line in ipairs(lines) do
+    texts[i] = line.text
+    -- Pad so that the background reaches the end of the window.
+    line.text = line.text .. (" "):rep(math.max(0, 300 - #line.text))
+    table.insert(line.marks, { 0, #line.text, "GitSignsDeleteVirtLn", 1000 })
+  end
+  local rems, adds = Hunks.word_diff(texts, added or {})
+  for _, r in ipairs(rems) do
+    table.insert(lines[r[1]].marks, { r[3], r[4], "GitSignsDeleteVirtLnInLine", 1001 })
+  end
+  return lines, adds
+end
+
+--- Virtual lines for win of what removed_lines captured.
+function M.removed_virt_lines(win, hunk, lines, absolute)
+  local ret = {}
+  for i, line in ipairs(lines) do
+    ret[i] = vim.list_extend(prefix_chunks(win, hunk.removed.start + i - 1, absolute), to_chunks(line))
+  end
+  return ret
+end
+
+--- Colour the added lines of a hunk; `adds` are the regions of its word diff.
+function M.highlight_added(buf, ns, start, count, adds)
+  for i = 0, count - 1 do
+    api.nvim_buf_set_extmark(buf, ns, start - 1 + i, 0, {
+      end_row = start + i, hl_group = "GitSignsAddPreview", hl_eol = true, priority = 1000, strict = false,
+    })
+  end
+  for _, r in ipairs(adds) do
+    api.nvim_buf_set_extmark(buf, ns, start - 2 + r[1], r[3], {
+      end_col = r[4], hl_group = INLINE[r[2]], priority = 1001, strict = false,
+    })
+  end
 end
 
 --- Show the hunk under the cursor in place: added lines coloured, removed lines as virtual lines.
@@ -275,42 +368,12 @@ function M.inline(s)
   api.nvim__ns_set(ns_inline, { wins = { win } })
   local start = hunk.added.start + shift
   local added = git.to_buffer(s, hunk.added.lines, hunk.added.no_nl_at_eof)
-  local removed = capture(
-    git.to_buffer(s, old, old[#old] ~= ""),
-    hunk.removed.start,
-    hunk.removed.count,
-    vim.bo[s.buf].filetype
-  )
-  local rems, adds = Hunks.word_diff(
-    vim.tbl_map(function(l)
-      return l.text
-    end, removed),
-    added
-  )
-  for i = 0, hunk.added.count - 1 do
-    api.nvim_buf_set_extmark(s.buf, ns_inline, start - 1 + i, 0, {
-      end_row = start + i, hl_group = "GitSignsAddPreview", hl_eol = true, priority = 1000, strict = false,
-    })
-  end
-  for _, r in ipairs(adds) do
-    api.nvim_buf_set_extmark(s.buf, ns_inline, start - 2 + r[1], r[3], {
-      end_col = r[4], hl_group = INLINE[r[2]], priority = 1001, strict = false,
-    })
-  end
+  local removed, adds = M.removed_lines(hunk, git.to_buffer(s, old, old[#old] ~= ""), added, vim.bo[s.buf].filetype)
+  M.highlight_added(s.buf, ns_inline, start, hunk.added.count, adds)
   if hunk.removed.count > 0 then
-    for _, r in ipairs(rems) do
-      table.insert(removed[r[1]].marks, { r[3], r[4], "GitSignsDeleteVirtLnInLine", 1001 })
-    end
-    local virt_lines = {}
-    for i, line in ipairs(removed) do
-      -- Pad so that the background reaches the end of the window.
-      line.text = line.text .. (" "):rep(math.max(0, 300 - #line.text))
-      table.insert(line.marks, { 0, #line.text, "GitSignsDeleteVirtLn", 1000 })
-      virt_lines[i] = to_chunks(line)
-      table.insert(virt_lines[i], 1, prefix_chunks(win, hunk.removed.start + i - 1))
-    end
+    local virt_lines = M.removed_virt_lines(win, hunk, removed)
     local top = start == 0 and hunk.type == "delete"
-    api.nvim_buf_set_extmark(s.buf, ns_inline, top and 0 or start - 1, 0, {
+    api.nvim_buf_set_extmark(s.buf, ns_inline, top and 0 or start - 1, -1, {
       virt_lines = virt_lines,
       virt_lines_above = hunk.type ~= "delete" or top,
       virt_lines_leftcol = true,

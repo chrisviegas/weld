@@ -87,7 +87,7 @@ end
 local function extend(p)
   local what = changes(p, "Nothing is staged. Commit all uncommitted changes?")
   if what == "all" then
-    git.try({ "add", "--update" })
+    git.try({ "add", "-u" })
   end
   if what and may_modify() then
     commit(p, { "--no-edit", "--amend" })
@@ -103,7 +103,7 @@ local function absorb(p)
   if not what then
     return
   elseif what == "all" then
-    git.try({ "add", "--update" })
+    git.try({ "add", "-u" })
   end
   local first = git.state.branch and git.query({ "reflog", "show", "--no-abbrev", git.state.branch })
   local base = p.env.commit

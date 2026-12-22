@@ -137,7 +137,7 @@ end
 
 --- Rebase and tell how it went.
 function M.rebase(args, data, success)
-  local r = git.run(git.merge({ "rebase" }, args), { env = require("weld.neogit.editor").env(), pty = true })
+  local r = git.run(git.merge({ "rebase" }, args), { env = require("weld.neogit.editor").env(), pty = true, long = true })
   local aborted = table.concat(r.stdout, "\n"):find("problem with the editor", 1, true)
   if r.ok then
     git.info(success)
@@ -161,10 +161,8 @@ function M.rebase_instantly(commit, args, todo)
   local r = git.run(git.merge({ "rebase", "--interactive", "--autostash", "--autosquash" }, args, { base }), {
     env = { GIT_SEQUENCE_EDITOR = todo and "sed -i -E " .. vim.fn.shellescape(todo) or ":", GIT_EDITOR = ":" },
     pty = true,
+    long = not todo,
   })
-  if not r.ok then
-    git.error("Rebasing failed. Resolve conflicts before continuing")
-  end
   git.event("Rebase", { commit = commit, status = r.ok and "ok" or "failed" })
   return r.ok
 end

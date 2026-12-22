@@ -8,16 +8,22 @@ local worktree = require("weld.neogit.popups.worktree_actions")
 
 local function switch_to(args, name)
   git.event("PreBranchCheckout", { branch_name = name })
-  local ok = git.try(git.merge({ "checkout" }, args, { name }))
+  local ok, r = git.try(git.merge({ "checkout" }, args, { name }))
   if ok then
     git.event("BranchCheckout", { branch_name = name })
   end
-  return ok
+  return ok, r
 end
 
 local function checkout(p, name)
-  if name and switch_to(p:arguments(), name) then
+  if not name then
+    return
+  end
+  local ok, r = switch_to(p:arguments(), name)
+  if ok then
     git.info("Checked out branch " .. name)
+  else
+    git.error(table.concat(r.stderr, "\n"))
   end
 end
 
@@ -90,7 +96,10 @@ local function checkout_local(p)
     return
   elseif vim.tbl_contains(remotes, target) then
     git.event("PreBranchCheckout", { branch_name = target })
-    if git.try(git.merge({ "checkout", "--track" }, p:arguments(), { target })) then
+    local ok, r = git.try(git.merge({ "checkout", "--track" }, p:arguments(), { target }))
+    if not ok then
+      git.error(table.concat(r.stderr, "\n"))
+    else
       git.info("Created local branch " .. target .. " tracking remote")
       git.event("BranchCheckout", { branch_name = target })
     end
@@ -134,7 +143,7 @@ function M.reset(commits)
     { common.upstream_ref() },
     git.branches(),
     git.tags(),
-    (git.query({ "reflog", "show", "--format=%h", "stash" })),
+    (git.query({ "reflog", "show", "--format=%h", "stash" }, { visible = true })),
     git.heads()
   ))
   local to = ask.pick(options, { prompt = ("reset %s to"):format(current) })
@@ -167,7 +176,7 @@ local function delete(p)
     if not ask.permit(("Delete remote branch '%s'?"):format(target)) then
       return
     end
-    done = git.try({ "push", "--delete", remote, name }, { pty = true })
+    done = git.try({ "push", "--delete", remote, name }, { pty = true, silent = true })
     shown = "remote branch '" .. target
   elseif name == git.state.branch then
     local upstream = common.upstream_ref()

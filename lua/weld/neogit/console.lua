@@ -8,7 +8,7 @@ local paused = 0 -- while an editor or prompt is open, no console pops up
 local live = setmetatable({}, { __mode = "k" })
 
 function M.new(cmd)
-  return setmetatable({ text = { "> " .. cmd .. "\r\n" } }, M)
+  return setmetatable({ text = { "> " .. cmd .. "\r\n\r\n" } }, M)
 end
 
 function M:write(data)
@@ -24,10 +24,18 @@ function M:show()
   end
   self.buf = api.nvim_create_buf(false, true)
   vim.bo[self.buf].bufhidden = "wipe"
+  pcall(api.nvim_buf_set_name, self.buf, "NeogitConsole") -- taken when two commands show theirs
   vim.bo[self.buf].filetype = "NeogitConsole"
+  vim.bo[self.buf].readonly = true
   self.win = require("weld.neogit.ui").window(self.buf, "floating_console")
   self.chan = api.nvim_open_term(self.buf, {})
   api.nvim_chan_send(self.chan, table.concat(self.text))
+  vim.schedule(function()
+    if self.win and api.nvim_win_is_valid(self.win) then
+      -- On the last line the window follows the output.
+      api.nvim_win_set_cursor(self.win, { api.nvim_buf_line_count(self.buf), 0 })
+    end
+  end)
   local function close()
     if not self.finished then
       self:stop()
@@ -94,7 +102,7 @@ end
 function M:done(code, failed_hook)
   live[self] = nil
   self.finished, self.failed = true, failed_hook
-  self:write(("\r\nProcess exited with code: %d\r\n"):format(code))
+  self:write(("\r\n\r\nProcess exited with code: %d\r\n"):format(code))
   if code == 0 and not self.keep then
     self:close()
   elseif failed_hook then

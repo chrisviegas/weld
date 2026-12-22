@@ -279,7 +279,7 @@ function History:refresh()
     self.updating, self.commits = false, commits
     if err then
       dv.error("Failed to read the history!\n" .. err)
-    elseif #commits == 0 then
+    elseif #commits == 0 and not self.opened then
       none_found(self, args)
     end
     self.entry = nil
@@ -388,7 +388,8 @@ local function option_panel(view)
   end
   local before = state()
   view.option_win = ui.panel_window(buf, "below", math.min(#rows + 1, vim.o.lines - 6), true)
-  vim.cmd("normal! zb")
+  -- It starts as deep as the history is high.
+  api.nvim_win_set_cursor(0, { math.max(5, math.min(16, api.nvim_win_get_height(view.panel.win))), 0 })
   vim.keymap.set("n", "<tab>", function()
     local run = rows[api.nvim_win_get_cursor(0)[1]].item
     if run then
@@ -396,6 +397,7 @@ local function option_panel(view)
     end
   end, { buffer = buf, nowait = true, desc = "Change the current option" })
   vim.keymap.set("n", "q", function()
+    ui.previous_window()
     api.nvim_win_close(view.option_win, true)
   end, { buffer = buf, nowait = true, desc = "Close the panel" })
   vim.keymap.set("n", "g?", function()
@@ -407,10 +409,6 @@ local function option_panel(view)
     buffer = buf,
     once = true,
     callback = vim.schedule_wrap(function()
-      if ui.current() == view then
-        ui.focus_panel(view)
-        api.nvim_win_set_height(view.panel.win, 16) -- the option panel took some of it
-      end
       if not vim.deep_equal(before, state()) then
         view:refresh()
       end

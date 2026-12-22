@@ -6,7 +6,7 @@ local popup = require("weld.neogit.popup")
 
 local function step(cmd, permission)
   return function()
-    if (not permission or ask.permit(permission)) and git.try({ "bisect", cmd }) then
+    if (not permission or ask.permit(permission)) and git.try({ "bisect", cmd }, { long = true }) then
       git.event("Bisect", { type = cmd })
     end
   end
@@ -41,7 +41,7 @@ local function run()
   local command = ask.input("Bisect shell command")
   if command then
     -- git wants a program: let the shell read what was typed.
-    git.try({ "bisect", "run", "sh", "-c", command })
+    git.try({ "bisect", "run", "sh", "-c", command }, { long = true })
   end
 end
 
@@ -56,7 +56,7 @@ local function start(scripted)
       return
     end
     git.info("Bisecting...")
-    if git.try(git.merge({ "bisect", "start" }, p:arguments(), { bad, good })) then
+    if git.try(git.merge({ "bisect", "start" }, p:arguments(), { bad, good }), { long = true }) then
       git.event("Bisect", { type = "start" })
       if scripted then
         run()

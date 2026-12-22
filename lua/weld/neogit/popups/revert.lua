@@ -17,7 +17,7 @@ local function revert(p, thing)
   commits = vim.iter(commits):rev():totable()
   local r = git.run(git.merge({ "revert", "--no-commit" }, p:arguments(), commits), { pty = true })
   if not r.ok then
-    git.error("Revert failed with " .. git.output(r))
+    git.error("Revert failed with " .. (r.stdout[1] or ""))
   end
   return r.ok
 end
@@ -70,7 +70,7 @@ return function(env)
             git.error(
               ("Failed to revert hunk in %s.\nThe patch may conflict with the current state.\n\n%s"):format(
                 env.hunk.file,
-                git.output(r)
+                table.concat(r.stderr, "\n")
               )
             )
           end

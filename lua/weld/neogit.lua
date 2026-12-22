@@ -46,20 +46,17 @@ function M.open(o)
   o = o or {}
   prepare()
   local git = require("weld.neogit.git")
-  local cwd = vim.fs.normalize(vim.fn.fnamemodify(o.cwd and vim.fn.expand(o.cwd) or vim.uv.cwd(), ":p"))
+  local dir = o.cwd and vim.fn.expand(o.cwd) or vim.uv.cwd()
+  local cwd = vim.fs.normalize(vim.fn.fnamemodify(dir, ":p"))
   require("weld.git.repo").async(function()
-    if vim.fn.isdirectory(cwd) == 0 then
-      git.error(("%s is not a directory"):format(cwd))
-      return
-    end
-    if not git.open(cwd) then
-      if not require("weld.neogit.ask").permit(("Initialize repository in %s?"):format(cwd)) then
+    if vim.fn.isdirectory(cwd) == 0 or not git.open(cwd) then
+      if not require("weld.neogit.ask").permit(("Initialize repository in %s?"):format(dir)) then
         git.error("The current working directory is not a git repository")
         return
       end
-      local _, r = git.query({ "init", cwd }, { cwd = cwd })
+      local _, r = git.query({ "init", cwd }, { cwd = vim.uv.cwd() })
       if not r.ok or not git.open(cwd) then
-        git.error(git.output(r))
+        git.error(table.concat(r.stderr, "\n"))
         return
       end
     end

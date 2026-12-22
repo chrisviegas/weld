@@ -463,7 +463,7 @@ function View:draw()
   end
   walk(self.root)
   self.lines = lines
-  vim.bo[self.buf].modifiable = true
+  vim.bo[self.buf].modifiable, vim.bo[self.buf].readonly = true, false
   api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
   local function fill()
     api.nvim_buf_set_lines(self.buf, 0, -1, false, text)
@@ -504,7 +504,7 @@ function View:draw()
   else
     fill()
   end
-  vim.bo[self.buf].modifiable = false
+  vim.bo[self.buf].modifiable, vim.bo[self.buf].readonly = false, true
   vim.bo[self.buf].modified = false
   if self.o.context then
     self:highlight_context()
