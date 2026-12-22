@@ -4,6 +4,7 @@
 
 local api = vim.api
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+local branch = vim.trim(vim.fn.system({ "git", "-C", root, "branch", "--show-current" }))
 local passed = 0
 local total = 0
 
@@ -38,7 +39,6 @@ check("rust_core_bridge", function()
   local ranked = bridge.fuzzy_rank("brdg", { "lua/weld/bridge.lua", "README.md" }, 5)
   assert(#ranked == 1 and ranked[1].text == "lua/weld/bridge.lua" and ranked[1].positions[1] == 9, "fuzzy_rank mismatch")
 
-  local branch = vim.trim(vim.fn.system({ "git", "-C", root, "branch", "--show-current" }))
   assert(bridge.git_branch(root .. "/lua/weld/init.lua") == branch, "rust git_branch failed")
 
   local entries = bridge.list_dir(root, false)
@@ -68,7 +68,7 @@ check("theme_statusline_statuscolumn", function()
 
   vim.cmd.edit(root .. "/lua/weld/init.lua")
   local rendered = require("weld.statusline").render()
-  assert(rendered:find("NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find("main", 1, true),
+  assert(rendered:find("NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find(branch, 1, true),
     "statusline render incomplete: " .. rendered)
   assert(vim.wo.statuscolumn ~= "", "statuscolumn should be active on normal file")
 end)
