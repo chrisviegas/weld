@@ -3,6 +3,7 @@
 --   nvim --headless -u nvim-config/init.lua --cmd 'set columns=120 lines=40' "+luafile tests/smoke.lua" +qa!
 
 local api = vim.api
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/clipboard.lua")
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 local branch = vim.trim(vim.fn.system({ "git", "-C", root, "branch", "--show-current" }))
 local passed = 0

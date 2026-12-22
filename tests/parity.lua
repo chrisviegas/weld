@@ -2,6 +2,7 @@
 -- (tests/fixtures/lazyvim/<file>.json). Needs git and the language servers installed.
 -- Run: nvim --headless -u nvim-config/init.lua "+luafile tests/parity.lua"
 local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
+dofile(here .. "/clipboard.lua")
 
 -- Left out on purpose. Everything else recorded from LazyVim has to exist here.
 local skipped = {

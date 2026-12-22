@@ -1,6 +1,7 @@
 -- Toggles, terminal, buffer deletion, scratch, zoom and core key maps, driven through the real keys.
 -- Run: nvim --headless -u nvim-config/init.lua "+luafile tests/core.lua"
 local api = vim.api
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/clipboard.lua")
 local dir = vim.fn.tempname()
 vim.fn.mkdir(dir, "p")
 vim.cmd.cd(vim.fn.fnameescape(dir))
