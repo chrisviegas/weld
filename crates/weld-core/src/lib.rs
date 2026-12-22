@@ -13,19 +13,25 @@ use serde::{Deserialize, Serialize};
 pub mod explorer;
 pub mod git;
 pub mod lint;
+pub mod markdown;
 pub mod replace;
+pub mod snippets;
 pub mod store;
 pub mod theme;
+pub mod visuals;
 
 pub use explorer::{DirEntryItem, GitStatusMap, git_status_tree, list_dir};
 pub use git::{TodoMatch, git_branch, scan_todos};
 pub use lint::{LintDiagnostic, LintRequest, LintResult, run_lint};
+pub use markdown::render_markdown_html;
 pub use replace::{
     ReplaceApplyResult, ReplaceOptions, ReplacePreviewMatch, ReplacePreviewResult, apply_replace,
     preview_replace,
 };
+pub use snippets::{SnippetEntry, query_snippets, snippets_for_ft};
 pub use store::{read_optional, write_atomic};
 pub use theme::{DerivedColors, ThemeData, ThemePalette, load_theme};
+pub use visuals::{ColorSpan, scan_colors};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

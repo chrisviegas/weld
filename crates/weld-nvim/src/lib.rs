@@ -333,10 +333,70 @@ fn event_to_lua(lua: &Lua, ev: JobEvent) -> LuaResult<LuaTable> {
     Ok(tbl)
 }
 
+fn snippet_table(lua: &Lua, entries: Vec<weld_core::SnippetEntry>) -> LuaResult<LuaTable> {
+    let result = lua.create_table_with_capacity(entries.len(), 0)?;
+    for entry in entries {
+        let row = lua.create_table_with_capacity(0, 4)?;
+        row.set("prefix", entry.prefix)?;
+        row.set("body", entry.body)?;
+        row.set("description", entry.description)?;
+        row.set("source", entry.source)?;
+        result.raw_push(row)?;
+    }
+    Ok(result)
+}
+
 #[mlua::lua_module]
 fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
     guard_lua(|| {
         let exports = lua.create_table()?;
+        exports.set(
+            "scan_colors",
+            lua.create_function(|lua, lines: Vec<String>| {
+                guard_lua(|| {
+                    let spans = weld_core::scan_colors(&lines);
+                    let result = lua.create_table_with_capacity(spans.len(), 0)?;
+                    for span in spans {
+                        let row = lua.create_table_with_capacity(0, 4)?;
+                        row.set("line", span.line)?;
+                        row.set("col", span.col)?;
+                        row.set("end_col", span.end_col)?;
+                        row.set("hex", span.hex)?;
+                        result.raw_push(row)?;
+                    }
+                    Ok(result)
+                })
+            })?,
+        )?;
+        exports.set(
+            "render_markdown_html",
+            lua.create_function(|_, markdown: String| {
+                guard_lua(|| Ok(weld_core::render_markdown_html(&markdown)))
+            })?,
+        )?;
+        exports.set(
+            "snippets_for_ft",
+            lua.create_function(|lua, (dirs, ft): (Vec<String>, String)| {
+                guard_lua(|| {
+                    let dirs: Vec<_> = dirs.into_iter().map(PathBuf::from).collect();
+                    snippet_table(lua, weld_core::snippets_for_ft(&dirs, &ft))
+                })
+            })?,
+        )?;
+        exports.set(
+            "query_snippets",
+            lua.create_function(
+                |lua, (dirs, ft, prefix, limit): (Vec<String>, String, String, Option<usize>)| {
+                    guard_lua(|| {
+                        let dirs: Vec<_> = dirs.into_iter().map(PathBuf::from).collect();
+                        snippet_table(
+                            lua,
+                            weld_core::query_snippets(&dirs, &ft, &prefix, limit.unwrap_or(50)),
+                        )
+                    })
+                },
+            )?,
+        )?;
 
         exports.set(
             "version",

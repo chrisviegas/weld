@@ -259,4 +259,86 @@ check("ui_micro_ux_and_tools", function()
   assert(#floating_wins() == 0, "leaked floats at end of smoke suite")
 end)
 
+-- 13. Rust color scanner (Hex + Tailwind), Markdown HTML renderer, Snippets engine
+check("rust_colors_markdown_snippets", function()
+  local bridge = require("weld.bridge")
+  local spans = bridge.scan_colors({ 'class="bg-sky-500 text-emerald-400/80" color="#6e94b2"' })
+  assert(#spans == 3, "expected 3 color spans (2 tailwind + 1 hex), got " .. tostring(#spans))
+  assert(spans[1].hex == "#0ea5e9" and spans[3].hex == "#6e94b2", "color hex mismatch")
+
+  local html = bridge.render_markdown_html("# Hello\n\n- [x] Done\n\n`code` [safe](javascript:alert(1))")
+  assert(html:find("<h1", 1, true) and html:find("checkbox", 1, true) and not html:find("javascript:", 1, true), "markdown html invalid")
+
+  local snips = bridge.query_snippets({}, "lua", "fn", 5)
+  assert(#snips > 0 and snips[1].body ~= "", "built-in rust snippets missing")
+end)
+
+-- 14. Indent guides + Tailwind swatches + Markdown live browser preview
+check("indent_tailwind_mdpreview", function()
+  vim.cmd("enew")
+  vim.bo.filetype = "lua"
+  vim.bo.shiftwidth = 2
+  api.nvim_buf_set_lines(0, 0, -1, false, { "local function f()", "  if true then", "    return 1", "  end", "end" })
+  api.nvim_win_set_cursor(0, { 3, 4 })
+  local ind = require("weld.indent")
+  ind.refresh(0)
+  local ins = api.nvim_get_namespaces()["weld_indent"]
+  assert(ins and #api.nvim_buf_get_extmarks(0, ins, 0, -1, {}) > 0, "indent guides missing")
+  vim.cmd("bwipeout!")
+
+  vim.cmd("enew")
+  vim.bo.filetype = "html"
+  api.nvim_buf_set_lines(0, 0, -1, false, { '<div class="bg-sky-500 text-rose-400">#6e94b2</div>' })
+  require("weld.visuals").refresh(0)
+  local hns = api.nvim_get_namespaces()["weld_visuals_hex"]
+  assert(hns and #api.nvim_buf_get_extmarks(0, hns, 0, -1, {}) == 3, "tailwind+hex swatches missing")
+  vim.cmd("bwipeout!")
+
+  vim.cmd("enew")
+  vim.bo.filetype = "markdown"
+  api.nvim_buf_set_lines(0, 0, -1, false, { "# Preview Test", "Hello **weld**" })
+  local mdp = require("weld.mdpreview")
+  mdp.start({ open = false })
+  assert(mdp.status().running == true, "mdpreview did not start")
+  mdp.stop({ silent = true })
+  assert(mdp.status().running == false, "mdpreview did not stop")
+  vim.cmd("bwipeout!")
+end)
+
+-- 15. mini.ai textobjects + Snippets picker + Extra Pickers + Git extras + Toggles + SchemaStore
+check("parity_textobjects_pickers_git_toggles_schemastore", function()
+  -- mini.ai subword & digits
+  vim.cmd("enew")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "local myHTTPServer = 42" })
+  api.nvim_win_set_cursor(0, { 1, 9 }) -- inside HTTP
+  vim.cmd("normal die")
+  assert(api.nvim_get_current_line() == "local myServer = 42", "die textobject failed: " .. api.nvim_get_current_line())
+  vim.cmd("normal $did")
+  assert(api.nvim_get_current_line() == "local myServer = ", "did textobject failed: " .. api.nvim_get_current_line())
+  vim.cmd("bwipeout!")
+
+  -- Extra pickers open & close cleanly
+  local picker = require("weld.picker")
+  for _, name in ipairs({ "marks", "jumps", "highlights", "autocmds", "icons", "undo" }) do
+    local s = picker[name]()
+    assert(s, "picker." .. name .. " failed")
+    s:close()
+  end
+  assert(#floating_wins() == 0, "leaked floats after extra pickers")
+
+  -- Git remote URL builder & sign toggle
+  local git = require("weld.git")
+  local url = git.build_remote_url("git@github.com:user/weld.git", "main", "lua/weld/init.lua", 10, 20)
+  assert(url == "https://github.com/user/weld/blob/main/lua/weld/init.lua#L10-L20", "bad git browse url: " .. tostring(url))
+  local was_on = git.signs_enabled()
+  git.toggle_signs(false)
+  assert(git.signs_enabled() == false, "git signs toggle off failed")
+  git.toggle_signs(was_on)
+
+  -- SchemaStore lazy loader
+  local ss = require("weld.schemastore")
+  assert(#ss.json_schemas() >= 25, "schemastore json schemas missing")
+  assert(next(ss.yaml_schemas()) ~= nil, "schemastore yaml schemas missing")
+end)
+
 print(string.format("WELD_FULL_SUITE_PASSED (%d/%d checks)", passed, total))

@@ -82,6 +82,30 @@ function M.command_history(opts)
   return open_source("command_history", opts)
 end
 
+function M.marks(opts)
+  return open_source("marks", opts)
+end
+
+function M.jumps(opts)
+  return open_source("jumps", opts)
+end
+
+function M.highlights(opts)
+  return open_source("highlights", opts)
+end
+
+function M.autocmds(opts)
+  return open_source("autocmds", opts)
+end
+
+function M.icons(opts)
+  return open_source("icons", opts)
+end
+
+function M.undo(opts)
+  return open_source("undo", opts)
+end
+
 function M.resume()
   local last = ui.get_last_state()
   if not last or (not last.name and type(last.resume_fn) ~= "function") then
@@ -137,6 +161,12 @@ function M.setup()
   map("n", "<leader>sk", function() M.keymaps() end, { desc = "Keymaps" })
   map("n", "<leader>sC", function() M.commands() end, { desc = "Commands" })
   map("n", "<leader>:", function() M.command_history() end, { desc = "Command History" })
+  map("n", "<leader>sm", function() M.marks() end, { desc = "Marks" })
+  map("n", "<leader>sj", function() M.jumps() end, { desc = "Jumplist" })
+  map("n", "<leader>sH", function() M.highlights() end, { desc = "Highlights" })
+  map("n", "<leader>sa", function() M.autocmds() end, { desc = "Autocmds" })
+  map("n", "<leader>si", function() M.icons() end, { desc = "Icons" })
+  map("n", "<leader>su", function() M.undo() end, { desc = "Undo History" })
   map("n", "<leader>sR", function() M.resume() end, { desc = "Resume Last Picker" })
 
   local subcommands = {
@@ -150,6 +180,12 @@ function M.setup()
     "help",
     "commands",
     "command_history",
+    "marks",
+    "jumps",
+    "highlights",
+    "autocmds",
+    "icons",
+    "undo",
     "resume",
   }
 

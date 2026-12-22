@@ -1,4 +1,4 @@
--- Live hex color swatches (mini.hipatterns parity) + clean Markdown extmark polish (render-markdown.nvim parity).
+-- Live hex + Tailwind color swatches (mini.hipatterns parity) + clean Markdown extmark polish (render-markdown.nvim parity).
 local M = {}
 
 local api = vim.api
@@ -112,7 +112,15 @@ local function refresh_highlights()
   })
 end
 
-local function ensure_hex_hl(hex_lower)
+local function hl_for_hex(hex)
+  if type(hex) ~= "string" then
+    return nil
+  end
+  local digits = hex:match("^#?(%x%x%x%x%x%x)$")
+  if not digits then
+    return nil
+  end
+  local hex_lower = digits:lower()
   local hl = hex_hl_cache[hex_lower]
   if hl then
     return hl
@@ -161,13 +169,47 @@ local function get_visible_range(buf)
   return math.max(1, min_row), math.min(line_count, max_row)
 end
 
-local function render_hex(buf, start_lnum, end_lnum)
+local function render_colors(buf, start_lnum, end_lnum)
   api.nvim_buf_clear_namespace(buf, NS_HEX, 0, -1)
   if not enabled or end_lnum < start_lnum then
     return
   end
 
   local lines = api.nvim_buf_get_lines(buf, start_lnum - 1, end_lnum, false)
+  if #lines == 0 then
+    return
+  end
+
+  local scan_lines = {}
+  for idx, line in ipairs(lines) do
+    scan_lines[idx] = (#line <= MAX_LINE_LEN) and line or ""
+  end
+
+  local ok_bridge, bridge = pcall(require, "weld.bridge")
+  if ok_bridge and type(bridge.scan_colors) == "function" then
+    local ok_scan, spans = pcall(bridge.scan_colors, scan_lines)
+    if ok_scan and type(spans) == "table" then
+      for _, span in ipairs(spans) do
+        local rel_line = span.line
+        local col = span.col
+        local hl = hl_for_hex(span.hex)
+        if type(rel_line) == "number" and type(col) == "number" and hl then
+          local line_str = lines[rel_line + 1]
+          if line_str and col >= 0 and col <= #line_str then
+            local row = start_lnum - 1 + rel_line
+            pcall(api.nvim_buf_set_extmark, buf, NS_HEX, row, col, {
+              virt_text = { { "■ ", hl } },
+              virt_text_pos = "inline",
+              hl_mode = "combine",
+            })
+          end
+        end
+      end
+      return
+    end
+  end
+
+  -- Fallback Lua hex scanner when native bridge.scan_colors is not yet available
   for idx, line in ipairs(lines) do
     if #line <= MAX_LINE_LEN and line:find("#", 1, true) then
       local row = start_lnum + idx - 2
@@ -180,12 +222,14 @@ local function render_hex(buf, start_lnum, end_lnum)
         local prev_ch = s > 1 and line:sub(s - 1, s - 1) or ""
         local next_ch = e < #line and line:sub(e + 1, e + 1) or ""
         if not prev_ch:match("[%w]") and not next_ch:match("%x") then
-          local hl = ensure_hex_hl(hex:lower())
-          api.nvim_buf_set_extmark(buf, NS_HEX, row, s - 1, {
-            virt_text = { { "■ ", hl } },
-            virt_text_pos = "inline",
-            hl_mode = "combine",
-          })
+          local hl = hl_for_hex(hex)
+          if hl then
+            api.nvim_buf_set_extmark(buf, NS_HEX, row, s - 1, {
+              virt_text = { { "■ ", hl } },
+              virt_text_pos = "inline",
+              hl_mode = "combine",
+            })
+          end
         end
         pos = e + 1
       end
@@ -328,7 +372,7 @@ function M.refresh(buf, cursor_row)
   end
 
   local start_lnum, end_lnum = get_visible_range(buf)
-  render_hex(buf, start_lnum, end_lnum)
+  render_colors(buf, start_lnum, end_lnum)
   if vim.bo[buf].filetype == "markdown" then
     render_markdown(buf, start_lnum, end_lnum, cursor_row)
   else

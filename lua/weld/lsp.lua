@@ -132,6 +132,133 @@ local function rename_file(buf)
   end)
 end
 
+local rename_ns = api.nvim_create_namespace("weld_rename")
+
+local function rename_symbol(client, buf)
+  local origin, old = api.nvim_get_current_win(), vim.fn.expand("<cword>")
+  local encoding = client.offset_encoding or "utf-16"
+  local params = lsp.util.make_position_params(origin, encoding)
+  local input = api.nvim_create_buf(false, true)
+  vim.bo[input].bufhidden = "wipe"
+  api.nvim_buf_set_lines(input, 0, -1, false, { old })
+  local win = api.nvim_open_win(input, true, {
+    relative = "cursor", row = 1, col = 0, height = 1,
+    width = math.min(math.max(30, vim.fn.strdisplaywidth(old) + 8), vim.o.columns - 2),
+    style = "minimal", border = "rounded", title = " Rename ",
+  })
+  vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle"
+  local closed, references, prepared = false, {}, nil
+
+  local function active()
+    return not closed and api.nvim_buf_is_loaded(buf) and api.nvim_win_is_valid(win)
+      and api.nvim_win_is_valid(origin) and api.nvim_win_get_buf(origin) == buf
+  end
+
+  local function value()
+    return api.nvim_buf_get_lines(input, 0, 1, false)[1] or ""
+  end
+
+  local function preview()
+    if not active() then return end
+    local name = value()
+    api.nvim_buf_clear_namespace(buf, rename_ns, 0, -1)
+    for _, range in ipairs(references) do
+      local row, col, last, finish = unpack(range)
+      api.nvim_buf_set_extmark(buf, rename_ns, row, col, {
+        end_row = last, end_col = finish, hl_group = "IncSearch", priority = 200,
+        strict = false,
+      })
+      if name ~= old then
+        api.nvim_buf_set_extmark(buf, rename_ns, last, finish, {
+          virt_text = { { " → " .. name, "Substitute" } }, virt_text_pos = "inline", strict = false,
+        })
+      end
+    end
+  end
+
+  local resolved = false
+  local function fallback()
+    if resolved then return end
+    references = {}
+    if old ~= "" then
+      local pattern = [[\C\<\V]] .. vim.fn.escape(old, "\\") .. [[\>]]
+      for i, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        local start = 0
+        while start < #line do
+          local _, a, b = unpack(vim.fn.matchstrpos(line, pattern, start))
+          if a < 0 then break end
+          references[#references + 1] = { i - 1, a, i - 1, b }
+          start = b
+        end
+      end
+    end
+    if #references == 0 and prepared then references = { prepared } end
+    preview()
+  end
+
+  local function close(confirm, leaving)
+    if closed then return end
+    local name = confirm and active() and value()
+    closed = true
+    if api.nvim_buf_is_valid(buf) then api.nvim_buf_clear_namespace(buf, rename_ns, 0, -1) end
+    local function finish()
+      if api.nvim_win_is_valid(win) then api.nvim_win_close(win, true) end
+      if leaving or not api.nvim_win_is_valid(origin) or api.nvim_win_get_buf(origin) ~= buf then return end
+      api.nvim_set_current_win(origin)
+      if name and name ~= "" and name ~= old then lsp.buf.rename(name) end
+    end
+    if leaving then
+      vim.schedule(finish)
+    else
+      vim.cmd.stopinsert()
+      finish()
+    end
+  end
+
+  api.nvim_create_autocmd({ "TextChangedI", "TextChanged", "TextChangedP" }, { buffer = input, callback = preview })
+  api.nvim_create_autocmd({ "BufLeave", "BufWipeout" }, {
+    buffer = input, once = true, callback = function() close(false, true) end,
+  })
+  for _, key in ipairs({ "<Esc>", "<C-c>", "<CR>" }) do
+    vim.keymap.set({ "i", "n" }, key, function() close(key == "<CR>") end, { buffer = input, nowait = true })
+  end
+  vim.cmd.startinsert({ bang = true })
+  fallback()
+
+  local function bytes(range)
+    return { vim.range.lsp(buf, range, encoding):to_extmark() }
+  end
+  if client:supports_method("textDocument/prepareRename", buf) then
+    client:request("textDocument/prepareRename", params, function(err, result)
+      if not active() or err or not result or result.defaultBehavior then return end
+      prepared = bytes(result.range or result)
+      local sr, sc, er, ec = unpack(prepared)
+      local placeholder = result.placeholder or api.nvim_buf_get_text(buf, sr, sc, er, ec, {})[1]
+      local pristine = value() == old
+      old = placeholder or old
+      if pristine then
+        api.nvim_buf_set_lines(input, 0, -1, false, { old })
+        api.nvim_win_set_cursor(win, { 1, #old })
+      end
+      if resolved then preview() else fallback() end
+    end, buf)
+  end
+  if client:supports_method("textDocument/references", buf) then
+    local request = vim.tbl_extend("force", params, { context = { includeDeclaration = true } })
+    client:request("textDocument/references", request, function(err, result)
+      if not active() or err or not result then return end
+      local matches = {}
+      for _, location in ipairs(result) do
+        if location.uri == params.textDocument.uri then matches[#matches + 1] = bytes(location.range) end
+      end
+      if #matches > 0 then
+        resolved, references = true, matches
+        preview()
+      end
+    end, buf)
+  end
+end
+
 local function action(kind)
   return function()
     lsp.buf.code_action({ context = { only = { kind }, diagnostics = {} }, apply = kind ~= "source" })
@@ -184,7 +311,7 @@ local function attach(client, buf)
       action("source.organizeImports")()
     end
   end, "Organize imports", "codeAction")
-  map("<leader>cr", lsp.buf.rename, "Rename symbol", "rename")
+  map("<leader>cr", function() rename_symbol(client, buf) end, "Rename symbol", "rename")
   map("<leader>cR", function()
     rename_file(buf)
   end, "Rename file")

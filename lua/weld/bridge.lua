@@ -180,4 +180,20 @@ function M.shutdown()
   end)
 end
 
+function M.scan_colors(lines)
+  return native.load().scan_colors(lines)
+end
+
+function M.render_markdown_html(markdown)
+  return native.load().render_markdown_html(markdown)
+end
+
+function M.snippets_for_ft(search_dirs, filetype)
+  return native.load().snippets_for_ft(search_dirs, filetype)
+end
+
+function M.query_snippets(search_dirs, filetype, prefix, limit)
+  return native.load().query_snippets(search_dirs, filetype, prefix, limit)
+end
+
 return M
