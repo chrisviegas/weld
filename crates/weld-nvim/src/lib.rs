@@ -41,6 +41,7 @@ enum JobKind {
     GitStatusTree {
         root: PathBuf,
         untracked_all: bool,
+        base: Option<String>,
     },
     ScanDirs(Vec<PathBuf>),
     TreeFind(TreeFindOptions),
@@ -65,7 +66,7 @@ enum EventPayload {
     ReplaceApply(ReplaceApplyResult),
     GitStatusTree(Option<GitStatusMap>),
     ScanDirs(Vec<(PathBuf, Result<Vec<DirEntryItem>, String>)>),
-    TreeFind(Vec<(Vec<u8>, bool, u32)>),
+    TreeFind(Vec<(Vec<u8>, bool, f64)>),
     Done,
     Lint(LintResult),
     /// Picker progress (`done = false`) or completion.
@@ -218,7 +219,8 @@ fn get_runtime() -> LuaResult<&'static Runtime> {
                             JobKind::GitStatusTree {
                                 root,
                                 untracked_all,
-                            } => EventPayload::GitStatusTree(git_status_tree(&root, untracked_all)),
+                                base,
+                            } => EventPayload::GitStatusTree(git_status_tree(&root, untracked_all, base.as_deref())),
                             JobKind::ScanDirs(dirs) => EventPayload::ScanDirs(
                                 dirs.into_iter()
                                     .map(|dir| {
@@ -315,7 +317,6 @@ fn replace_options(opts: &LuaTable) -> LuaResult<ReplaceOptions> {
         paths: opts.get::<Option<_>>("paths")?.unwrap_or_default(),
         text: text.map(|text| text.as_bytes().to_vec()),
         max_matches: opts.get::<Option<_>>("max_matches")?.unwrap_or(0),
-        stamps: opts.get::<Option<_>>("stamps")?.unwrap_or_default(),
     })
 }
 
@@ -704,11 +705,12 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
 
         exports.set(
             "submit_git_status_tree",
-            lua.create_function(|_, (root, untracked_all): (PathBuf, Option<bool>)| {
+            lua.create_function(|_, (root, untracked_all, base): (PathBuf, bool, Option<String>)| {
                 guard_lua(|| {
                     submit_job(JobKind::GitStatusTree {
                         root,
-                        untracked_all: untracked_all.unwrap_or(false),
+                        untracked_all,
+                        base,
                     })
                 })
             })?,

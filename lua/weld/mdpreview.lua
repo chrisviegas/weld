@@ -421,21 +421,6 @@ function M.toggle()
   end
 end
 
-function M.setup()
-  local au = api.nvim_create_augroup("WeldMdPreviewSetup", { clear = true })
-  api.nvim_create_autocmd("FileType", {
-    group = au,
-    pattern = "markdown",
-    callback = function(ev)
-      for name, run in pairs({ [""] = M.start, Stop = M.stop, Toggle = M.toggle }) do
-        api.nvim_buf_create_user_command(ev.buf, "MarkdownPreview" .. name, function()
-          run()
-        end, {})
-      end
-      vim.keymap.set("n", "<leader>cp", M.toggle, { buffer = ev.buf, desc = "Markdown Preview" })
-    end,
-  })
-  api.nvim_create_autocmd("VimLeavePre", { group = au, callback = M.stop })
-end
+api.nvim_create_autocmd("VimLeavePre", { callback = M.stop })
 
 return M

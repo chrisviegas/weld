@@ -331,6 +331,7 @@ local function get_state(source, win)
       expanded = {},
       explicit = {},
       seen = {},
+      git_base = {}, -- worktree -> ref its files are compared with too
       clipboard = {},
       selected = {},
       undo = {},
@@ -760,7 +761,11 @@ local function icon_component(S, node)
     hl = "NeoTreeDirectoryIcon"
     icon = node.loaded and not node.has_children and "\u{f0256}" or node.expanded and "\u{e5fe}" or "\u{e5ff}"
   elseif not icon then
-    icon, hl = require("weld.icons").file(node.type == "terminal" and "terminal" or node.name)
+    local unknown
+    icon, hl, unknown = require("weld.icons").file(node.type == "terminal" and "terminal" or node.name)
+    if unknown then
+      icon, hl = "*", "NeoTreeFileIcon"
+    end
   end
   local out = { { icon .. " ", node.filter and node.filter.hl or hl } }
   if S.selected[node.id] then
@@ -777,12 +782,14 @@ local function name_component(S, node, name_hl)
     hl = "NeoTreeRootName"
     if S.name == "git_status" then
       name = (node.has_children and "GIT STATUS for " or "GIT STATUS (working tree clean) for ") .. name
-    elseif S.name == "buffers" and node.id ~= "Terminals" then
+    elseif node.type == "terminal" then
+      name = "TERMINALS"
+    elseif S.name == "buffers" then
       name = "OPEN BUFFERS in " .. name
     elseif S.position == "current" and S.sort and S.sort.label == "Name" then
       name = name .. "  " .. (S.sort.direction == 1 and "▲" or "▼")
     end
-  elseif S.name == "git_status" then
+  elseif node.type ~= "terminal" and S.name ~= "filesystem" then
     hl = node.type == "directory" and "NeoTreeDirectoryName" or name_hl or "NeoTreeFileNameOpened"
   else
     hl = name_hl or node.filter and node.filter.hl or node.type == "directory" and "NeoTreeDirectoryName" or hl
@@ -1047,9 +1054,12 @@ local function update_git(S)
   if not S.path then
     return
   end
+  if S.name ~= "filesystem" then
+    S.seen = {} -- these trees open completely whenever they are loaded
+  end
   S.git_seq = (S.git_seq or 0) + 1
   local seq, path = S.git_seq, S.path
-  bridge.submit_git_status_tree(path, S.name == "git_status", function(ev)
+  bridge.submit_git_status_tree(path, S.name == "git_status", S.git_base[vim.fs.root(path, ".git")], function(ev)
     if seq ~= S.git_seq or not ev.ok then
       return
     end
@@ -1604,7 +1614,9 @@ end
 
 local function move_path(source, destination, base, callback)
   unused_name(source, destination or source, base, function(dest)
-    if source ~= dest and is_sub(source, dest) then
+    if vim.fs.dirname(dest) == source then
+      return notify("Cannot move " .. source .. " to itself", "WARN")
+    elseif source ~= dest and is_sub(source, dest) then
       return notify("Cannot move " .. source .. " to its own descendant " .. dest, "WARN")
     end
     rename_path(source, dest, function()
@@ -1617,7 +1629,9 @@ end
 
 local function copy_path(source, destination, base, callback)
   unused_name(source, destination or source, base, function(dest)
-    if is_sub(source, dest) then
+    if vim.fs.dirname(dest) == source then
+      return notify("Cannot copy " .. source .. " to itself", "WARN")
+    elseif is_sub(source, dest) then
       return notify("Cannot copy " .. source .. " to its own descendant " .. dest, "WARN")
     end
     bridge.submit_copy_path(source, dest, function(ev)
@@ -2110,42 +2124,6 @@ local function next_modified(step)
   end
 end
 
---- Pick a window by letter (nvim-window-picker stand-in), directly when only one qualifies.
-local function pick_window()
-  local wins, floats = {}, {}
-  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if not is_float(win) and vim.bo[api.nvim_win_get_buf(win)].filetype ~= FT then
-      wins[#wins + 1] = win
-    end
-  end
-  if #wins < 2 then
-    return wins[1]
-  end
-  local letters = "FJDKSLA;CMRUEIWOQP"
-  for i, win in ipairs(wins) do
-    local buf = api.nvim_create_buf(false, true)
-    vim.bo[buf].bufhidden = "wipe"
-    api.nvim_buf_set_lines(buf, 0, -1, false, { "", "   " .. letters:sub(i, i), "" })
-    floats[i] = api.nvim_open_win(buf, false, {
-      relative = "win",
-      win = win,
-      row = math.floor(api.nvim_win_get_height(win) / 2) - 2,
-      col = math.floor(api.nvim_win_get_width(win) / 2) - 4,
-      width = 7,
-      height = 3,
-      style = "minimal",
-      border = "rounded",
-      focusable = false,
-    })
-  end
-  vim.cmd.redraw()
-  local ok, char = pcall(fn.getcharstr)
-  for _, float in ipairs(floats) do
-    pcall(api.nvim_win_close, float, true)
-  end
-  return ok and wins[letters:find(char:upper(), 1, true) or 0]
-end
-
 -- Label every visible node with a short key starting with the first letter of its name.
 local function jump_labels(nodes)
   local labels, counts, out = "jfkdlsahgnuvrbytmiceoxwpqz", {}, {}
@@ -2337,13 +2315,7 @@ command = {
       if node.has_children or node.type == "directory" then
         return toggle_node(S, node)
       elseif node.type ~= "message" then
-        local win = pick_window()
-        if win then
-          hide_preview()
-          api.nvim_set_current_win(win)
-          vim.cmd.buffer(node.bufnr or fn.bufadd(node.path))
-          vim.bo.buflisted = true
-        end
+        print("You'll need to install window-picker to use this command: https://github.com/s1n7ax/nvim-window-picker")
       end
     end,
   },
@@ -2492,7 +2464,7 @@ command = {
   copy = {
     function(S, node)
       if node.type ~= "message" then
-        copy_path(node.path, nil, folder_of(node) == node.path and vim.fs.dirname(node.path) or folder_of(node), function(dest)
+        copy_path(node.path, nil, folder_of(node), function(dest)
           reveal(S, dest)
         end)
       end
@@ -2501,7 +2473,7 @@ command = {
   move = {
     function(S, node)
       if node.type ~= "message" then
-        move_path(node.path, nil, folder_of(node) == node.path and vim.fs.dirname(node.path) or folder_of(node), function(dest)
+        move_path(node.path, nil, folder_of(node), function(dest)
           reveal(S, dest)
         end)
       end
@@ -2670,9 +2642,9 @@ command = {
   buffer_delete = {
     function(S, node)
       if node.bufnr and api.nvim_buf_is_valid(node.bufnr) then
-        require("weld.bufs").delete({ buf = node.bufnr })
-        refresh(S)
+        api.nvim_buf_delete(node.bufnr, { force = false })
       end
+      refresh(S)
     end,
   },
   git_add_all = {
@@ -2853,7 +2825,8 @@ end
 
 local last_used = {}
 
---- `:Neotree` entry point: { action, source, position, toggle, dir, reveal, reveal_file, reveal_force_cwd }.
+--- `:Neotree` entry point: { action, source, position, toggle, dir, reveal, reveal_file,
+--- reveal_force_cwd, git_base }.
 function M.execute(args)
   args = vim.deepcopy(args or {})
   if args.action == "close" then
@@ -2887,13 +2860,18 @@ function M.execute(args)
   end
   local dir = args.dir and normalize(args.dir)
   local root = dir or S.path or fn.getcwd()
+  local worktree = args.git_base and vim.fs.root(root, ".git")
+  local rebased = worktree and S.git_base[worktree] ~= args.git_base
+  if worktree then
+    S.git_base[worktree] = args.git_base
+  end
 
   local function finish()
     local moved = S.path ~= root
     local was_visible = is_visible(S)
     S.path = root
     show(S, args.action ~= "show")
-    if moved or file or not was_visible then
+    if moved or file or rebased or not was_visible then
       if S.name == "filesystem" and file and S.search then
         S.expanded, S.seen, S.search = S.search.expanded, S.search.seen, nil
       end
@@ -2942,61 +2920,99 @@ local ARGUMENTS = {
   position = { "left", "right", "top", "bottom", "float", "current" },
   source = { "filesystem", "buffers", "git_status", "last" },
 }
-local FLAGS = { toggle = true, reveal = true, reveal_force_cwd = true }
+-- `selector` changes nothing: LazyVim leaves the source selector bar off.
+local FLAGS = { toggle = true, reveal = true, reveal_force_cwd = true, selector = true }
+local PATHS = { dir = "directory", reveal_file = "file" }
+
+local function is_git_ref(ref)
+  return not ref:find("^%-") and vim.system({ "git", "rev-parse", "--verify", ref }):wait().code == 0
+end
+
+local function argument_of(value)
+  for name, values in pairs(ARGUMENTS) do
+    if vim.tbl_contains(values, value) then
+      return name
+    end
+  end
+end
 
 local function parse_command(fargs)
   local args = {}
   for _, arg in ipairs(fargs) do
-    local key, value = arg:match("^([%w_]+)=(.*)$")
+    local key, value = arg:match("^([^=]*)=(.*)$")
     if FLAGS[key or arg] then
+      if key and value ~= "true" and value ~= "false" then
+        return nil, ("Invalid value for %s: %s"):format(key, value)
+      end
       args[key or arg] = value ~= "false"
-    elseif key == "dir" or key == "reveal_file" then
+    elseif PATHS[key] then
       args[key] = fn.fnamemodify(fn.expand(value), ":p")
-    elseif key and ARGUMENTS[key] then
+      local stat = uv.fs_stat(args[key])
+      if not stat or stat.type ~= PATHS[key] then
+        return nil, ("Invalid path: %s is not a %s"):format(value, PATHS[key])
+      end
+    elseif key == "git_base" then
+      if not is_git_ref(value) then
+        return nil, "Invalid value for git_base: " .. value
+      end
       args[key] = value
+    elseif ARGUMENTS[key] then
+      args[key] = value
+    elseif argument_of(arg) then
+      args[argument_of(arg)] = arg
+    elseif is_git_ref(arg) then
+      args.git_base = arg
     else
-      for name, values in pairs(ARGUMENTS) do
-        if vim.tbl_contains(values, arg) then
-          args[name] = arg
-          key = name
-        end
+      local path = fn.fnamemodify(fn.expand(arg), ":p")
+      local stat = uv.fs_stat(path)
+      if key or not stat then
+        return nil, "Invalid argument: " .. arg
       end
-      if not key then
-        local path = fn.fnamemodify(fn.expand(arg), ":p")
-        local stat = uv.fs_stat(path)
-        if not stat then
-          return nil, "Invalid argument: " .. arg
-        end
-        args[stat.type == "directory" and "dir" or "reveal_file"] = path
-      end
+      args[stat.type == "directory" and "dir" or "reveal_file"] = path
     end
   end
   return args
 end
 
-local function complete_command(lead)
-  local out = {}
-  local function add(value)
-    if vim.startswith(value, lead) then
-      out[#out + 1] = value
+local function complete_command(lead, line)
+  local out, used = {}, {}
+  for word in line:sub(1, #line - #lead):gmatch("%S+") do
+    used[word:match("^(.-)=") or argument_of(word) or word] = true
+  end
+  local key, value = lead:match("^([%w_]+)=(.*)$")
+  local function add(candidates, prefix)
+    for _, candidate in ipairs(candidates) do
+      if vim.startswith(prefix .. candidate, lead) then
+        out[#out + 1] = prefix .. candidate
+      end
     end
   end
-  for name, values in pairs(ARGUMENTS) do
-    add(name .. "=")
-    for _, value in ipairs(values) do
-      add(lead:find("=") and name .. "=" .. value or value)
+  local function refs()
+    local names = vim.fn.systemlist({ "git", "for-each-ref", "--format=%(refname)" })
+    return vim.v.shell_error ~= 0 and {} or vim.list_extend({ "HEAD" }, vim.tbl_map(function(name)
+      return name:match("^refs/%a+/(.+)") or name
+    end, names))
+  end
+  if PATHS[key] then
+    add(fn.getcompletion(value, "file"), key .. "=")
+  elseif key == "git_base" then
+    add(refs(), "git_base=")
+  elseif key then
+    add(not used[key] and ARGUMENTS[key] or {}, key .. "=")
+  else
+    for name, values in pairs(ARGUMENTS) do
+      if not used[name] then
+        add({ name .. "=" }, "")
+        add(values, "")
+      end
     end
-  end
-  for name in pairs(FLAGS) do
-    add(name)
-  end
-  add("dir=")
-  add("reveal_file=")
-  table.sort(out)
-  local prefix, path = lead:match("^(%w+_?%w*=)(.*)$")
-  if #out == 0 then
-    for _, item in ipairs(fn.getcompletion(path or lead, "file")) do
-      out[#out + 1] = (prefix or "") .. item
+    add(vim.tbl_filter(function(name)
+      return not used[name:match("^[%w_]+")]
+    end, vim.list_extend({ "dir=./", "reveal_file=./", "git_base=" }, vim.tbl_keys(FLAGS))), "")
+    table.sort(out)
+    if #out == 0 then
+      add(fn.getcompletion(lead, "file"), "")
+      add(refs(), "")
     end
   end
   return out
@@ -3045,7 +3061,10 @@ local function hijack_directory(buf)
     local usable = alt > 0 and alt ~= buf and api.nvim_buf_is_valid(alt) and vim.bo[alt].filetype ~= FT
     api.nvim_win_set_buf(win, usable and alt or api.nvim_create_buf(true, false))
     pcall(api.nvim_buf_delete, buf, { force = true })
-    M.execute({ dir = path, reveal = false })
+    local shown = vim.iter(visible_states("filesystem")):any(function(S)
+      return S.tab == api.nvim_get_current_tabpage()
+    end)
+    M.execute({ dir = path, reveal = false, action = shown and "show" or nil })
   end)
   return true
 end
@@ -3070,10 +3089,7 @@ local function protect_window(buf)
   end
 end
 
-function M.setup()
-  -- The tree replaces netrw for directories.
-  vim.g.loaded_netrw = 1
-  vim.g.loaded_netrwPlugin = 1
+local function start()
   setup_highlights()
 
   local function on(events, callback, pattern)
@@ -3135,7 +3151,10 @@ function M.setup()
   on({ "BufAdd", "BufDelete", "BufWipeout", "TermOpen" }, function()
     if #visible_states("buffers") > 0 then
       debounce("buffers", 100, function()
-        render_all("buffers")
+        for _, S in ipairs(visible_states("buffers")) do
+          S.seen = {}
+          render(S)
+        end
         follow()
       end)
     end
@@ -3192,39 +3211,20 @@ function M.setup()
       end
     end)
   end)
-
-  api.nvim_create_user_command("Neotree", function(ctx)
-    local args, err = parse_command(ctx.fargs)
-    if args then
-      M.execute(args)
-    else
-      notify(err, "ERROR")
-    end
-  end, { nargs = "*", complete = complete_command, desc = "Neo-tree compatible file explorer" })
-
-  local function map(lhs, args, desc)
-    vim.keymap.set("n", lhs, function()
-      M.execute(args())
-    end, { desc = desc })
-  end
-  local function root()
-    return { toggle = true, dir = require("weld.root").get() }
-  end
-  local function cwd()
-    return { toggle = true, dir = uv.cwd() }
-  end
-  map("<leader>fe", root, "Explorer NeoTree (Root Dir)")
-  map("<leader>fE", cwd, "Explorer NeoTree (cwd)")
-  map("<leader>e", root, "Explorer NeoTree (Root Dir)")
-  map("<leader>E", cwd, "Explorer NeoTree (cwd)")
-  map("<leader>ge", function()
-    return { source = "git_status", toggle = true }
-  end, "Git Explorer")
-  map("<leader>be", function()
-    return { source = "buffers", toggle = true }
-  end, "Buffer Explorer")
 end
 
+--- `:Neotree`
+function M.command(fargs)
+  local args, err = parse_command(fargs)
+  if args then
+    M.execute(args)
+  else
+    notify(err, "ERROR")
+  end
+end
+
+M.complete = complete_command
+M.hijack_directory = hijack_directory
 M._internal = {
   brace_expand = brace_expand,
   escape_name = escape_name,
@@ -3233,5 +3233,7 @@ M._internal = {
   jump_labels = jump_labels,
   state = get_state,
 }
+
+start()
 
 return M

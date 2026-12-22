@@ -168,10 +168,11 @@ local function invalidate(buf, first, last)
   update()
 end
 
-local function attach(win)
+--- `force` also takes floating windows and special buffers.
+local function attach(win, force)
   local buf = api.nvim_win_get_buf(win)
   local buftype = vim.bo[buf].buftype
-  if fn.getcmdwintype() ~= "" or api.nvim_win_get_config(win).relative ~= "" or buftype ~= "" and buftype ~= "quickfix" then
+  if not force and (fn.getcmdwintype() ~= "" or api.nvim_win_get_config(win).relative ~= "" or buftype ~= "" and buftype ~= "quickfix") then
     return
   end
   if not valid[buf] then
@@ -265,7 +266,7 @@ function M.jump(step)
   warn("No more todo comments to jump to")
 end
 
-local function search_regex(keywords)
+function M.search_regex(keywords)
   local wanted = keywords
       and vim.tbl_filter(function(name)
         return vim.tbl_contains(keywords, name)
@@ -277,7 +278,7 @@ end
 --- cb({ { filename, lnum, col, line, tag, text, message } }) for every keyword under opts.cwd.
 function M.search(opts, cb)
   local root = fn.fnamemodify(opts.cwd or ".", ":p"):gsub("(.)/$", "%1")
-  require("weld.bridge").submit_grep(root, search_regex(opts.keywords), 0, function(ev)
+  require("weld.bridge").submit_grep(root, M.search_regex(opts.keywords), 0, function(ev)
     if not ev.ok then
       return vim.notify("todo search failed: " .. ev.error, vim.log.levels.ERROR, { title = "TodoComments" })
     end
@@ -310,8 +311,8 @@ local function parse_args(args)
 end
 
 local function to_list(set, open)
-  return function(cmd)
-    M.search(parse_args(cmd.args), function(hits)
+  return function(args)
+    M.search(parse_args(args), function(hits)
       set({}, " ", {
         title = "Todo",
         items = vim.tbl_map(function(hit)
@@ -323,32 +324,30 @@ local function to_list(set, open)
   end
 end
 
-function M.pick(opts)
-  opts = opts or {}
-  require("weld.picker").grep({
-    title = "Todo Comments",
-    search = search_regex(opts.keywords),
-    live = false,
-    cwd = opts.cwd,
-    root = opts.root,
-    format = function(item, picker)
-      local out = {}
-      local _, _, name = match(item.line or item.text)
-      if name then
-        local tag = tags[name]
-        local pad = 6 - #tag
-        out = {
-          { KEYWORDS[tag].icon, "TodoFg" .. tag },
-          { (" "):rep(math.floor(pad / 2)) .. tag .. (" "):rep(math.ceil(pad / 2)), "TodoBg" .. tag },
-          { " " },
-        }
-      end
-      return require("weld.picker.highlight").extend(out, require("weld.picker.format").file(item, picker))
-    end,
-  })
+-- `todo_comments` of weld.picker.sources
+M.source = {}
+
+function M.source.format(item, picker)
+  local out = {}
+  local _, _, name = match(item.text)
+  if name then
+    local tag = tags[name]
+    local pad = 6 - #tag
+    out = {
+      { KEYWORDS[tag].icon, "TodoFg" .. tag },
+      { (" "):rep(math.floor(pad / 2)) .. tag .. (" "):rep(math.ceil(pad / 2)), "TodoBg" .. tag },
+      { " " },
+    }
+  end
+  return require("weld.picker.highlight").extend(out, require("weld.picker.format").file(item, picker))
 end
 
-function M.setup()
+function M.source.preview(ctx)
+  require("weld.picker.preview").file(ctx)
+  attach(ctx.preview.win.win, true)
+end
+
+local function start()
   setup_highlights()
   local group = api.nvim_create_augroup("weld_todo", { clear = true })
   api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
@@ -360,38 +359,24 @@ function M.setup()
   api.nvim_create_autocmd("WinScrolled", { group = group, callback = update })
   api.nvim_create_autocmd("ColorScheme", { group = group, callback = setup_highlights })
   vim.tbl_map(attach, api.nvim_list_wins())
-
-  local function map(lhs, rhs, desc)
-    vim.keymap.set("n", lhs, rhs, { desc = desc, silent = true })
-  end
-  map("]t", function()
-    M.jump(1)
-  end, "Next Todo Comment")
-  map("[t", function()
-    M.jump(-1)
-  end, "Previous Todo Comment")
-  map("<leader>xt", "<cmd>Trouble todo toggle<cr>", "Todo (Trouble)")
-  map("<leader>xT", "<cmd>Trouble todo toggle filter = {tag = {TODO,FIX,FIXME}}<cr>", "Todo/Fix/Fixme (Trouble)")
-  map("<leader>st", M.pick, "Todo")
-  map("<leader>sT", function()
-    M.pick({ keywords = { "TODO", "FIX", "FIXME" } })
-  end, "Todo/Fix/Fixme")
-
-  local function command(name, callback)
-    api.nvim_create_user_command(name, callback, { nargs = "*" })
-  end
-  command("TodoTrouble", function(cmd)
-    require("weld.trouble").execute("todo " .. cmd.args)
-  end)
-  command("TodoQuickFix", to_list(fn.setqflist, "copen"))
-  command("TodoLocList", to_list(function(...)
-    fn.setloclist(0, ...)
-  end, "lopen"))
-  for _, name in ipairs({ "TodoTelescope", "TodoFzfLua" }) do
-    command(name, function(cmd)
-      M.pick(vim.tbl_extend("force", { root = false }, parse_args(cmd.args)))
-    end)
-  end
 end
+
+local function pick(args)
+  require("weld.picker").todo_comments(parse_args(args))
+end
+
+M.commands = {
+  TodoTrouble = function(args)
+    require("weld.trouble").execute("todo " .. args)
+  end,
+  TodoQuickFix = to_list(fn.setqflist, "copen"),
+  TodoLocList = to_list(function(...)
+    fn.setloclist(0, ...)
+  end, "lopen"),
+  TodoTelescope = pick,
+  TodoFzfLua = pick,
+}
+
+start()
 
 return M

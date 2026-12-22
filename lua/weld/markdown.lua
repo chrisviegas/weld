@@ -304,11 +304,15 @@ local function line_info(ctx, row)
   return raw_line(ctx, row)
 end
 
----`keep` marks stay on the cursor line; the others are taken away there so the source can be read.
-local function add(ctx, keep, row, col, opts, replace)
+---`element` is what the mark draws, or `true` when it only hides source text. Marks are taken away on the cursor
+---line so the source can be read, except for the elements in KEEP.
+local KEEP = { code_background = true, virtual_lines = true, [false] = true }
+
+local function add(ctx, element, row, col, opts, replace)
   opts.strict = false
   ctx.marks[#ctx.marks + 1] = {
-    keep = keep,
+    element = element,
+    keep = KEEP[element],
     row = row,
     col = col,
     opts = opts,
@@ -331,13 +335,13 @@ local function add(ctx, keep, row, col, opts, replace)
   end
 end
 
-local function over(ctx, keep, node, opts)
+local function over(ctx, element, node, opts)
   opts.end_row, opts.end_col = node.end_row, node.end_col
-  add(ctx, keep, node.start_row, node.start_col, opts)
+  add(ctx, element, node.start_row, node.start_col, opts)
 end
 
 local function hide(ctx, row, col, end_col)
-  add(ctx, false, row, col, { end_col = end_col, conceal = "" })
+  add(ctx, true, row, col, { end_col = end_col, conceal = "" })
 end
 
 local function inline_width(ctx, node)
@@ -384,7 +388,7 @@ local function link_icon(destination, icon)
 end
 
 local function code_span(ctx, node)
-  over(ctx, true, node, { priority = 140, hl_group = HL .. "CodeInline" })
+  over(ctx, "code_background", node, { priority = 140, hl_group = HL .. "CodeInline" })
   local delimiters = vim.tbl_filter(function(c)
     return c.type == "code_span_delimiter"
   end, children(node))
@@ -409,7 +413,7 @@ local function inline_highlight(ctx, node)
     if top_level(r[1], r[2]) and top_level(r[3], r[4]) then
       hide(ctx, r[1], r[2], r[2] + 2)
       hide(ctx, r[3], r[4] - 2, r[4])
-      add(ctx, true, r[1], r[2], { end_row = r[3], end_col = r[4], hl_group = HL .. "InlineHighlight" })
+      add(ctx, false, r[1], r[2], { end_row = r[3], end_col = r[4], hl_group = HL .. "InlineHighlight" })
     end
   end
 end
@@ -426,7 +430,7 @@ local function link(ctx, node)
     local destination = child(node, "link_destination")
     icon = destination and link_icon(destination.text, icon) or icon
   end
-  add(ctx, false, node.start_row, node.start_col, {
+  add(ctx, "link", node.start_row, node.start_col, {
     priority = 9000,
     hl_mode = "combine",
     virt_text = { { icon, HL .. "Link" } },
@@ -434,11 +438,11 @@ local function link(ctx, node)
   })
   local title = not autolink and child(node, "link_title")
   if title then
-    over(ctx, false, title, { priority = 1000, hl_group = HL .. "LinkTitle" })
+    over(ctx, "link", title, { priority = 1000, hl_group = HL .. "LinkTitle" })
   end
   if autolink then
     hide(ctx, node.start_row, node.start_col, node.start_col + 1)
-    over(ctx, false, node, { priority = 1000, hl_group = HL .. "Link" })
+    over(ctx, "link", node, { priority = 1000, hl_group = HL .. "Link" })
     hide(ctx, node.start_row, node.end_col - 1, node.end_col)
   end
 end
@@ -455,7 +459,7 @@ local function footnote(ctx, node)
     end
     body = body .. SUPERSCRIPT[char]
   end
-  over(ctx, false, node, { virt_text = { { body, HL .. "Link" } }, virt_text_pos = "inline", conceal = "" })
+  over(ctx, "link", node, { virt_text = { { body, HL .. "Link" } }, virt_text_pos = "inline", conceal = "" })
 end
 
 local function wiki_link(ctx, node)
@@ -467,7 +471,7 @@ local function wiki_link(ctx, node)
   local destination, alias = unpack(vim.split(text, "|", { plain = true }))
   hide(ctx, row, first - 2, first)
   hide(ctx, row, last, last + 2)
-  add(ctx, false, row, first, {
+  add(ctx, "link", row, first, {
     priority = 9000,
     hl_mode = "combine",
     virt_text = { { link_icon(destination, "󱗖 "), HL .. "WikiLink" } },
@@ -508,7 +512,7 @@ local function code_block(ctx, node)
 
   for _, part in pairs({ info or false, above or false, below or false }) do
     if part then
-      over(ctx, false, part, { conceal = "" })
+      over(ctx, true, part, { conceal = "" })
     end
   end
   if language and above then
@@ -526,24 +530,24 @@ local function code_block(ctx, node)
     push(line, (icon and icon .. " " or "") .. language.text, { icon_hl or HL .. "CodeFallback", border })
     push(line, info.text:sub(language.end_col - info.start_col + 1), info_hl)
     push(line, fill:rep(body - above.start_col - line_width(line)), fill_hl)
-    add(ctx, false, above.start_row, above.start_col, { virt_text = line, virt_text_pos = "overlay" })
+    add(ctx, "code_language", above.start_row, above.start_col, { virt_text = line, virt_text_pos = "overlay" })
   elseif above then
-    over(ctx, false, above, { conceal_lines = "" })
+    over(ctx, true, above, { conceal_lines = "" })
   end
   if below then
-    over(ctx, false, below, { conceal_lines = "" })
+    over(ctx, true, below, { conceal_lines = "" })
   end
 
   if not language or language.text ~= "diff" then
     for row = first + 1, last - 1 do
-      add(ctx, true, row, node.start_col, {
+      add(ctx, "code_background", row, node.start_col, {
         end_row = row + 1,
         priority = 140,
         hl_group = HL .. "Code",
         hl_eol = true,
       })
       -- cover the background past the block
-      add(ctx, true, row, node.start_col, {
+      add(ctx, "code_background", row, node.start_col, {
         priority = 0,
         virt_text = { { pad(vim.o.columns * 2), PAD } },
         virt_text_win_col = body,
@@ -553,7 +557,7 @@ local function code_block(ctx, node)
   -- blank lines of an indented block have no text to hold the indent
   for i, w in ipairs(node.start_col > 0 and widths or {}) do
     if w == 0 then
-      add(ctx, true, first + i - 1, node.start_col, {
+      add(ctx, false, first + i - 1, node.start_col, {
         priority = 100,
         virt_text = { { pad(node.start_col), PAD } },
         virt_text_pos = "inline",
@@ -569,18 +573,18 @@ local function heading(ctx, node)
   local marker = wrap(ctx.buf, node.ts:named_child(node.type == "atx_heading" and 0 or 1))
   local level = marker.type:match("^setext_h(%d)") or #marker.text:match("#*")
   for row = node.start_row, node.end_row - 1 do
-    add(ctx, false, row, node.start_col, { end_row = row + 1, hl_group = HL .. "H" .. level .. "Bg", hl_eol = true })
+    add(ctx, "head_background", row, node.start_col, { end_row = row + 1, hl_group = HL .. "H" .. level .. "Bg", hl_eol = true })
   end
   if node.type == "setext_heading" then
-    over(ctx, false, marker, { conceal = "" })
-    over(ctx, false, marker, { conceal_lines = "" })
+    over(ctx, true, marker, { conceal = "" })
+    over(ctx, true, marker, { conceal_lines = "" })
   end
 end
 
 local function dash(ctx, node)
   local rows = { node.start_row, node.end_row - 1 }
   for i = 1, rows[2] > rows[1] and 2 or 1 do
-    add(ctx, false, rows[i], 0, {
+    add(ctx, "dash", rows[i], 0, {
       virt_text = { { ("─"):rep(vim.o.columns), HL .. "Dash" } },
       virt_text_pos = "overlay",
     })
@@ -600,7 +604,7 @@ local function bullet(ctx, node)
   end
   local text = pad(leading(marker.text)) .. icon
   local overflow = width(text) > width(marker.text)
-  over(ctx, false, marker, {
+  over(ctx, "bullet", marker, {
     virt_text = { { text, HL .. "Bullet" } },
     virt_text_pos = overflow and "inline" or "overlay",
     conceal = overflow and "" or nil,
@@ -621,7 +625,7 @@ local function quote(ctx, node)
     -- text after the marker replaces the callout's own name
     local line = inline and vim.split(vim.trim(ts.get_node_text(inline, ctx.buf)), "\n", { plain = true })[1] or ""
     local title = #line > #text and vim.startswith(line:lower(), text:lower()) and vim.trim(line:sub(#text + 1))
-    over(ctx, false, callout.node, {
+    over(ctx, "callout", callout.node, {
       virt_text = { { config.icon .. " " .. (title or config.name), highlight } },
       virt_text_pos = "overlay",
       conceal = title and "" or nil,
@@ -637,7 +641,7 @@ local function quote(ctx, node)
     end
     local range = find(marker, ">")[index]
     if range then
-      add(ctx, false, range[1], range[2], {
+      add(ctx, "quote", range[1], range[2], {
         end_row = range[3],
         end_col = range[4],
         virt_text = { { "▋", highlight } },
@@ -923,7 +927,7 @@ local function pipe_table(ctx, node)
   end
 
   local function replace(n, lines)
-    add(ctx, false, n.start_row, n.start_col, { end_row = n.end_row, end_col = n.end_col, conceal_lines = "" }, lines)
+    add(ctx, true, n.start_row, n.start_col, { end_row = n.end_row, end_col = n.end_col, conceal_lines = "" }, lines)
   end
 
   -- cells added before and after a cell's text to fill its column
@@ -986,7 +990,7 @@ local function pipe_table(ctx, node)
   else
     local line = extend(push({}, pad(leading(delim.text))), { middle })
     push(line, pad(width(delim.text) - line_width(line)))
-    over(ctx, false, delim, { virt_text = line, virt_text_pos = "overlay" })
+    over(ctx, "table_border", delim, { virt_text = line, virt_text_pos = "overlay" })
   end
 
   for i, row in ipairs(rows) do
@@ -994,15 +998,15 @@ local function pipe_table(ctx, node)
     local lines = wrap_cells and not fits(row) and wrapped(row, hl) or nil
     if not lines then
       for _, pipe in ipairs(row.pipes) do
-        over(ctx, false, pipe, { virt_text = { { "│", hl } }, virt_text_pos = "overlay" })
+        over(ctx, "table_border", pipe, { virt_text = { { "│", hl } }, virt_text_pos = "overlay" })
       end
       for c, cell in ipairs(row.cells) do
         local r = cell.node.start_row
         local function shift(col, amount)
           if amount > 0 then
-            add(ctx, false, r, col, { priority = 0, virt_text = { { pad(amount), PAD } }, virt_text_pos = "inline" })
+            add(ctx, true, r, col, { priority = 0, virt_text = { { pad(amount), PAD } }, virt_text_pos = "inline" })
           elseif amount < 0 then
-            add(ctx, false, r, col + amount, { priority = 0, end_col = col, conceal = "" })
+            add(ctx, true, r, col + amount, { priority = 0, end_col = col, conceal = "" })
           end
         end
         local left, right = shifts(cols[c], cell)
@@ -1020,11 +1024,11 @@ local function pipe_table(ctx, node)
       local target = edge == "above" and n.start_row - 1 or n.end_row + (n.end_row == n.start_row and 1 or 0)
       if buf_line(ctx.buf, target) == "" and not ctx.used[target] then
         ctx.used[target] = true
-        add(ctx, false, target, 0, { virt_text = line, virt_text_pos = "overlay" })
+        add(ctx, "table_border", target, 0, { virt_text = line, virt_text_pos = "overlay" })
       elseif lines then
         table.insert(lines, edge == "above" and 1 or #lines + 1, line)
       else
-        add(ctx, true, n.start_row, 0, { virt_lines = { line }, virt_lines_above = edge == "above" })
+        add(ctx, "virtual_lines", n.start_row, 0, { virt_lines = { line }, virt_lines_above = edge == "above" })
       end
     end
     if lines then
@@ -1054,7 +1058,7 @@ local HANDLERS = {
     lang = "html",
     query = "(comment) @comment",
     comment = function(ctx, node)
-      over(ctx, false, node, { conceal = "" })
+      over(ctx, true, node, { conceal = "" })
     end,
   },
   {
@@ -1065,7 +1069,7 @@ local HANDLERS = {
     ]],
     bullet = function(ctx, node)
       local icon = BULLETS[(depth(node, "block_sequence") - 1) % #BULLETS + 1]
-      add(ctx, false, node.start_row, node.start_col, {
+      add(ctx, "bullet", node.start_row, node.start_col, {
         virt_text = { { icon, HL .. "Bullet" } },
         virt_text_pos = "overlay",
       })
@@ -1093,9 +1097,21 @@ local HANDLERS = {
   },
 }
 
+local log = {}
+
+local function flush_log()
+  fn.writefile(log, fn.stdpath("state") .. "/render-markdown.log", "a")
+  log = {}
+end
+
 local function build_marks(buf, win, ranges)
   local ok, parser = pcall(ts.get_parser, buf)
   if not ok or not parser then
+    log[#log + 1] = ("%s ERROR [Fail] - %d | %s | no treesitter parser found"):format(
+      fn.strftime("%Y-%m-%d %H:%M:%S"),
+      buf,
+      vim.fs.basename(api.nvim_buf_get_name(buf))
+    )
     return {}
   end
   for _, range in ipairs(ranges) do
@@ -1141,7 +1157,8 @@ end
 ---Rows on screen in `win`, `offset` more on each side; folded rows take no room.
 local function visible(buf, win, offset)
   return api.nvim_win_call(win, function()
-    local top = math.max(fn.line("w0") - 1 - offset, 0)
+    -- Not `line("w0")`: that scrolls a window whose size just changed before its marks are rebuilt.
+    local top = math.max(fn.winsaveview().topline - 1 - offset, 0)
     local bottom, count = top, api.nvim_buf_line_count(buf)
     local size = api.nvim_win_get_height(win) + 2 * offset
     while bottom < count and size > 0 do
@@ -1256,6 +1273,24 @@ local function clear(state)
   state.marks, state.groups, state.tick = {}, {}, nil
 end
 
+---The marks change how many lines a float of `vim.lsp.util.open_floating_preview` needs.
+local function fit_lsp_float(state, win)
+  if not vim.w[win].lsp_floating_bufnr then
+    return
+  end
+  local height = api.nvim_win_text_height(win, {}).all
+  for _, mark in ipairs(state.marks) do
+    height = height + #(mark.replace or {}) + #(mark.opts.virt_lines or {}) - (mark.opts.conceal_lines and 1 or 0)
+  end
+  if height < api.nvim_win_get_height(win) then
+    api.nvim_win_set_height(win, height)
+  end
+  local widest = fn.max(vim.tbl_map(width, api.nvim_buf_get_lines(state.buf, 0, -1, false)))
+  if widest <= api.nvim_win_get_width(win) then
+    vim.wo[win][0].wrap = false
+  end
+end
+
 local function run(state, force)
   local buf = state.buf
   local win = api.nvim_buf_is_valid(buf) and buf_win(buf)
@@ -1295,6 +1330,10 @@ local function run(state, force)
     local marks = build_marks(buf, win, merged)
     clear(state)
     state.marks, state.ranges, state.tick = marks, merged, tick
+    if not state.rendered then
+      state.rendered = true
+      fit_lsp_float(state, win)
+    end
   end
   display(state, win, mode)
 end
@@ -1456,6 +1495,15 @@ local COMMANDS = {
   expand = function() set_reveal(1) end,
   contract = function() set_reveal(-1) end,
   preview = preview,
+  debug = function()
+    local state = bufs[api.nvim_get_current_buf()] or { marks = {}, groups = {} }
+    require("weld.markdown.debug").show(vim.list_extend(vim.list_extend({}, state.marks), state.groups))
+  end,
+  config = function() require("weld.markdown.debug").config() end,
+  log = function()
+    flush_log()
+    vim.cmd.tabnew(fn.stdpath("state") .. "/render-markdown.log")
+  end,
 }
 
 local function matching(prefix, words)
@@ -1484,6 +1532,14 @@ function M.setup()
   end
 
   api.nvim_create_autocmd("ColorScheme", { group = GROUP, callback = set_highlights })
+  api.nvim_create_autocmd("VimLeave", {
+    group = GROUP,
+    callback = function()
+      if #log > 0 then
+        flush_log()
+      end
+    end,
+  })
   api.nvim_create_autocmd("WinResized", {
     group = GROUP,
     callback = function()
@@ -1497,9 +1553,18 @@ function M.setup()
   })
   api.nvim_create_user_command("RenderMarkdown", function(opts)
     local name, value = opts.fargs[1] or "enable", opts.fargs[2]
-    local takes_value = name == "set" or name == "set_buf"
-    if not COMMANDS[name] or #opts.fargs > (takes_value and 2 or 1) or (value and value ~= "true" and value ~= "false") then
-      return vim.notify("RenderMarkdown: invalid command - " .. opts.args, vim.log.levels.ERROR)
+    local err
+    if #opts.fargs > 2 then
+      err = "invalid # arguments - " .. #opts.fargs
+    elseif not COMMANDS[name] then
+      err = "invalid command - " .. name
+    elseif value and name ~= "set" and name ~= "set_buf" then
+      err = "no arguments allowed - " .. name
+    elseif value and value ~= "true" and value ~= "false" then
+      err = ("invalid argument - %s(%s)"):format(name, value)
+    end
+    if err then
+      return vim.notify("render-markdown.nvim: " .. err, vim.log.levels.ERROR)
     end
     local arg
     if value then
@@ -1508,7 +1573,7 @@ function M.setup()
     COMMANDS[name](arg)
   end, {
     nargs = "*",
-    desc = "render-markdown commands",
+    desc = "render-markdown.nvim commands",
     complete = function(lead, cmdline)
       if cmdline:find("%sset%s") or cmdline:find("%sset_buf%s") then
         return matching(lead, { "true", "false" })

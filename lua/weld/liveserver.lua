@@ -216,29 +216,10 @@ function M.status()
   }
 end
 
-function M.setup()
-  local function command(name, run)
-    vim.api.nvim_create_user_command("LiveServer" .. name, function(cmd)
-      run(cmd.args)
-    end, { nargs = "?", complete = "dir" })
-  end
-  local function start(dir)
-    M.start({ dir = dir })
-  end
-  command("Start", start)
-  command("Stop", M.stop)
-  command("Toggle", M.toggle)
-  -- stylua: ignore start
-  vim.keymap.set("n", "<leader>ls", function() start() end, { desc = "Start Live Server" })
-  vim.keymap.set("n", "<leader>lx", function() M.stop("") end, { desc = "Stop Live Server" })
-  vim.keymap.set("n", "<leader>lt", function() M.toggle() end, { desc = "Toggle Live Server" })
-  -- stylua: ignore end
-  vim.api.nvim_create_autocmd("VimLeavePre", {
-    group = vim.api.nvim_create_augroup("WeldLiveServer", { clear = true }),
-    callback = function()
-      vim.iter(vim.tbl_keys(instances)):each(stop)
-    end,
-  })
-end
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  callback = function()
+    vim.iter(vim.tbl_keys(instances)):each(stop)
+  end,
+})
 
 return M

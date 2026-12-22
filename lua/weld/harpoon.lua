@@ -160,7 +160,7 @@ function M.menu()
   vim.wo[win].number = true
   menu = { win = win, buf = buf, cwd = vim.uv.cwd() }
   api.nvim_buf_set_name(buf, "__harpoon-menu__" .. buf)
-  vim.bo[buf].filetype = "weld_harpoon"
+  vim.bo[buf].filetype = "harpoon"
   vim.bo[buf].buftype = "acwrite"
   api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
     return item.path

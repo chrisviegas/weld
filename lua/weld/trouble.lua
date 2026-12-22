@@ -785,7 +785,7 @@ local function preview_buffer(item, scratch)
     vim.bo[item.buf].buflisted = true
     return item.buf
   end
-  local ok, lines = pcall(fn.readfile, item.filename)
+  local ok, lines = pcall(fn.readfile, item.filename, "b")
   if not ok then
     return
   end
@@ -2409,7 +2409,7 @@ local function parse_command(input)
   return ret, errors
 end
 
-local function complete(prefix, line, col)
+function M.complete(prefix, line, col)
   local parsed = parse_command(line:sub(1, col):match("Trouble%s*(.*)$") or "")
   local out = {}
   if not parsed.opts.mode then
@@ -2454,34 +2454,6 @@ function M.execute(input)
     return notify({ "Error parsing command:", "- input: `" .. input .. "`", "Errors:", unpack(errors) }, "ERROR")
   end
   M[parsed.action or "open"](parsed.opts)
-end
-
-function M.setup()
-  api.nvim_create_user_command("Trouble", function(args)
-    M.execute(args.args)
-  end, { nargs = "*", complete = complete, desc = "Trouble" })
-
-  local function map(lhs, command, desc)
-    vim.keymap.set("n", lhs, "<cmd>Trouble " .. command .. "<cr>", { desc = desc, silent = true })
-  end
-  map("<leader>xx", "diagnostics toggle", "Diagnostics (Trouble)")
-  map("<leader>xX", "diagnostics toggle filter.buf=0", "Buffer Diagnostics (Trouble)")
-  map("<leader>cs", "symbols toggle", "Symbols (Trouble)")
-  map("<leader>cS", "lsp toggle", "LSP references/definitions/... (Trouble)")
-  map("<leader>xL", "loclist toggle", "Location List (Trouble)")
-  map("<leader>xQ", "qflist toggle", "Quickfix List (Trouble)")
-
-  for lhs, spec in pairs({ ["[q"] = { "prev", "cprev", "Previous" }, ["]q"] = { "next", "cnext", "Next" } }) do
-    vim.keymap.set("n", lhs, function()
-      if M.is_open() then
-        return M[spec[1]]({ jump = true })
-      end
-      local ok, err = pcall(vim.cmd[spec[2]])
-      if not ok then
-        vim.notify(err, vim.log.levels.ERROR)
-      end
-    end, { desc = spec[3] .. " Trouble/Quickfix Item" })
-  end
 end
 
 M._internal = { resolve = resolve, parse_command = parse_command, build_tree = build_tree, new_item = new_item, matches = matches }

@@ -7,10 +7,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
+use grep_matcher::Matcher;
+use grep_regex::RegexMatcherBuilder;
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 /// Names and paths are raw bytes: Linux file names are not guaranteed to be UTF-8 and a lossy
 /// copy would no longer point at the file.
@@ -127,26 +127,43 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     output.status.success().then_some(output.stdout)
 }
 
-/// `git status` for the worktree containing `path`; `None` outside a worktree.
-pub fn git_status_tree(path: &Path, untracked_all: bool) -> Option<GitStatusMap> {
+/// `git status` for the worktree containing `path`; `None` outside a worktree. What changed between `base` and
+/// HEAD fills in the paths without a status of their own.
+pub fn git_status_tree(path: &Path, untracked_all: bool, base: Option<&str>) -> Option<GitStatusMap> {
     let info = git(path, &["rev-parse", "--absolute-git-dir", "--show-toplevel"])?;
     let mut lines = info.split(|&b| b == b'\n');
     let git_dir = lines.next()?.to_vec();
     let root = lines.next().filter(|l| !l.is_empty())?.to_vec();
     let untracked = if untracked_all { "--untracked-files=all" } else { "--untracked-files=normal" };
+    let dir = Path::new(OsStr::from_bytes(&root));
     let out = git(
-        Path::new(OsStr::from_bytes(&root)),
+        dir,
         &["status", "--porcelain=v2", "-z", "--ignored=traditional", untracked],
     )?;
-    let (entries, parents) = parse_status(&root, &out);
+    let (mut entries, mut parents) = bubble(&root, parse_status(&out));
+    if let Some(out) = base.and_then(|base| git(dir, &["diff", "--name-status", "-z", base, "HEAD", "--"])) {
+        let (changed, above) = bubble(&root, parse_name_status(&out));
+        for (path, code) in changed {
+            if !parents.contains_key(&path) {
+                entries.entry(path).or_insert(code);
+            }
+        }
+        for (path, code) in above {
+            if !entries.contains_key(&path) {
+                parents.entry(path).or_insert(code);
+            }
+        }
+    }
     Some(GitStatusMap { root, git_dir, entries, parents })
 }
 
 type StatusMap = HashMap<Vec<u8>, String>;
 
-fn parse_status(root: &[u8], out: &[u8]) -> (StatusMap, StatusMap) {
-    let mut entries = StatusMap::new();
-    let mut best: HashMap<Vec<u8>, usize> = HashMap::new();
+/// `(relative path, code)` of every record.
+type Records<'a> = Vec<(&'a [u8], Vec<u8>)>;
+
+fn parse_status(out: &[u8]) -> Records<'_> {
+    let mut found = Vec::new();
     let mut records = out.split(|&b| b == 0);
     while let Some(rec) = records.next() {
         // Path position is counted in space-separated fields (see git-status "Porcelain Format Version 2").
@@ -160,10 +177,33 @@ fn parse_status(root: &[u8], out: &[u8]) -> (StatusMap, StatusMap) {
             Some(b'?') | Some(b'!') => (2, rec.get(..1)),
             _ => continue,
         };
-        let (Some(rel), Some(code)) = (rec.splitn(fields, |&b| b == b' ').nth(fields - 1), code)
-        else {
-            continue;
-        };
+        if let (Some(rel), Some(code)) = (rec.splitn(fields, |&b| b == b' ').nth(fields - 1), code) {
+            found.push((rel, code.to_vec()));
+        }
+    }
+    found
+}
+
+/// `git diff --name-status -z`: a letter (renames and copies with a score and the old path first), then the path.
+fn parse_name_status(out: &[u8]) -> Records<'_> {
+    let mut found = Vec::new();
+    let mut fields = out.split(|&b| b == 0);
+    while let (Some(code), Some(mut path)) = (fields.next(), fields.next()) {
+        let Some(&letter) = code.first() else { break };
+        if letter == b'R' || letter == b'C' {
+            let Some(new) = fields.next() else { break };
+            path = new;
+        }
+        found.push((path, vec![letter, b'.']));
+    }
+    found
+}
+
+/// Statuses by absolute path, and the most important one below each directory.
+fn bubble(root: &[u8], records: Records<'_>) -> (StatusMap, StatusMap) {
+    let mut entries = StatusMap::new();
+    let mut best: HashMap<Vec<u8>, usize> = HashMap::new();
+    for (rel, code) in records {
         let rel = rel.strip_suffix(b"/").unwrap_or(rel);
         let mut abs = root.to_vec();
         if !abs.ends_with(b"/") {
@@ -192,7 +232,7 @@ fn parse_status(root: &[u8], out: &[u8]) -> (StatusMap, StatusMap) {
                 }
             }
         }
-        entries.insert(abs, String::from_utf8_lossy(code).into_owned());
+        entries.insert(abs, String::from_utf8_lossy(&code).into_owned());
     }
     let parents = best
         .into_iter()
@@ -213,11 +253,49 @@ pub struct TreeFindOptions {
     pub limit: usize,
 }
 
+/// The fzy score of `needle` in `haystack`, as in neo-tree: `None` when it is not a subsequence.
+fn fzy_score(needle: &[u8], haystack: &[u8]) -> Option<f64> {
+    const MAX_LENGTH: usize = 1024;
+    if needle.is_empty() || haystack.is_empty() || needle.len() > MAX_LENGTH || haystack.len() > MAX_LENGTH {
+        return None;
+    } else if needle.len() == haystack.len() {
+        return Some(f64::INFINITY);
+    }
+    let bonus = |j: usize| match (j.checked_sub(1).map_or(b'/', |p| haystack[p]), haystack[j]) {
+        (b'/' | b'\\', _) => 0.9,
+        (b'-' | b'_' | b' ', _) => 0.8,
+        (b'.', _) => 0.6,
+        (last, this) if last.is_ascii_lowercase() && this.is_ascii_uppercase() => 0.7,
+        _ => 0.0,
+    };
+    // Best score with needle[i] matched exactly at j, and at or before j.
+    let mut ends = vec![f64::NEG_INFINITY; haystack.len()];
+    let mut totals = ends.clone();
+    for (i, wanted) in needle.iter().enumerate() {
+        let gap = if i + 1 == needle.len() { -0.005 } else { -0.01 };
+        let mut best = f64::NEG_INFINITY;
+        let (mut last_end, mut last_total) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for j in 0..haystack.len() {
+            let score = if !wanted.eq_ignore_ascii_case(&haystack[j]) {
+                f64::NEG_INFINITY
+            } else if i == 0 {
+                j as f64 * -0.005 + bonus(j)
+            } else {
+                (last_total + bonus(j)).max(last_end + 1.0)
+            };
+            best = score.max(best + gap);
+            last_end = std::mem::replace(&mut ends[j], score);
+            last_total = std::mem::replace(&mut totals[j], best);
+        }
+    }
+    totals.last().copied().filter(|score| *score > f64::NEG_INFINITY)
+}
+
 /// Find paths for the explorer filter. Returns `(path, is_dir, score)`.
 pub fn tree_find(
     opts: &TreeFindOptions,
     cancel: &AtomicBool,
-) -> Result<Vec<(Vec<u8>, bool, u32)>, String> {
+) -> Result<Vec<(Vec<u8>, bool, f64)>, String> {
     let has_upper = opts.term.chars().any(char::is_uppercase);
     let glob = opts.term.contains(['*', '?', '[', ']', '{', '}', '\\']);
     let glob = if glob && !opts.fuzzy {
@@ -233,9 +311,20 @@ pub fn tree_find(
         None
     };
     let needle = if has_upper { opts.term.clone() } else { opts.term.to_lowercase() };
-    let pattern = Pattern::parse(&opts.term, CaseMatching::Smart, Normalization::Never);
-    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
-    let mut buf = Vec::new();
+    let terms: Vec<_> = opts.term.split_whitespace().collect();
+    // neo-tree only scores what fd finds with this pattern on the absolute path: the distinct characters of the
+    // term, in order and not escaped.
+    let mut candidates = String::from(".*");
+    let mut seen = Vec::new();
+    for c in terms.iter().flat_map(|term| term.chars()) {
+        if !seen.contains(&c) {
+            seen.push(c);
+            candidates.extend([c, '.', '*']);
+        }
+    }
+    let Ok(candidates) = RegexMatcherBuilder::new().case_smart(true).build(&candidates) else {
+        return Ok(Vec::new());
+    };
     let mut found = Vec::new();
 
     let walker = WalkBuilder::new(&opts.root)
@@ -248,20 +337,26 @@ pub fn tree_find(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-        if opts.dirs_only != is_dir && (opts.dirs_only || opts.fuzzy) {
+        let kind = entry.file_type();
+        let is_dir = kind.is_some_and(|t| t.is_dir());
+        if if opts.dirs_only { !is_dir } else { opts.fuzzy && !kind.is_some_and(|t| t.is_file()) } {
             continue;
         }
         let score = if opts.fuzzy {
-            let rel = entry.path().strip_prefix(&opts.root).unwrap_or(entry.path());
-            let rel = rel.to_string_lossy();
-            pattern.score(Utf32Str::new(&rel, &mut buf), &mut matcher)
+            let path = entry.path().as_os_str().as_bytes();
+            if !candidates.is_match(path).unwrap_or(false) {
+                continue;
+            }
+            let mut rel = b"./".to_vec();
+            rel.extend_from_slice(entry.path().strip_prefix(&opts.root).unwrap_or(entry.path()).as_os_str().as_bytes());
+            let scores: Option<Vec<f64>> = terms.iter().map(|term| fzy_score(term.as_bytes(), &rel)).collect();
+            scores.map(|scores| scores.iter().sum()).filter(|total| *total > 0.0)
         } else if let Some(glob) = &glob {
-            glob.is_match(entry.file_name()).then_some(0)
+            glob.is_match(entry.file_name()).then_some(0.0)
         } else {
             let name = entry.file_name().to_string_lossy();
             let hit = if has_upper { name.contains(&needle) } else { name.to_lowercase().contains(&needle) };
-            hit.then_some(0)
+            hit.then_some(0.0)
         };
         if let Some(score) = score {
             found.push((entry.into_path().into_os_string().into_vec(), is_dir, score));
@@ -270,7 +365,7 @@ pub fn tree_find(
             }
         }
     }
-    found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     found.truncate(opts.limit);
     Ok(found)
 }
@@ -355,7 +450,7 @@ mod tests {
              2 R. N... 100644 100644 100644 {h} {h} R100 src/new.rs\0src/old.rs\0\
              u UU N... 1 1 1 1 {h} {h} {h} deep/x/c.rs\0? src/un/\0! target/\0"
         );
-        let (entries, parents) = parse_status(b"/r", out.as_bytes());
+        let (entries, parents) = bubble(b"/r", parse_status(out.as_bytes()));
         let get = |p: &str| entries.get(p.as_bytes()).map(String::as_str);
         assert_eq!(get("/r/src/a b.rs"), Some("M."));
         assert_eq!(get("/r/src/new.rs"), Some("R."));
@@ -365,6 +460,34 @@ mod tests {
         assert_eq!(parents[&b"/r/src".to_vec()], "?");
         assert_eq!(parents[&b"/r/deep".to_vec()], "U");
         assert!(!parents.contains_key(&b"/r".to_vec()));
+    }
+
+    #[test]
+    fn name_status_is_parsed() {
+        let records = parse_name_status(b"M\0a.txt\0R079\0old\0dir/new\0D\0gone\0");
+        let (entries, parents) = bubble(b"/r", records);
+        assert_eq!(entries[&b"/r/a.txt".to_vec()], "M.");
+        assert_eq!(entries[&b"/r/dir/new".to_vec()], "R.");
+        assert_eq!(parents[&b"/r/dir".to_vec()], "R");
+        assert_eq!(entries.len(), 3);
+    }
+
+    /// Expected values printed by neo-tree's filter_fzy.lua.
+    #[test]
+    fn fzy_scores_match_neo_tree() {
+        for (needle, path, score) in [
+            ("expl", "./lua/weld/explorer.lua", 3.805),
+            ("wmd", "./lua/weld/mdpreview.lua", 2.675),
+            ("RB", "./src/ReplaceBuffer.rs", 1.47),
+            ("init", "./lua/weld/init.lua", 3.825),
+            ("a", "./aaaa", 0.875),
+            ("lw", "./long_way-to/the.end/lower", 1.555),
+            ("zz", "./fizz/buzz", 0.955),
+        ] {
+            assert!((fzy_score(needle.as_bytes(), path.as_bytes()).unwrap() - score).abs() < 1e-9, "{needle} {path}");
+        }
+        assert_eq!(fzy_score(b"ba", b"./ab"), None);
+        assert_eq!(fzy_score(b"./A", b"./b"), Some(f64::INFINITY));
     }
 
     #[test]

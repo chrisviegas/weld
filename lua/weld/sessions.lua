@@ -83,22 +83,23 @@ function M.load(opts)
 end
 
 function M.select()
-  local dirs, seen = {}, {}
+  local items, seen = {}, {}
   for _, file in ipairs(M.list()) do
-    local cwd = vim.split(file:sub(#dir + 1, -5), "%%", { plain = true })[1]:gsub("%%", "/")
+    local cwd, branch = unpack(vim.split(file:sub(#dir + 1, -5), "%%", { plain = true }))
+    cwd = cwd:gsub("%%", "/")
     if not seen[cwd] then
       seen[cwd] = true
-      dirs[#dirs + 1] = cwd
+      items[#items + 1] = { session = file, dir = cwd, branch = branch }
     end
   end
-  vim.ui.select(dirs, {
+  vim.ui.select(items, {
     prompt = "Select a session: ",
-    format_item = function(cwd)
-      return vim.fn.fnamemodify(cwd, ":p:~")
+    format_item = function(item)
+      return vim.fn.fnamemodify(item.dir, ":p:~")
     end,
-  }, function(cwd)
-    if cwd then
-      vim.fn.chdir(cwd)
+  }, function(item)
+    if item then
+      vim.fn.chdir(item.dir)
       M.load()
     end
   end)
@@ -108,19 +109,26 @@ function M.setup(opts)
   opts = opts or {}
   dir = opts.dir and vim.fs.normalize(opts.dir) .. "/" or dir
   need = opts.need or need
-  -- Only once a file was read, so that a bare start does not save anything.
+  -- Only once a file was read or one of the keys was used, so that a bare start does not save anything.
   api.nvim_create_autocmd("BufReadPre", {
     group = api.nvim_create_augroup("weld_sessions", { clear = true }),
-    once = true,
     callback = M.start,
   })
+  local function map(lhs, desc, run)
+    vim.keymap.set("n", lhs, function()
+      if #api.nvim_get_autocmds({ group = "weld_sessions", event = "BufReadPre" }) > 0 then
+        M.start()
+      end
+      run()
+    end, { desc = desc })
+  end
 
-  vim.keymap.set("n", "<leader>qs", M.load, { desc = "Restore Session" })
-  vim.keymap.set("n", "<leader>qS", M.select, { desc = "Select Session" })
-  vim.keymap.set("n", "<leader>ql", function()
+  map("<leader>qs", "Restore Session", M.load)
+  map("<leader>qS", "Select Session", M.select)
+  map("<leader>ql", "Restore Last Session", function()
     M.load({ last = true })
-  end, { desc = "Restore Last Session" })
-  vim.keymap.set("n", "<leader>qd", M.stop, { desc = "Don't Save Current Session" })
+  end)
+  map("<leader>qd", "Don't Save Current Session", M.stop)
 end
 
 return M

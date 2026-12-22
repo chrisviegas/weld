@@ -126,8 +126,8 @@ function M.submit_replace_edits(root, files, cb)
   return safe_submit(function(mod, r, f) return mod.submit_replace_edits(r, f) end, cb, root, files)
 end
 
-function M.submit_git_status_tree(root, untracked_all, cb)
-  return safe_submit(function(mod, r, all) return mod.submit_git_status_tree(r, all) end, cb, root, untracked_all)
+function M.submit_git_status_tree(root, untracked_all, base, cb)
+  return safe_submit(function(mod, r, all, ref) return mod.submit_git_status_tree(r, all, ref) end, cb, root, untracked_all, base)
 end
 
 function M.submit_scan_dirs(dirs, cb)

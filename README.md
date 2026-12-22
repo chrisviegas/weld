@@ -19,7 +19,7 @@ Um único plugin unificado em **Rust** (`cdylib` via `mlua =0.11.6` + Linux `eve
   - Visual: `theme.lua` + `theme/aether.lua` (Omarchy com troca ao vivo), `statusline.lua`, `statuscolumn.lua`, `noice.lua`, `ui.lua` (notificações, `vim.ui.input`, `vim.ui.select`), `dashboard.lua`, `indent.lua`, `zen.lua`, `dim.lua`, `visuals.lua`.
   - Edição: `completion/`, `snippets.lua`, `copilot.lua` (desligado por padrão), `autopair.lua`, `autotag.lua`, `comments.lua`, `textobjects.lua`, `flash/`, `editing.lua`.
   - Código: `lsp.lua` + `lsp/`, `treesitter/`, `format.lua`, `lint.lua`, `schemastore.lua`, `venv.lua`.
-  - Ferramentas: `picker/`, `explorer.lua`, `git.lua`, `replace.lua`, `trouble.lua`, `harpoon.lua`, `sessions.lua`, `terminal.lua`, `scratch.lua`, `whichkey.lua`, `toggles.lua`, `liveserver.lua`, `mdpreview.lua`.
+  - Ferramentas: `picker/`, `explorer.lua`, `git.lua`, `replace.lua`, `trouble.lua`, `harpoon.lua`, `sessions.lua`, `terminal.lua`, `scratch.lua`, `whichkey.lua`, `toggles.lua`, `liveserver.lua`, `mdpreview.lua`. `tools.lua` registra atalhos, comandos e gatilhos; cada ferramenta carrega no primeiro uso.
 - **`nvim-config/init.lua`** — config standalone sem `lazy.nvim` nem `LazyVim`.
 - **`docs/`** — [01-lazyvim-native-inventory.md](docs/01-lazyvim-native-inventory.md) e [02-architecture-and-roadmap.md](docs/02-architecture-and-roadmap.md).
 

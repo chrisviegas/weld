@@ -33,8 +33,8 @@ end
 local function lines(buf)
   return api.nvim_buf_get_lines(buf or 0, 0, -1, false)
 end
-local function row_of(text)
-  for i, line in ipairs(lines()) do
+local function row_of(text, buf)
+  for i, line in ipairs(lines(buf)) do
     if line:find(text, 1, true) then
       return i
     end
@@ -106,6 +106,26 @@ end
 
 local tests = {}
 
+function tests.a_bare_start_loads_no_tool()
+  fn.mkdir("lazy/sub", "p")
+  write("lazy/late.lua", [[
+    local heavy = vim.tbl_filter(function(name)
+      return package.loaded["weld." .. name] ~= nil
+    end, { "explorer", "replace", "trouble", "todo", "liveserver", "mdpreview", "markdown", "http" })
+    vim.cmd.edit("sub")
+    vim.wait(2000, function()
+      return vim.bo.filetype == "weld_explorer"
+    end, 10)
+    io.write(table.concat(heavy, " ") .. "|" .. vim.bo.filetype .. "|" .. vim.fn.exists(":Explore"))
+    vim.cmd("qa!")
+  ]])
+  local init = api.nvim_get_runtime_file("lua/weld/init.lua", false)[1]:gsub("lua/weld/init.lua$", "nvim-config/init.lua")
+  local out = vim.system({ vim.v.progpath, "--headless", "-n", "-i", "NONE", "-u", init, "+luafile late.lua" }, {
+    cwd = dir .. "/lazy",
+  }):wait(20000)
+  eq("|weld_explorer|2", out.stdout, "loaded | after :edit directory | netrw")
+end
+
 function tests.explorer_helpers()
   local I = require("weld.explorer")._internal
   eq({ "a1.lua", "a2.lua", "b.lua" }, I.brace_expand("{a{1..2},b}.lua"), "nested braces")
@@ -152,6 +172,127 @@ function tests.explorer_renames_with_the_language_server()
   eq(0, fn.bufexists(dir .. "/tree/old.lua"), "the old buffer is gone")
   eq({ "require('new')" }, lines(fn.bufnr(dir .. "/tree/user.lua")), "workspace edit")
   vim.cmd("Neotree close")
+  client:stop(true)
+end
+
+--- Open the tree of `path` with `args` and wait until it shows `text`.
+local function tree(path, text, args)
+  vim.cmd("Neotree dir=" .. path .. " " .. (args or ""))
+  wait("the tree with " .. text, function()
+    return vim.bo.filetype == "weld_explorer" and row_of(text)
+  end)
+end
+
+function tests.explorer_ranks_the_filter_as_neo_tree()
+  for _, name in ipairs({ "lua/all.lua", "init.lua", "lunar/x/a.txt", "readme" }) do
+    write("rank/" .. name, "")
+  end
+  tree(dir .. "/rank", "init.lua")
+  local buf = api.nvim_get_current_buf()
+  feed("#")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "lua" })
+  api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+  wait("the filter", function()
+    return row_of("all.lua", buf) and not row_of("readme", buf)
+  end)
+  assert(row_of("a.txt", buf), "the path counts, letters in order are enough")
+  feed("<esc>")
+  vim.cmd("Neotree close")
+end
+
+function tests.explorer_moves_and_window_picker()
+  write("move/sub/a.txt", "")
+  tree(dir .. "/move", "sub")
+  api.nvim_win_set_cursor(0, { row_of("sub"), 0 })
+  feed("m")
+  eq({ "" }, lines(), "a directory is moved into an empty path")
+  feed("<esc>")
+  tree(dir .. "/move", "sub")
+  api.nvim_win_set_cursor(0, { row_of("sub"), 0 })
+  feed("w")
+  wait("the open directory", function()
+    return row_of("a.txt")
+  end)
+  api.nvim_win_set_cursor(0, { row_of("a.txt"), 0 })
+  local messages = fn.execute("messages clear | normal w")
+  assert((messages .. fn.execute("messages")):find("install window-picker", 1, true), "as neo-tree without the plugin")
+  eq("weld_explorer", vim.bo.filetype, "nothing was opened")
+  vim.cmd("Neotree close")
+end
+
+function tests.explorer_git_base()
+  local function git(...)
+    local out = vim.system({ "git", "-C", dir .. "/base", "-c", "user.name=t", "-c", "user.email=t@t", ... }):wait()
+    assert(out.code == 0, out.stderr)
+  end
+  write("base/old.txt", "1\n")
+  vim.system({ "git", "init", "-q", "-b", "main", dir .. "/base" }):wait()
+  git("add", ".")
+  git("commit", "-qm", "one")
+  write("base/new.txt", "1\n")
+  git("add", ".")
+  git("commit", "-qm", "two")
+  vim.cmd.cd("base")
+  tree(dir .. "/base", "new.txt", "git_status git_base=HEAD~1")
+  assert(not row_of("old.txt"), "only what changed since the base")
+  vim.cmd("Neotree close")
+  vim.cmd.cd("..")
+end
+
+function tests.explorer_lists_terminals()
+  write("term/a.txt", "")
+  vim.cmd.edit("term/a.txt")
+  vim.cmd.cd("term")
+  vim.cmd("terminal sleep 60")
+  local buf = api.nvim_get_current_buf()
+  tree(dir .. "/term", "sleep", "buffers")
+  assert(row_of("TERMINALS") < row_of("sleep"), "in a group of their own")
+  api.nvim_win_set_cursor(0, { row_of("sleep"), 0 })
+  feed("<cr>")
+  eq(buf, api.nvim_get_current_buf(), "opened")
+  vim.cmd("Neotree close")
+  api.nvim_buf_delete(buf, { force = true })
+  vim.cmd.cd("..")
+end
+
+function tests.trouble_call_hierarchy()
+  write("calls/a.txt", "function target()\n  helper()\nend\n\nfunction caller()\n  target() target()\nend\n")
+  write("calls/b.txt", "function helper()\nend\n")
+  vim.cmd.edit("calls/a.txt")
+  local function range(line, from, to)
+    return { start = { line = line, character = from }, ["end"] = { line = line, character = to } }
+  end
+  local function item(name, file, line)
+    local at = range(line, 9, 9 + #name)
+    return { name = name, kind = 12, uri = vim.uri_from_fname(dir .. "/calls/" .. file), range = at, selectionRange = at }
+  end
+  local client = language_server({ callHierarchyProvider = true }, {
+    ["textDocument/prepareCallHierarchy"] = function()
+      return { item("target", "a.txt", 0) }
+    end,
+    ["callHierarchy/incomingCalls"] = function()
+      return { { from = item("caller", "a.txt", 4), fromRanges = { range(5, 2, 8), range(5, 11, 17) } } }
+    end,
+    ["callHierarchy/outgoingCalls"] = function()
+      return { { to = item("helper", "b.txt", 0), fromRanges = { range(1, 2, 8) } } }
+    end,
+  })
+  local main = api.nvim_get_current_win()
+  vim.cmd("Trouble lsp_incoming_calls focus=true")
+  wait("both calls", function()
+    return row_of("caller() [6, 3]") and row_of("caller() [6, 12]")
+  end)
+  api.nvim_win_set_cursor(0, { row_of("[6, 12]"), 0 })
+  feed("<cr>")
+  eq({ 6, 11 }, api.nvim_win_get_cursor(main), "the call site")
+  vim.cmd("Trouble lsp_incoming_calls close")
+  vim.cmd("Trouble lsp_outgoing_calls focus=true")
+  wait("the called function", function()
+    return row_of("helper() [1, 10]")
+  end)
+  feed("G<cr>")
+  eq("b.txt", fn.expand("%:t"), "its file")
+  vim.cmd("Trouble lsp_outgoing_calls close")
   client:stop(true)
 end
 
@@ -291,6 +432,21 @@ local function replace(before)
   end
 end
 
+function tests.todo_picker()
+  write("todos/a.lua", "-- TODO: one\n-- HACK: two\n")
+  vim.cmd.cd("todos")
+  local picker = require("weld.picker").todo_comments({ keywords = { "TODO" } })
+  wait("the results", function()
+    return #picker.items > 0
+  end)
+  eq({ "a.lua:1:4:-- TODO: one" }, vim.tbl_map(function(item)
+    return item.text
+  end, picker.items), "only the wanted keyword")
+  eq("todo_comments", picker.source_name, "source name")
+  picker.picker:close()
+  vim.cmd.cd("..")
+end
+
 function tests.replace_never_loses_edits()
   for _, name in ipairs({ "clean", "open", "stale", "unsaved" }) do
     write("r/" .. name .. ".txt", "foo\n")
@@ -312,8 +468,8 @@ function tests.replace_never_loses_edits()
     return lines(open)[1] == "bar"
   end)
   vim.wait(100)
-  eq("foo, changed by someone else\n", read("r/stale.txt"), "file changed since the search")
-  eq("foo\n", read("r/unsaved.txt"), "file with unsaved changes")
+  eq("bar, changed by someone else\n", read("r/stale.txt"), "file changed since the search")
+  eq("bar\n", read("r/unsaved.txt"), "file with unsaved changes")
   eq({ "foo, being edited" }, lines(unsaved), "unsaved text")
   api.nvim_buf_call(open, function()
     vim.cmd("silent undo")

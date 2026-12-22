@@ -1,5 +1,4 @@
 //! Project-wide search and replace with ripgrep's semantics (same crates, flags and messages).
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -10,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use grep_matcher::{Captures, Matcher as GrepMatcher};
-use grep_regex::{RegexCaptures, RegexMatcher, RegexMatcherBuilder};
+use grep_pcre2::RegexMatcherBuilder as Pcre2Builder;
+use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
 };
@@ -34,8 +34,6 @@ pub struct ReplaceOptions {
     pub text: Option<Vec<u8>>,
     /// Stop after this many matches; 0 is no limit.
     pub max_matches: usize,
-    /// Real path -> stamp the caller last saw. A file with another stamp is not written.
-    pub stamps: HashMap<PathBuf, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +105,7 @@ Supported ripgrep flags:
   --no-ignore-exclude          --no-require-git           -u, --unrestricted
   -L, --follow                 -d, --max-depth=NUM        --max-filesize=NUM[KMG]
   -m, --max-count=NUM          --one-file-system          -r, --replace=TEXT
+  -P, --pcre2                  --engine=ENGINE (default, pcre2, auto)
   --ignore-file=PATH           --sort=KEY                 --sortr=KEY (path, modified, accessed, created)";
 
 const SHORT_FLAGS: &[(char, &str)] = &[
@@ -131,6 +130,7 @@ const SHORT_FLAGS: &[(char, &str)] = &[
     ('d', "max-depth"),
     ('m', "max-count"),
     ('r', "replace"),
+    ('P', "pcre2"),
     ('n', "line-number"),
     ('H', "with-filename"),
     ('h', "help"),
@@ -152,10 +152,37 @@ const VALUE_FLAGS: &[&str] = &[
     "ignore-file",
     "sort",
     "sortr",
+    "engine",
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Engine {
+    Default,
+    Pcre2,
+    Auto,
+}
+
+/// Run `$body` with `$matcher` compiled by the engine the flags ask for.
+macro_rules! with_matcher {
+    ($flags:expr, $pattern:expr, |$matcher:ident| $body:expr) => {
+        match $flags.default_matcher($pattern) {
+            Some(Ok($matcher)) => $body,
+            Some(Err(e)) if $flags.engine == Engine::Default => Err(e),
+            failed => match $flags.pcre2.build($pattern) {
+                Ok($matcher) => $body,
+                Err(e) => Err(match failed {
+                    Some(Err(first)) => format!("{first}\n\nPCRE2 regex engine error:\nrg: {e}"),
+                    _ => format!("rg: {e}"),
+                }),
+            },
+        }
+    };
+}
+
 struct Flags {
+    engine: Engine,
     regex: RegexMatcherBuilder,
+    pcre2: Pcre2Builder,
     searcher: SearcherBuilder,
     multiline: bool,
     replacement: Option<String>,
@@ -194,7 +221,9 @@ impl Flags {
         let mut types = TypesBuilder::new();
         types.add_defaults();
         let mut flags = Flags {
+            engine: Engine::Default,
             regex: RegexMatcherBuilder::new(),
+            pcre2: Pcre2Builder::new(),
             searcher: SearcherBuilder::new(),
             multiline: false,
             replacement: opts.replacement.clone(),
@@ -222,6 +251,13 @@ impl Flags {
             reverse: false,
         };
         flags.regex.multi_line(true);
+        flags
+            .pcre2
+            .multi_line(true)
+            .utf(true)
+            .ucp(true)
+            .jit_if_available(true)
+            .max_jit_stack_size(Some(10 << 20));
 
         let mut args = opts.flags.iter();
         while let Some(arg) = args.next() {
@@ -310,6 +346,14 @@ impl Flags {
                     };
                     self.reverse = name == "sortr" && value != "none";
                 }
+                "engine" => {
+                    self.engine = match value.as_str() {
+                        "default" => Engine::Default,
+                        "pcre2" => Engine::Pcre2,
+                        "auto" => Engine::Auto,
+                        _ => return Err(format!("rg: error parsing flag --engine: unrecognized regex engine '{value}'")),
+                    }
+                }
                 _ => self.replacement = Some(value),
             }
             return Ok(());
@@ -317,32 +361,44 @@ impl Flags {
         match name {
             "ignore-case" => {
                 self.regex.case_insensitive(true).case_smart(false);
+                self.pcre2.caseless(true).case_smart(false);
             }
             "case-sensitive" => {
                 self.regex.case_insensitive(false).case_smart(false);
+                self.pcre2.caseless(false).case_smart(false);
             }
             "smart-case" => {
                 self.regex.case_insensitive(false).case_smart(true);
+                self.pcre2.caseless(false).case_smart(true);
             }
             "fixed-strings" | "no-fixed-strings" => {
                 self.regex.fixed_strings(name == "fixed-strings");
+                self.pcre2.fixed_strings(name == "fixed-strings");
             }
             "word-regexp" => {
                 self.regex.word(true).whole_line(false);
+                self.pcre2.word(true).whole_line(false);
             }
             "line-regexp" => {
                 self.regex.whole_line(true).word(false);
+                self.pcre2.whole_line(true).word(false);
             }
+            "pcre2" => self.engine = Engine::Pcre2,
+            "auto-hybrid-regex" => self.engine = Engine::Auto,
+            "no-pcre2" | "no-auto-hybrid-regex" => self.engine = Engine::Default,
             "multiline" => self.multiline = true,
             "no-multiline" => self.multiline = false,
             "multiline-dotall" => {
                 self.regex.dot_matches_new_line(true);
+                self.pcre2.dotall(true);
             }
             "crlf" => {
                 self.regex.crlf(true);
+                self.pcre2.crlf(true);
             }
             "no-unicode" => {
                 self.regex.unicode(false);
+                self.pcre2.utf(false).ucp(false);
             }
             "invert-match" => {
                 self.searcher.invert_match(true);
@@ -381,12 +437,22 @@ impl Flags {
         Ok(())
     }
 
-    fn matcher(&mut self, pattern: &str) -> Result<RegexMatcher, String> {
+    /// `None` when only PCRE2 is asked for.
+    fn default_matcher(&mut self, pattern: &str) -> Option<Result<RegexMatcher, String>> {
+        if self.engine == Engine::Pcre2 {
+            return None;
+        }
         if !self.multiline {
             self.regex.line_terminator(Some(b'\n'));
         }
-        self.regex.build(pattern).map_err(|e| {
+        Some(self.regex.build(pattern).map_err(|e| {
             let e = format!("rg: {e}");
+            if self.engine == Engine::Default && (e.contains("backreferences") || e.contains("look-around")) {
+                return format!(
+                    "{e}\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\n\
+                     and look-around."
+                );
+            }
             if e.contains("literal \"\\n\" is not allowed") {
                 format!(
                     "{e}\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\n\
@@ -395,7 +461,7 @@ impl Flags {
             } else {
                 e
             }
-        })
+        }))
     }
 
     fn searcher(&mut self) -> Searcher {
@@ -469,24 +535,24 @@ fn stamp(path: &Path) -> String {
     format!("{}:{modified}", meta.len())
 }
 
-struct Collect<'a> {
-    matcher: &'a RegexMatcher,
+struct Collect<'a, M: GrepMatcher> {
+    matcher: &'a M,
     replacement: Option<&'a [u8]>,
     /// Stop once this many matches were seen; 0 is no limit.
     limit: usize,
-    caps: RegexCaptures,
+    caps: M::Captures,
     count: usize,
     binary: bool,
     blocks: Vec<FoundLines>,
 }
 
-impl<'a> Collect<'a> {
-    fn new(matcher: &'a RegexMatcher, replacement: Option<&'a [u8]>, limit: usize) -> Self {
+impl<'a, M: GrepMatcher> Collect<'a, M> {
+    fn new(matcher: &'a M, replacement: Option<&'a [u8]>, limit: usize) -> Self {
         Collect {
             matcher,
             replacement,
             limit,
-            caps: matcher.new_captures().expect("regex captures"),
+            caps: matcher.new_captures().ok().expect("regex captures"),
             count: 0,
             binary: false,
             blocks: Vec::new(),
@@ -504,7 +570,7 @@ impl<'a> Collect<'a> {
     }
 }
 
-impl Sink for Collect<'_> {
+impl<M: GrepMatcher> Sink for Collect<'_, M> {
     type Error = io::Error;
 
     fn matched(&mut self, searcher: &Searcher, found: &SinkMatch<'_>) -> Result<bool, io::Error> {
@@ -536,7 +602,7 @@ impl Sink for Collect<'_> {
                     });
                     true
                 })
-                .map_err(io::Error::other)?;
+                .map_err(|e| io::Error::other(e.to_string()))?;
         }
         self.count += spans.len();
         self.push(found.line_number(), found.absolute_byte_offset(), found.bytes(), Some(spans));
@@ -607,7 +673,15 @@ pub fn preview_replace(opts: &ReplaceOptions, cancel: &AtomicBool) -> Result<Rep
             ..Default::default()
         });
     }
-    let matcher = flags.matcher(&opts.pattern)?;
+    with_matcher!(flags, &opts.pattern, |matcher| preview_with(opts, flags, matcher, cancel))
+}
+
+fn preview_with<M: GrepMatcher + Sync>(
+    opts: &ReplaceOptions,
+    mut flags: Flags,
+    matcher: M,
+    cancel: &AtomicBool,
+) -> Result<ReplacePreviewResult, String> {
     let mut searcher = flags.searcher();
     let replacement = flags.replacement.as_ref().map(|r| r.as_bytes());
 
@@ -633,8 +707,10 @@ pub fn preview_replace(opts: &ReplaceOptions, cancel: &AtomicBool) -> Result<Rep
     let files = Mutex::new(Vec::new());
     let read_errors = Mutex::new(Vec::new());
     let total = AtomicUsize::new(0);
+    let searched = AtomicBool::new(false);
     let exceeded = || opts.max_matches > 0 && total.load(Ordering::Relaxed) > opts.max_matches;
     let visit = |path: &Path, shown: Vec<u8>, searcher: &mut Searcher| {
+        searched.store(true, Ordering::Relaxed);
         let stamp = stamp(path);
         let limit = if opts.max_matches > 0 { opts.max_matches + 1 } else { 0 };
         let mut found = Collect::new(&matcher, replacement, limit);
@@ -653,6 +729,13 @@ pub fn preview_replace(opts: &ReplaceOptions, cancel: &AtomicBool) -> Result<Rep
     };
     let mut errors = walk_files(&flags, opts, cancel, visit, &searcher)?;
     errors.extend(read_errors.into_inner().unwrap());
+    if opts.paths.is_empty() && !searched.into_inner() && !cancel.load(Ordering::Relaxed) {
+        errors.push(
+            "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n\
+             Running with --debug will show why files are being skipped."
+                .to_string(),
+        );
+    }
     let mut files = files.into_inner().unwrap();
     files.sort_by(|a, b| a.path.cmp(&b.path));
     // Two of the given paths may hold the same file.
@@ -722,7 +805,7 @@ fn uses_crlf(content: &[u8]) -> bool {
         .is_some_and(|at| at > 0 && content[at - 1] == b'\r')
 }
 
-const CHANGED: &str = "skipped, it changed since the search or has unsaved changes";
+const CHANGED: &str = "skipped, it changed since the search";
 
 /// Run `edit` over `items` from a few threads; it returns the number of changes it wrote.
 fn write_files<T: Sync>(
@@ -760,10 +843,18 @@ fn write_files<T: Sync>(
     result
 }
 
-/// Replace every match on disk. Files whose stamp differs from the given one are skipped.
+/// Replace every match on disk, in the files as they are now.
 pub fn apply_replace(opts: &ReplaceOptions, cancel: &AtomicBool) -> Result<ReplaceApplyResult, String> {
     let mut flags = Flags::parse(opts)?;
-    let matcher = flags.matcher(&opts.pattern)?;
+    with_matcher!(flags, &opts.pattern, |matcher| apply_with(opts, flags, matcher, cancel))
+}
+
+fn apply_with<M: GrepMatcher + Sync>(
+    opts: &ReplaceOptions,
+    mut flags: Flags,
+    matcher: M,
+    cancel: &AtomicBool,
+) -> Result<ReplaceApplyResult, String> {
     (flags.before, flags.after) = (0, 0);
     let searcher = flags.searcher();
     let replacement = flags.replacement.clone().unwrap_or_default();
@@ -786,10 +877,6 @@ pub fn apply_replace(opts: &ReplaceOptions, cancel: &AtomicBool) -> Result<Repla
     let builder = &flags.searcher;
     let edit = |(path, _): &(PathBuf, Vec<u8>)| -> Result<usize, String> {
         let before = stamp(path);
-        let real = fs::canonicalize(path).map_err(|e| e.to_string())?;
-        if opts.stamps.get(&real).is_some_and(|seen| *seen != before) {
-            return Err(CHANGED.to_string());
-        }
         let content = fs::read(path).map_err(|e| e.to_string())?;
         let bom = bom_length(&content)?;
         let crlf = uses_crlf(&content);
@@ -949,6 +1036,7 @@ mod tests {
         assert_eq!(shown(&run("foo.x", "-t rust").unwrap()), ["a.rs"]);
         assert_eq!(shown(&run("foo.x", "-g!*.py").unwrap()), ["a.rs"]);
         assert_eq!(run("foo", "-w").unwrap().total_matches, 1);
+        assert!(run("foo", "-g*.none").unwrap().errors[0].contains("No files were searched"));
         let context = run("two", "-C1").unwrap();
         let lines: Vec<_> = context.files[0].blocks.iter().map(|b| (b.line, b.spans.is_some())).collect();
         assert_eq!(lines, [(2, false), (3, true), (4, false)]);
@@ -1019,16 +1107,18 @@ mod tests {
     }
 
     #[test]
-    fn stale_files_are_not_written() {
-        let dir = project(&[("a.txt", b"foo\n"), ("b.txt", b"foo\n")]);
-        let mut opts = options(&dir, "foo", "bar", "");
-        let real = fs::canonicalize(dir.path().join("a.txt")).unwrap();
-        opts.stamps.insert(real, preview_replace(&opts, &LIVE).unwrap().files[0].stamp.clone());
-        fs::write(dir.path().join("a.txt"), "foo, edited\n").unwrap();
-        let applied = apply_replace(&opts, &LIVE).unwrap();
-        assert_eq!((applied.files_changed, applied.errors.len()), (1, 1));
-        assert_eq!(read(&dir, "a.txt"), b"foo, edited\n");
-        assert_eq!(read(&dir, "b.txt"), b"bar\n");
+    fn pcre2_engine() {
+        let dir = project(&[("a.txt", b"foobar foobaz\nFOObaz foofoo\n")]);
+        let run = |pattern: &str, flags: &str| preview_replace(&options(&dir, pattern, "[$1]", flags), &LIVE);
+        assert!(run("foo(?=baz)", "").unwrap_err().contains("with the --pcre2 flag"));
+        assert!(run("foo(?=baz", "--engine=auto").unwrap_err().contains("PCRE2 regex engine error"));
+        assert_eq!(run("foo(?=baz)", "-P").unwrap().total_matches, 1);
+        assert_eq!(run("foo(?=baz)", "-iP").unwrap().total_matches, 2);
+        assert_eq!(run("foo(?=baz)", "--engine auto").unwrap().total_matches, 1);
+        assert_eq!(run(r"baz\nFOO", "-PU").unwrap().total_matches, 1);
+        let applied = apply_replace(&options(&dir, r"(foo)\1|(?<=foo)bar", "<$1>", "-P"), &LIVE).unwrap();
+        assert_eq!(applied.replacements, 2);
+        assert_eq!(read(&dir, "a.txt"), b"foo<> foobaz\nFOObaz <foo>\n");
     }
 
     #[test]

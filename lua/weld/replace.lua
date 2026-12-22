@@ -963,7 +963,6 @@ local function search(s)
   local inputs = input_values(s)
   local range, range_err = buffer_range(s, inputs.paths)
   s.status, s.stats, s.message = "progress", { matches = 0, files = 0 }, nil
-  s.stamps = {}
   s.row_offset = range and range.first - 1 or 0
   s.first_row, s.first_col = range and range.first, range and range.first_col
   s.range_file = range and range.file
@@ -1019,9 +1018,6 @@ local function search(s)
     end
     if ev.message then
       append_text(s, ev.message, "Normal")
-    end
-    for _, file in ipairs(ev.files) do
-      s.stamps[file.path] = file.stamp
     end
     append_files(s, ev.files)
     highlight_results(s)
@@ -1322,17 +1318,6 @@ end
 -- Writing
 ---------------------------------------------------------------------------------------------------
 
---- Paths of files with unsaved changes. Those are never written.
-local function unsaved_files()
-  local out = {}
-  for _, buf in ipairs(api.nvim_list_bufs()) do
-    if vim.bo[buf].modified and vim.bo[buf].buftype == "" then
-      out[api.nvim_buf_get_name(buf)] = true
-    end
-  end
-  return out
-end
-
 local function busy(s)
   if s.writing or s.search_token then
     notify((s.writing or "search") .. " in progress")
@@ -1353,9 +1338,15 @@ local function write(s, name, total, submit, done)
   local started = uv.now()
   vim.bo[s.buf].modifiable = false
   s.writing, s.status = name, "progress"
-  s.message = name .. " 0 / " .. total .. " (buffer temporarily not modifiable)"
-  render_header(s)
+  local function progress(count)
+    s.message = ("%s %d / %d (buffer temporarily not modifiable)"):format(name, count, total)
+    render_header(s)
+  end
+  progress(0)
   s.write_job = submit(function(ev)
+    if ev.ok and api.nvim_buf_is_valid(s.buf) then
+      progress(ev.files_changed)
+    end
     -- Even when the results are gone: other windows may show the files. `undoreload` keeps the
     -- old text of large files in their undo history too.
     local undoreload = vim.o.undoreload
@@ -1409,7 +1400,6 @@ local function sync(s, first, last, opts)
     return decline(s, "sync disabled for multiline search/replace!")
   end
 
-  local unsaved = unsaved_files()
   local files, by_name, trimmed = {}, {}, 0
   for _, item in ipairs(result_lines(s, first, last)) do
     local loc = item.loc
@@ -1422,7 +1412,7 @@ local function sync(s, first, last, opts)
     if new and (s.replacing or new ~= loc.source) then
       local file = by_name[loc.filename]
       if not file then
-        file = { path = loc.filename, edits = {}, stamp = unsaved[absolute(s, loc.filename)] and "unsaved" or nil }
+        file = { path = loc.filename, edits = {} }
         by_name[loc.filename] = file
         files[#files + 1] = file
       end
@@ -1449,9 +1439,6 @@ local function sync(s, first, last, opts)
       end
     end
     mark_unsynced(s, 0, -1)
-    for path in pairs(by_name) do
-      s.stamps[path] = nil
-    end
     if opts.notify ~= false then
       notify(complete and "synced changes!" or s.message, not complete and vim.log.levels.WARN or nil)
     end
@@ -1521,8 +1508,6 @@ local function replace(s)
   options.replacement = not s.interpreter and inputs.replacement or nil
 
   local function done()
-    -- The files are not what the search saw anymore, but the next replace starts from them.
-    s.stamps = {}
     notify(s.message)
     M.history_add(s)
   end
@@ -1551,16 +1536,8 @@ local function replace(s)
     end)
   end
 
-  local stamps = {}
-  for path, stamp in pairs(s.stamps) do
-    stamps[uv.fs_realpath(absolute(s, path)) or path] = stamp
-  end
-  for path in pairs(unsaved_files()) do
-    stamps[uv.fs_realpath(path) or path] = "unsaved"
-  end
   local total = s.stats and s.stats.files or 0
   if not s.interpreter then
-    options.stamps = stamps
     return write(s, "replace", total, function(cb)
       return bridge.submit_replace_apply(options, cb)
     end, done)
@@ -1573,14 +1550,13 @@ local function replace(s)
         return cb({ ok = not err, error = err, errors = {}, files_changed = 0, cancelled = true })
       end
       local files = vim.tbl_map(function(file)
-        local seen = stamps[uv.fs_realpath(absolute(s, file.path))]
         local spans = {}
         for _, block in ipairs(file.blocks) do
           for _, span in ipairs(block.spans or {}) do
             spans[#spans + 1] = { block.offset + span.start, block.offset + span.stop, span.replacement }
           end
         end
-        return { path = file.path, stamp = seen or file.stamp, spans = spans }
+        return { path = file.path, stamp = file.stamp, spans = spans }
       end, ev.files)
       s.write_job = bridge.submit_replace_edits(s.cwd, files, cb)
     end)
@@ -2350,7 +2326,6 @@ function M.open(opts)
     marks = {},
     locs = {},
     regions = {},
-    stamps = {},
     count = 0,
     row_offset = 0,
     debounce = assert(uv.new_timer()),
@@ -2448,30 +2423,6 @@ end
 function M.close()
   for _, s in pairs(sessions) do
     close(s)
-  end
-end
-
-function M.setup()
-  vim.keymap.set({ "n", "x" }, "<leader>sr", function()
-    local ext = vim.bo.buftype == "" and fn.expand("%:e") or ""
-    M.open({ transient = true, prefills = { filesFilter = ext ~= "" and "*." .. ext or nil } })
-  end, { desc = "Search and Replace" })
-
-  for name, within in pairs({ GrugFar = false, GrugFarWithin = true }) do
-    api.nvim_create_user_command(name, function(cmd)
-      M.open({
-        prefills = {},
-        within = within,
-        last_selection = cmd.range > 0,
-        command = cmd.mods ~= "" and cmd.mods .. " split" or nil,
-      })
-    end, {
-      nargs = "?",
-      range = true,
-      complete = function()
-        return { "ripgrep" }
-      end,
-    })
   end
 end
 
