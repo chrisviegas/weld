@@ -1,7 +1,7 @@
 -- Zero-plugin SchemaStore catalog loader for jsonls & yamlls.
 -- Resolution order (cached in memory after first load):
 --   1. Local cached catalog JSON: stdpath("data") .. "/weld/schemastore/catalog.json"
---   2. Local SchemaStore.nvim catalog.lua (loaded via loadfile, zero lazy.nvim dependency)
+--   2. SchemaStore.nvim's catalog.lua while that plugin is still on disk
 --   3. Curated built-in fallback list (~30 high-value schemas)
 local M = {}
 
@@ -206,36 +206,6 @@ local BUILTIN_SCHEMAS = {
 
 local cached_raw = nil
 local cached_source = nil
-local cached_json = nil
-local cached_yaml = nil
-
-local function normalize_file_match(fm)
-  if type(fm) == "string" and fm ~= "" then
-    return { fm }
-  elseif type(fm) == "table" then
-    local out = {}
-    for _, pat in ipairs(fm) do
-      if type(pat) == "string" and pat ~= "" then
-        out[#out + 1] = pat
-      end
-    end
-    if #out > 0 then
-      return out
-    end
-  end
-  return nil
-end
-
-local function is_yaml_pattern(pat)
-  local lower = pat:lower()
-  if lower:match("%.ya?ml$") or lower:find(".yml", 1, true) or lower:find(".yaml", 1, true) then
-    return true
-  end
-  if lower:find("docker-compose", 1, true) or lower:find("kustomization", 1, true) or lower:find("gitlab-ci", 1, true) then
-    return true
-  end
-  return false
-end
 
 local function read_text_file(path)
   if not path or path == "" or not vim.uv.fs_stat(path) then
@@ -288,7 +258,8 @@ local function load_catalog()
     end
   end
 
-  -- 3. Curated built-in fallback
+  -- 3. Curated built-in fallback; the full catalog is there from the next start on
+  vim.schedule(M.update)
   cached_raw = BUILTIN_SCHEMAS
   cached_source = "builtin"
   return cached_raw, cached_source
@@ -297,8 +268,6 @@ end
 function M.clear_cache()
   cached_raw = nil
   cached_source = nil
-  cached_json = nil
-  cached_yaml = nil
 end
 
 function M.source()
@@ -307,53 +276,16 @@ function M.source()
 end
 
 function M.json_schemas()
-  if cached_json then
-    return cached_json
-  end
-  local raw = load_catalog()
-  local out = {}
-  for _, entry in ipairs(raw) do
-    local fm = normalize_file_match(entry.fileMatch)
-    if fm and type(entry.url) == "string" and entry.url ~= "" then
-      out[#out + 1] = {
-        name = entry.name,
-        description = entry.description,
-        fileMatch = fm,
-        url = entry.url,
-      }
-    end
-  end
-  cached_json = out
-  return cached_json
+  return (load_catalog())
 end
 
+-- url -> file patterns, the shape yamlls wants
 function M.yaml_schemas()
-  if cached_yaml then
-    return cached_yaml
+  local ret = {}
+  for _, schema in ipairs(load_catalog()) do
+    ret[schema.url] = schema.fileMatch
   end
-  local raw = load_catalog()
-  local map = {}
-  local seen_per_url = {}
-  for _, entry in ipairs(raw) do
-    local fm = normalize_file_match(entry.fileMatch)
-    if fm and type(entry.url) == "string" and entry.url ~= "" then
-      local url = entry.url
-      for _, pat in ipairs(fm) do
-        if is_yaml_pattern(pat) then
-          if not map[url] then
-            map[url] = {}
-            seen_per_url[url] = {}
-          end
-          if not seen_per_url[url][pat] then
-            seen_per_url[url][pat] = true
-            map[url][#map[url] + 1] = pat
-          end
-        end
-      end
-    end
-  end
-  cached_yaml = map
-  return cached_yaml
+  return ret
 end
 
 function M.update(cb)
@@ -415,9 +347,5 @@ function M.update(cb)
     end)
   )
 end
-
-vim.api.nvim_create_user_command("WeldSchemaStoreUpdate", function()
-  M.update()
-end, { desc = "Download and cache latest SchemaStore JSON catalog" })
 
 return M

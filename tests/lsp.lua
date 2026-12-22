@@ -1,0 +1,185 @@
+-- Headless checks for root, formatting, LSP keymaps and virtual environments. Needs no external tool.
+--   nvim --headless -u nvim-config/init.lua "+luafile tests/lsp.lua" +qa!
+local api = vim.api
+
+-- Yanks stay in memory: the suite must never touch the user's clipboard.
+local clipboard = { ["+"] = { {}, "v" }, ["*"] = { {}, "v" } }
+local function copy(reg)
+  return function(lines, regtype)
+    clipboard[reg] = { lines, regtype }
+  end
+end
+local function paste(reg)
+  return function()
+    return clipboard[reg]
+  end
+end
+vim.g.clipboard = {
+  name = "test",
+  copy = { ["+"] = copy("+"), ["*"] = copy("*") },
+  paste = { ["+"] = paste("+"), ["*"] = paste("*") },
+}
+vim.g.loaded_clipboard_provider = nil
+vim.cmd.runtime("autoload/provider/clipboard.vim")
+assert(vim.fn["provider#clipboard#Executable"]() == "test", "the clipboard is not isolated")
+
+local ok, err = xpcall(function()
+  local tmp = vim.fn.tempname()
+  local function write(path, lines)
+    path = tmp .. "/" .. path
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    vim.fn.writefile(lines, path)
+    return path
+  end
+  local function executable(path, script)
+    path = write(path, vim.list_extend({ "#!/bin/sh" }, script))
+    vim.uv.fs_chmod(path, tonumber("755", 8))
+    return path
+  end
+  local function lines()
+    return api.nvim_buf_get_lines(0, 0, -1, false)
+  end
+  local function eq(actual, expected, what)
+    assert(vim.deep_equal(actual, expected), ("%s\nexpected %s\ngot %s"):format(what, vim.inspect(expected), vim.inspect(actual)))
+  end
+  local notes = {}
+  vim.notify = function(msg)
+    notes[#notes + 1] = msg
+  end
+
+  -- root: nearest `.git`/`lua` above the file, the working directory otherwise
+  vim.fn.mkdir(tmp .. "/repo/.git", "p")
+  vim.cmd.edit(write("repo/sub/a.txt", { "x" }))
+  eq(require("weld.root").get(), vim.uv.fs_realpath(tmp .. "/repo"), "root")
+
+  -- formatting
+  local format = require("weld.format")
+  format.formatters.upper = { command = executable("bin/upper", { "tr a-z A-Z" }) }
+  format.formatters.slow = { command = executable("bin/slow", { "exec sleep 5" }) }
+  format.formatters.broken = { command = executable("bin/broken", { "echo bad >&2; exit 3" }) }
+  format.formatters.infile = {
+    command = executable("bin/infile", { 'printf "tail\\n" >> "$1"' }),
+    tmpfile = true,
+    args = function(ctx)
+      return { ctx.filename }
+    end,
+  }
+  local function with(names)
+    format.formatters_by_ft.weldtest = names
+    api.nvim_buf_set_lines(0, 0, -1, false, { "one", "TWO", "three", "four" })
+  end
+  local file = write("repo/f.weldtest", { "" })
+  vim.cmd.edit(file)
+  vim.bo.filetype = "weldtest"
+
+  with({ "upper", "broken", "infile" })
+  vim.cmd.write()
+  eq(lines(), { "ONE", "TWO", "THREE", "FOUR", "tail" }, "a failing formatter does not stop the others")
+  eq(vim.fn.readfile(file), lines(), "formatted before writing")
+  eq(vim.fn.glob(tmp .. "/repo/.conform*"), "", "temp files are gone")
+  assert(vim.iter(notes):any(function(msg) return msg:find("Formatter failed") end), "failure is reported")
+
+  with({ "upper" })
+  format.apply_formatters({ bufnr = 0, range = { start = { 3, 0 }, ["end"] = { 3, 5 } } })
+  eq(lines(), { "one", "TWO", "THREE", "FOUR" }, "only the hunks touching the range")
+  with({ "upper" })
+  vim.cmd("normal! ggVgq")
+  eq(lines(), { "ONE", "TWO", "three", "four" }, "gq formats its lines")
+
+  with({ "upper", "slow" })
+  local start = vim.uv.hrtime()
+  format.apply_formatters({ bufnr = 0, timeout_ms = 300 })
+  assert(vim.uv.hrtime() - start < 2e9, "timeout is honoured")
+  eq(lines(), { "ONE", "TWO", "THREE", "FOUR" }, "what finished before the timeout is kept")
+
+  with({ "upper" })
+  format.enable(false, true)
+  assert(not format.enabled(0) and vim.g.autoformat ~= false, "buffer switch")
+  vim.cmd.write()
+  eq(vim.fn.readfile(file)[1], "one", "nothing runs when disabled")
+  format.enable(true)
+  assert(format.enabled(0) and vim.b.autoformat == nil, "the global switch clears the buffer one")
+
+  -- fenced code, also inside a quote and an indented list item
+  format.formatters_by_ft.lua = { "upper" }
+  vim.cmd.edit(write("repo/a.md", { "text", "```lua", "local a", "```", "> ```lua", "> local b", "> ```", "- x", "", "  ```lua", "  local c", "  ```" }))
+  format.apply_formatters({ bufnr = 0, formatters = { "injected" } })
+  eq(lines(), { "text", "```lua", "LOCAL A", "```", "> ```lua", "> LOCAL B", "> ```", "- x", "", "  ```lua", "  LOCAL C", "  ```" }, "injected")
+  vim.bo.modified = false
+
+  -- keymaps follow what the attached clients can do
+  local target = write("repo/target.weldlsp", { "", "  target" })
+  vim.cmd.edit(write("repo/source.weldlsp", { "call target" }))
+  local source = api.nvim_get_current_buf()
+  local function server(dispatchers)
+    local closing = false
+    return {
+      request = function(method, params, callback)
+        local result
+        if method == "initialize" then
+          result = { capabilities = { definitionProvider = true } }
+        elseif method == "textDocument/definition" then
+          local pos = { line = 1, character = 2 }
+          result = {
+            { uri = vim.uri_from_fname(target), range = { start = pos, ["end"] = pos } },
+            -- the request's own position is not a result
+            { uri = params.textDocument.uri, range = { start = params.position, ["end"] = params.position } },
+          }
+        end
+        vim.schedule(function()
+          callback(nil, result)
+        end)
+        return true, 1
+      end,
+      notify = function(method)
+        if method == "exit" then
+          dispatchers.on_exit(0, 15)
+        end
+        return true
+      end,
+      is_closing = function()
+        return closing
+      end,
+      terminate = function()
+        closing = true
+        dispatchers.on_exit(0, 15)
+      end,
+    }
+  end
+  local id = assert(vim.lsp.start({ name = "fake", cmd = server, root_dir = tmp .. "/repo" }))
+  local function has(lhs)
+    return vim.fn.maparg(lhs, "n", false, true).buffer == 1
+  end
+  assert(vim.wait(2000, function() return has("gd") end, 10), "gd appears on attach")
+  assert(not has("<leader>cr") and not has("<leader>ca"), "keys without support stay away")
+  local client = assert(vim.lsp.get_client_by_id(id))
+  vim.lsp.handlers["client/registerCapability"](nil, {
+    registrations = { { id = "r", method = "textDocument/rename" } },
+  }, { client_id = id, bufnr = source })
+  assert(vim.wait(2000, function() return has("<leader>cr") end, 10), "a registered capability adds its key")
+
+  api.nvim_win_set_cursor(0, { 1, 5 })
+  vim.fn.maparg("gd", "n", false, true).callback()
+  assert(vim.wait(2000, function() return api.nvim_buf_get_name(0) == target end, 10), "single definition: jump")
+  eq(api.nvim_win_get_cursor(0), { 2, 2 }, "definition position")
+  eq(vim.fn.gettagstack().items[1].tagname, "target", "tagstack")
+  api.nvim_set_current_buf(source)
+  client:stop(true)
+  assert(vim.wait(2000, function() return not has("gd") and not has("<leader>cr") end, 10), "keys leave with the client")
+
+  -- virtual environments
+  local path = vim.env.PATH
+  local first = executable("repo/.venv/bin/python", {})
+  local second = executable("other/bin/python", {})
+  require("weld.venv").activate({ python = first, type = "venv" }, source)
+  eq(vim.env.VIRTUAL_ENV, tmp .. "/repo/.venv", "VIRTUAL_ENV")
+  require("weld.venv").activate({ python = second, type = "venv" }, source)
+  eq(vim.env.PATH, tmp .. "/other/bin:" .. path, "the previous environment leaves PATH")
+
+  vim.fn.delete(tmp, "rf")
+end, debug.traceback)
+if not ok then
+  io.stderr:write("FAIL " .. err .. "\n")
+  vim.cmd.cquit()
+end
+print("WELD_LSP_PASSED")

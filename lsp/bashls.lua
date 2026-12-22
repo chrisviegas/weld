@@ -1,6 +1,7 @@
 return {
   cmd = { "bash-language-server", "start" },
-  filetypes = { "sh", "bash" },
+  filetypes = { "bash", "sh" },
   root_markers = { ".git" },
-  settings = { bashIde = { globPattern = "*@(.sh|.inc|.bash|.command)" } },
+  -- Not recursive: a script in $HOME would otherwise scan the whole home directory.
+  settings = { bashIde = { globPattern = vim.env.GLOB_PATTERN or "*@(.sh|.inc|.bash|.command)" } },
 }
