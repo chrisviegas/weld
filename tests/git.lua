@@ -1,5 +1,17 @@
 -- Regression checks for git signs, staging, neogit and diffview.
 -- nvim --headless -u nvim-config/init.lua --cmd 'set columns=120 lines=40' "+luafile tests/git.lua" +qa!
+local clip = { { "" }, "v" }
+local function copy(lines, regtype)
+  clip = { lines, regtype }
+end
+local function paste()
+  return clip
+end
+-- Yanks stay in memory: never in the clipboard of whoever runs this.
+vim.g.clipboard = { name = "test", copy = { ["+"] = copy, ["*"] = copy }, paste = { ["+"] = paste, ["*"] = paste } }
+vim.g.loaded_clipboard_provider = nil
+vim.cmd("runtime autoload/provider/clipboard.vim")
+
 local api = vim.api
 local git = require("weld.git")
 local failures = 0
@@ -307,6 +319,367 @@ check("blame", function()
   assert(text[1]:match("^╺ %x+ T +%d+%-%d+%-%d+$"), text[1])
   assert(text[2]:find("Not Committed Yet"), text[2])
   vim.cmd.quit()
+end)
+
+-- Neogit --------------------------------------------------------------------------------------
+local refreshes, questions, answer = 0, {}, 1
+api.nvim_create_autocmd("User", { pattern = "NeogitStatusRefreshed", callback = function()
+  refreshes = refreshes + 1
+end })
+vim.fn.confirm = function(msg)
+  questions[#questions + 1] = msg
+  return answer
+end
+
+local function text()
+  return table.concat(api.nvim_buf_get_lines(0, 0, -1, true), "\n")
+end
+local function press(keys)
+  api.nvim_feedkeys(vim.keycode(keys), "mx", false)
+end
+--- Put the cursor on the nth line with this text.
+local function on(what, nth)
+  for i, l in ipairs(api.nvim_buf_get_lines(0, 0, -1, true)) do
+    if l:find(what, 1, true) then
+      nth = (nth or 1) - 1
+      if nth == 0 then
+        vim.cmd("normal! zv")
+        return api.nvim_win_set_cursor(0, { i, 0 })
+      end
+    end
+  end
+  error("no line with " .. what .. " in\n" .. text())
+end
+--- Press keys and wait until the status buffer was drawn again.
+local function change(keys)
+  local before = refreshes
+  press(keys)
+  wait(function() return refreshes > before end, "refresh after " .. keys)
+  -- The watcher may ask for one more.
+  vim.wait(300)
+end
+local function read(name)
+  local f = assert(io.open(dir .. "/" .. name, "rb"))
+  local s = f:read("a")
+  f:close()
+  return s
+end
+
+--- A repository with `files` ({name, head, index, work}; false means no file) in a status buffer.
+local function status(files)
+  vim.cmd("silent! %bwipeout!")
+  repo()
+  write("base", "base\n")
+  for _, stage in ipairs({ 2, 3, 4 }) do
+    for _, f in ipairs(files) do
+      if f[stage] then
+        write(f[1], f[stage])
+      elseif f[stage] == false then
+        vim.fn.delete(dir .. "/" .. f[1])
+      end
+    end
+    if stage < 4 then
+      sh("add", "-A")
+    end
+    if stage == 2 then
+      sh("commit", "-qm", "first")
+    end
+  end
+  questions, answer = {}, 1
+  local before = refreshes
+  require("weld.neogit").open({ cwd = dir })
+  wait(function() return refreshes > before and vim.bo.filetype == "NeogitStatus" end, "status")
+end
+local function porcelain()
+  return sh("status", "--porcelain")
+end
+
+local two = lines(20, { [2] = "TWO", [18] = "X" })
+check("neogit stages and unstages", function()
+  status({ { "f.txt", lines(20), lines(20), two }, { "g.txt", nil, nil, "new\n" } })
+  on("f.txt")
+  press("<tab>")
+  wait(function() return text():find("+TWO", 1, true) end, "diff")
+  on("+X")
+  change("s")
+  eq(lines(20, { [18] = "X" }), index(), "one hunk")
+  on("+TWO")
+  press("V")
+  change("s")
+  eq(lines(20, { [2] = "l2\nTWO", [18] = "X" }), index(), "one line")
+  on("Staged changes")
+  change("u")
+  eq(" M f.txt\n?? g.txt\n", porcelain())
+  on("g.txt")
+  change("s")
+  eq(" M f.txt\nA  g.txt\n", porcelain())
+  change("S")
+  eq("M  f.txt\nA  g.txt\n", porcelain())
+  change("U")
+  eq(" M f.txt\n?? g.txt\n", porcelain())
+  change("<c-s>")
+  eq("M  f.txt\nA  g.txt\n", porcelain())
+  eq({}, questions, "nothing to confirm")
+end)
+
+check("neogit discards", function()
+  status({
+    { "a.txt", lines(20), lines(20), two },
+    { "both.txt", lines(20), lines(20, { [2] = "INDEX" }), lines(20, { [2] = "INDEX", [18] = "WORK" }) },
+    { "gone.txt", "gone\n", false, false },
+    { "new.txt", nil, "new\n" },
+    { "d/untracked.txt", nil, nil, "u\n" },
+  })
+  answer = 2
+  on("a.txt")
+  press("x")
+  wait(function() return #questions == 1 end)
+  eq('Discard "a.txt"?', questions[1])
+  eq(two, read("a.txt"), "refused")
+  answer = 1
+  press("<tab>")
+  wait(function() return text():find("+TWO", 1, true) end, "diff")
+  on("+TWO")
+  change("x")
+  eq("Discard hunk?", questions[2])
+  eq(lines(20, { [18] = "X" }), read("a.txt"))
+  on("a.txt")
+  change("x")
+  eq(lines(20), read("a.txt"))
+  on("both.txt", 2)
+  change("x")
+  eq(lines(20), index("both.txt"))
+  eq(lines(20, { [18] = "WORK" }), read("both.txt"), "the unstaged change stays")
+  on("gone.txt")
+  change("x")
+  eq("gone\n", read("gone.txt"))
+  on("new.txt")
+  change("x")
+  eq(nil, vim.uv.fs_stat(dir .. "/new.txt"))
+  on("d/")
+  change("x")
+  eq('Recursively discard "d/"?', questions[#questions])
+  eq(nil, vim.uv.fs_stat(dir .. "/d"))
+  eq(" M both.txt\n", porcelain())
+end)
+
+check("neogit commits with the message written here", function()
+  status({ { "f.txt", "a\n", "b\n" } })
+  press("c")
+  wait(function() return vim.bo.filetype == "NeogitPopup" end, "commit popup")
+  press("c")
+  wait(function() return vim.bo.filetype == "gitcommit" or vim.api.nvim_buf_get_name(0):find("COMMIT_EDITMSG") end, "editor")
+  vim.cmd.stopinsert()
+  api.nvim_buf_set_lines(0, 0, 1, false, { "written in nvim" })
+  local before = refreshes
+  press("<c-c><c-c>")
+  wait(function() return refreshes > before end, "commit")
+  eq("written in nvim\n", sh("log", "-1", "--format=%s"))
+  eq("", porcelain())
+end)
+
+--- A repository with a commit for each name (a file of that name), oldest first.
+local function commits(...)
+  repo()
+  for i, name in ipairs({ "base", ... }) do
+    write(name, name .. "\n")
+    sh("add", "-A")
+    -- Without a time of its own a commit may be shown in any order.
+    local env = { GIT_COMMITTER_DATE = ("2025-01-01T00:%02d:00"):format(i) }
+    assert(vim.system({ "git", "commit", "-qm", name }, { cwd = dir, env = env }):wait().code == 0)
+  end
+end
+local function log(ref)
+  return (vim.trim(sh("log", "--format=%s", ref or "HEAD")):gsub("\n", " "))
+end
+--- Open a popup of the status buffer, press a key of it and answer its questions.
+local function act(on_line, popup, key, ...)
+  vim.cmd("silent! %bwipeout!")
+  local before = refreshes
+  require("weld.neogit").open({ cwd = dir })
+  wait(function() return refreshes > before and vim.bo.filetype == "NeogitStatus" end, "status")
+  if on_line then
+    on(on_line)
+  end
+  local answers, ask = { ... }, require("weld.neogit.ask")
+  local pick, input = ask.pick, ask.input
+  ask.pick = function() return table.remove(answers, 1) end
+  ask.input = ask.pick
+  press(popup)
+  wait(function() return vim.bo.filetype == "NeogitPopup" end, "popup " .. popup)
+  change(key)
+  ask.pick, ask.input = pick, input
+  eq({}, answers, "answers not asked for")
+end
+
+check("neogit moves branches and commits", function()
+  commits("a1", "a2")
+  local origin = dir .. ".git"
+  sh("init", "-q", "--bare", origin)
+  sh("remote", "add", "origin", origin)
+  sh("push", "-q", "origin", "HEAD~2:refs/heads/main")
+  sh("fetch", "-q")
+  sh("branch", "-q", "--set-upstream-to=origin/main")
+  act(nil, "P", "e", "origin/other")
+  eq("a2 a1 base", log("origin/other"), "push elsewhere")
+  act(nil, "b", "s", "spun")
+  eq("a2 a1 base", log("spun"), "spin-off")
+  eq("base", log("main"), "spin-off resets the branch it left")
+end)
+
+check("neogit rewrites history without losing changes", function()
+  questions, answer = {}, 1
+  commits("a", "b", "c")
+  write("a", "fixed\n")
+  sh("add", "a")
+  act(sh("rev-parse", "--short=7", "HEAD~2"):sub(1, 7), "c", "F")
+  eq("c b a base", log(), "instant fixup")
+  eq("fixed\n", sh("show", "HEAD~2:a"))
+
+  write("a", "precious\n")
+  act(nil, "X", "h", sh("rev-parse", "HEAD~1"):sub(1, 7))
+  eq("b a base", log(), "hard reset")
+  eq("", porcelain())
+  local backup = vim.trim(sh("for-each-ref", "refs/backups", "--format=%(refname)"))
+  eq("precious\n", sh("show", backup .. ":a"), "what a hard reset removes is kept")
+end)
+
+-- Diffview ------------------------------------------------------------------------------------
+local function fresh()
+  vim.cmd("silent! DiffviewClose")
+  vim.cmd("silent! tabonly! | silent! %bwipeout!")
+  repo()
+end
+--- Run a command and wait for the view to show its first file.
+local function view(cmd, ready)
+  vim.cmd(cmd)
+  local ui = require("weld.diffview.view")
+  wait(function() return ui.current() and ui.current().opened and (not ready or ready(ui.current())) end, cmd)
+  return ui.current()
+end
+local function diff_text(v, side)
+  return table.concat(api.nvim_buf_get_lines(api.nvim_win_get_buf(v.wins[side]), 0, -1, true), "\n") .. "\n"
+end
+local function shows(path)
+  return function(v)
+    local win = v.wins.b
+    return vim.wo[win].diff and api.nvim_buf_get_name(api.nvim_win_get_buf(win)):sub(-#path) == path
+  end
+end
+
+check("diffview shows and stages files", function()
+  fresh()
+  write("a.txt", "a\n")
+  write("d/b.txt", "b\n")
+  sh("add", "-A")
+  sh("commit", "-qm", "first")
+  write("a.txt", "A\n")
+  write("d/b.txt", "B\n")
+  write("new.txt", "n\n")
+  vim.cmd.edit(dir .. "/a.txt")
+  local tabs, list = #api.nvim_list_tabpages(), vim.wo.list
+  local v = view("DiffviewOpen", shows("a.txt"))
+  eq(tabs + 1, #api.nvim_list_tabpages())
+  eq({ "a\n", "A\n" }, { diff_text(v, "a"), diff_text(v, "b") })
+  press("<tab>")
+  wait(function() return shows("new.txt")(v) or shows("d/b.txt")(v) end, "next file")
+  on("a.txt")
+  press("s")
+  wait(function() return porcelain():find("M  a.txt", 1, true) end, "staged")
+  wait(function() return text():find("Staged changes", 1, true) end, "section")
+  press("S")
+  wait(function() return porcelain() == "M  a.txt\nM  d/b.txt\nA  new.txt\n" end, "all staged")
+  press("U")
+  wait(function() return porcelain() == " M a.txt\n M d/b.txt\n?? new.txt\n" end, "all unstaged")
+
+  -- The index can be written from its window.
+  wait(function() return text():find("a.txt", 1, true) end)
+  on("a.txt")
+  press("<cr>")
+  wait(function() return shows("a.txt")(v) and api.nvim_buf_get_name(api.nvim_win_get_buf(v.wins.a)):find("//:0:", 1, true) end)
+  api.nvim_set_current_win(v.wins.a)
+  api.nvim_buf_set_lines(0, 0, -1, true, { "in the index" })
+  vim.cmd("silent write")
+  wait(function() return index("a.txt") == "in the index\n" end, "index written")
+
+  -- A file of the working tree gets its keys and window options back.
+  local key = function() return vim.fn.maparg("<leader>e", "n", false, true).desc end
+  api.nvim_set_current_win(v.wins.b)
+  eq("Bring focus to the file panel", key())
+  vim.cmd.tabprevious()
+  eq(dir .. "/a.txt", api.nvim_buf_get_name(0))
+  assert(key() ~= "Bring focus to the file panel", "key left behind")
+  eq({ false, list }, { vim.wo.diff, vim.wo.list })
+  vim.cmd.tabnext()
+  wait(function() return vim.wo[v.wins.b].diff end, "back in the view")
+  vim.cmd("DiffviewClose")
+  eq(tabs, #api.nvim_list_tabpages())
+end)
+
+check("diffview restores a file", function()
+  fresh()
+  write("a.txt", "a\n")
+  sh("add", "-A")
+  sh("commit", "-qm", "first")
+  write("a.txt", "A\n")
+  vim.cmd.edit(dir .. "/a.txt")
+  view("DiffviewOpen", shows("a.txt"))
+  on("a.txt")
+  press("X")
+  wait(function() return read("a.txt") == "a\n" end, "restored")
+  vim.cmd("silent! DiffviewClose")
+end)
+
+check("diffview resolves conflicts", function()
+  fresh()
+  sh("config", "merge.conflictstyle", "diff3")
+  write("c.txt", lines(20))
+  sh("add", "-A")
+  sh("commit", "-qm", "first")
+  sh("checkout", "-qb", "theirs")
+  write("c.txt", lines(20, { [3] = "T3", [15] = "T15" }))
+  sh("commit", "-qam", "theirs")
+  sh("checkout", "-q", "main")
+  write("c.txt", lines(20, { [3] = "O3", [15] = "O15" }))
+  sh("commit", "-qam", "ours")
+  vim.system({ "git", "merge", "theirs" }, { cwd = dir }):wait()
+  vim.cmd.edit(dir .. "/c.txt")
+  local v = view("DiffviewOpen", shows("c.txt"))
+  eq({ lines(20, { [3] = "O3", [15] = "O15" }), lines(20, { [3] = "T3", [15] = "T15" }) }, { diff_text(v, "a"), diff_text(v, "c") })
+  api.nvim_set_current_win(v.wins.b)
+  press("gg]x<leader>ct")
+  press("]x<leader>ca")
+  eq(lines(20, { [3] = "T3", [15] = "O15\nl15\nT15" }), diff_text(v, "b"))
+  vim.cmd("silent write")
+  vim.cmd("DiffviewFocusFiles")
+  on("c.txt")
+  press("s")
+  wait(function() return porcelain() == "M  c.txt\n" end, "resolved")
+  vim.cmd("silent! DiffviewClose")
+end)
+
+check("diffview shows the history of files and lines", function()
+  fresh()
+  for i, change_ in ipairs({ {}, { [2] = "two" }, { [15] = "x" } }) do
+    write("f.txt", lines(20, change_))
+    write("other.txt", i .. "\n")
+    sh("add", "-A")
+    sh("commit", "-qm", "c" .. i)
+  end
+  vim.cmd.edit(dir .. "/f.txt")
+  local v = view("DiffviewFileHistory", function(v) return #v.commits == 3 and v.entry and v.entry.path end)
+  eq({ "c3", "c2", "c1" }, vim.tbl_map(function(c) return c.subject end, v.commits))
+  eq(2, #v.commits[1].files)
+  vim.cmd("DiffviewClose")
+  v = view("DiffviewFileHistory %", shows("f.txt"))
+  eq({ lines(20, { [2] = "two" }), lines(20, { [15] = "x" }) }, { diff_text(v, "a"), diff_text(v, "b") })
+  vim.cmd("DiffviewClose")
+  v = view("2,3DiffviewFileHistory", shows("f.txt"))
+  eq({ "c3", "c2", "c1" }, vim.tbl_map(function(c) return c.subject end, v.commits))
+  vim.cmd("DiffviewClose")
+  v = view("15,15DiffviewFileHistory", shows("f.txt"))
+  eq({ "c3", "c1" }, vim.tbl_map(function(c) return c.subject end, v.commits))
+  vim.cmd("DiffviewClose")
 end)
 
 if failures > 0 then

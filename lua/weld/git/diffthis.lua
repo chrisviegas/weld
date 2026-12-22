@@ -56,7 +56,10 @@ end
 --- Returns nil after reporting when there is no such file.
 function M.revision_buf(repo, revision, path, encoding, scheme)
   local name = ("%s://%s//%s:%s"):format(scheme or "gitsigns", repo.gitdir, revision, path)
-  local buf = vim.fn.bufexists(name) == 1 and vim.fn.bufnr("^" .. vim.fn.escape(name, "*?,{}\\[]") .. "$") or nil
+  local function find()
+    return vim.fn.bufexists(name) == 1 and vim.fn.bufnr("^" .. vim.fn.escape(name, "*?,{}\\[]") .. "$") or nil
+  end
+  local buf = find()
   if buf and api.nvim_buf_is_loaded(buf) and api.nvim_buf_line_count(buf) > 0 and vim.b[buf].weld_revision then
     return buf
   end
@@ -65,22 +68,25 @@ function M.revision_buf(repo, revision, path, encoding, scheme)
     git.notify_error(("%s does not exist in %s"):format(path, revision))
     return
   end
+  buf = find() -- it may have come or gone while git ran
   if not buf then
     buf = api.nvim_create_buf(false, true)
     api.nvim_buf_set_name(buf, name)
     vim.bo[buf].bufhidden = "wipe"
+    if revision == ":0" then
+      api.nvim_create_autocmd("BufWriteCmd", {
+        buffer = buf,
+        callback = function()
+          Repo.async(write_index, buf, repo, path)
+        end,
+      })
+    end
   end
   vim.b[buf].weld_revision = revision
   vim.bo[buf].swapfile = false
   populate(buf, text, encoding)
   if revision == ":0" then
     vim.bo[buf].buftype = "acwrite"
-    api.nvim_create_autocmd("BufWriteCmd", {
-      buffer = buf,
-      callback = function()
-        Repo.async(write_index, buf, repo, path)
-      end,
-    })
   else
     vim.bo[buf].buftype = "nowrite"
     vim.bo[buf].modifiable = false

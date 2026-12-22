@@ -215,7 +215,7 @@ local function heat_hl(min_time, max_time, time)
 end
 
 local function hl_line(buf, space, lnum, hl)
-  if lnum <= api.nvim_buf_line_count(buf) then
+  if api.nvim_buf_is_valid(buf) and lnum <= api.nvim_buf_line_count(buf) then
     api.nvim_buf_set_extmark(buf, space, lnum - 1, 0, { end_row = lnum, hl_eol = true, hl_group = hl, strict = false })
   end
 end
