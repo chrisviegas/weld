@@ -259,6 +259,108 @@ local function rename_symbol(client, buf)
   end
 end
 
+local function open_locations(title, auto_jump_single)
+  return function(options)
+    local raw = (options and options.items) or {}
+    local seen = {}
+    local deduped = {}
+    for _, it in ipairs(raw) do
+      local fname = it.filename
+      if (not fname or fname == "") and it.bufnr and api.nvim_buf_is_valid(it.bufnr) then
+        fname = api.nvim_buf_get_name(it.bufnr)
+      end
+      local lnum = it.lnum or 1
+      local col = it.col or 1
+      local key = string.format("%s:%d:%d", fname or "", lnum, col)
+      if fname and fname ~= "" and not seen[key] then
+        seen[key] = true
+        deduped[#deduped + 1] = {
+          filename = vim.fs.normalize(fname),
+          bufnr = it.bufnr,
+          lnum = lnum,
+          col = col,
+          text = vim.trim((it.text or ""):gsub("[\r\n]+", " ")),
+        }
+      end
+    end
+
+    if #deduped == 0 then
+      vim.notify("No " .. title:lower() .. " found", vim.log.levels.INFO, { title = "weld" })
+      return
+    end
+
+    if auto_jump_single and #deduped == 1 then
+      local target = deduped[1]
+      vim.cmd("normal! m'")
+      if target.bufnr and api.nvim_buf_is_valid(target.bufnr) then
+        api.nvim_win_set_buf(0, target.bufnr)
+      else
+        vim.cmd("edit " .. vim.fn.fnameescape(target.filename))
+      end
+      local total = api.nvim_buf_line_count(0)
+      local lnum = math.max(1, math.min(target.lnum, total))
+      local line_str = api.nvim_buf_get_lines(0, lnum - 1, lnum, false)[1] or ""
+      local col0 = math.max(0, math.min(target.col - 1, math.max(0, #line_str - 1)))
+      pcall(api.nvim_win_set_cursor, 0, { lnum, col0 })
+      pcall(vim.cmd, "normal! zz")
+      return
+    end
+
+    local ok_root, root_mod = pcall(require, "weld.root")
+    local root = (ok_root and type(root_mod.get) == "function" and vim.fs.normalize(root_mod.get()))
+      or vim.fs.normalize(vim.uv.cwd() or vim.fn.getcwd())
+    local ok_ic, ic = pcall(require, "weld.icons")
+    local ui = require("weld.picker.ui")
+
+    local items = {}
+    for i, it in ipairs(deduped) do
+      local rel = it.filename
+      if vim.startswith(rel, root .. "/") then
+        rel = rel:sub(#root + 2)
+      else
+        rel = vim.fn.fnamemodify(rel, ":~")
+      end
+
+      local glyph, icon_hl = "󰈙", "WeldPickerDir"
+      if ok_ic then
+        glyph, icon_hl = ic.file(rel)
+      end
+      local icon_prefix = glyph .. " "
+      local loc_suffix = string.format(":%d:%d  ", it.lnum, it.col)
+      local prefix = icon_prefix .. rel .. loc_suffix
+      local display = prefix .. it.text
+
+      local hls = { { 0, #icon_prefix, icon_hl } }
+      local last_slash = rel:match("^.*()/")
+      if last_slash and last_slash > 0 then
+        hls[#hls + 1] = { #icon_prefix, #icon_prefix + last_slash, "WeldPickerDir" }
+      end
+      hls[#hls + 1] = { #icon_prefix + #rel, #prefix, "WeldPickerLineNr" }
+
+      items[i] = {
+        text = rel .. loc_suffix .. it.text,
+        display = display,
+        path = it.filename,
+        bufnr = (it.bufnr and api.nvim_buf_is_valid(it.bufnr)) and it.bufnr or nil,
+        line = it.lnum,
+        col = it.col,
+        match_offset = #icon_prefix,
+        highlights = hls,
+        data = { line_text = it.text },
+      }
+    end
+
+    ui.open({
+      title = title,
+      root = root,
+      mode = "static",
+      on_open = function(session)
+        session:set_items(items)
+      end,
+    })
+  end
+end
+
 local function action(kind)
   return function()
     lsp.buf.code_action({ context = { only = { kind }, diagnostics = {} }, apply = kind ~= "source" })
@@ -281,11 +383,21 @@ local function attach(client, buf)
   local function signature()
     lsp.buf.signature_help({ border = "rounded" })
   end
-  map("gd", lsp.buf.definition, "Go to definition", "definition")
-  map("gr", lsp.buf.references, "References", "references")
-  map("gI", lsp.buf.implementation, "Go to implementation", "implementation")
-  map("gy", lsp.buf.type_definition, "Go to type definition", "typeDefinition")
-  map("gD", lsp.buf.declaration, "Go to declaration", "declaration")
+  map("gd", function()
+    lsp.buf.definition({ on_list = open_locations("Definitions", true) })
+  end, "Go to definition", "definition")
+  map("gr", function()
+    lsp.buf.references(nil, { on_list = open_locations("References", false) })
+  end, "References", "references")
+  map("gI", function()
+    lsp.buf.implementation({ on_list = open_locations("Implementations", true) })
+  end, "Go to implementation", "implementation")
+  map("gy", function()
+    lsp.buf.type_definition({ on_list = open_locations("Type Definitions", true) })
+  end, "Go to type definition", "typeDefinition")
+  map("gD", function()
+    lsp.buf.declaration({ on_list = open_locations("Declarations", true) })
+  end, "Go to declaration", "declaration")
   if client.name ~= "ruff" then
     map("K", function()
       lsp.buf.hover({ border = "rounded" })
