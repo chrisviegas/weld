@@ -49,7 +49,7 @@ local function problem(...)
   problems[#problems + 1] = table.concat({ ... }, " ")
 end
 
-for _, file in ipairs(vim.tbl_keys(samples)) do
+for file in vim.spairs(samples) do -- a.lua first: Python's ftplugin changes global options
   local want = vim.json.decode(table.concat(vim.fn.readfile(here .. "/fixtures/lazyvim/" .. file .. ".json"), "\n"))
   vim.cmd.edit(vim.fs.joinpath(dir, file))
   local function clients()
