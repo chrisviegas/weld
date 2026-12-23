@@ -12,25 +12,25 @@ SURFACE, INK, MUTED, WELD, LAZY = "#282828", "#ebdbb2", "#a89984", "#7dbfa8", "#
 WIDTH, LEFT, RIGHT, BAR, ROW = 960, 290, 210, 14, 50
 CHARTS = {  # title, percentile, metrics
     "bench-speed": [
-        ("Abrir", 0.5, {
-            "start_colour": "Um arquivo, já com cores",
-            "start_markdown": "Um Markdown, já formatado",
+        ("Open", 0.5, {
+            "start_colour": "A file, with its colors",
+            "start_markdown": "A Markdown file, rendered",
         }),
-        ("Navegar em um repositório grande", 0.5, {
-            "explorer": "Abrir a árvore",
-            "files_filter": "Filtrar a busca de arquivos",
-            "files_open": "Abrir a busca de arquivos",
+        ("Get around a large repository", 0.5, {
+            "explorer": "Open the tree",
+            "files_filter": "Filter the file search",
+            "files_open": "Open the file search",
         }),
-        ("Git, com 500 arquivos mudados", 0.5, {
-            "git_signs": "Marcas ao lado das linhas",
-            "git_status": "Abrir o Neogit",
+        ("Git, with 500 changed files", 0.5, {
+            "git_signs": "Signs beside the lines",
+            "git_status": "Open Neogit",
         }),
     ],
     "bench-typing": [
-        ("Arquivo de 45 mil linhas: as teclas mais lentas (p95)", 0.95, {
-            "large_key": "Digitar uma letra",
-            "large_scroll": "Rolar meia página",
-            "large_down": "Descer uma linha",
+        ("A file of 45,000 lines: the slowest keys (p95)", 0.95, {
+            "large_key": "Type a letter",
+            "large_scroll": "Scroll half a page",
+            "large_down": "Move down a line",
         }),
     ],
 }
@@ -41,7 +41,7 @@ def text(x, y, value, fill=INK, size=15, extra=""):
 
 
 def number(value):
-    return f"{value:.0f}" if value >= 20 else f"{value:.1f}".replace(".", ",")
+    return f"{value:.0f}" if value >= 20 else f"{value:.1f}"
 
 
 def bar(y, width, fill):
@@ -54,7 +54,7 @@ def chart(groups, data):
     marks, y = [], 40
     for x, fill, name in ((LEFT, WELD, "weld"), (LEFT + 90, LAZY, "LazyVim")):
         marks += [f'<rect x="{x}" y="{y - 11}" width="12" height="12" rx="3" fill="{fill}"/>', text(x + 20, y, name)]
-    marks.append(text(WIDTH - 40, y, "tempo em ms, menor é melhor", MUTED, 13, 'text-anchor="end"'))
+    marks.append(text(WIDTH - 40, y, "time in ms, lower is better", MUTED, 13, 'text-anchor="end"'))
     y += 44
     for title, p, metrics in groups:
         values = {m: [percentile(data[s][m], p) for s in ("weld", "lazyvim")] for m in metrics}
@@ -73,7 +73,7 @@ def chart(groups, data):
         y += 34
     height = y - 24
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" role="img" '
-            f'font-family="system-ui, -apple-system, Segoe UI, sans-serif"><title>weld e LazyVim: {escape(", ".join(g[0] for g in groups))}</title>'
+            f'font-family="system-ui, -apple-system, Segoe UI, sans-serif"><title>weld and LazyVim: {escape(", ".join(g[0] for g in groups))}</title>'
             f'<rect width="{WIDTH}" height="{height}" rx="24" fill="{SURFACE}"/>' + "".join(marks) + "</svg>\n")
 
 
