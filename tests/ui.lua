@@ -425,6 +425,12 @@ check("the island keeps its place and says only what matters", function()
   assert(shows("● a.txt")(), "a small float took the island: " .. island().text)
   lua("vim.api.nvim_win_close(_G.float, true)")
 
+  lua([[vim.cmd("botright 40vnew") vim.bo.filetype = "weld_explorer"]])
+  local beside = island()
+  assert(beside.at + beside.width < 59, "the island touches the tree: " .. vim.inspect(beside))
+  lua([[vim.cmd("bwipeout!")]])
+  assert(island().at == 30, "the island stays off the centre without the tree")
+
   lua([[vim.o.columns = 40 vim.cmd.edit(("long"):rep(20) .. ".txt")]])
   local narrow = island()
   assert(narrow.width <= 40 and narrow.text:find("…", 1, true), vim.inspect(narrow))
