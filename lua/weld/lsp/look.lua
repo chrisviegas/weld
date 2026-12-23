@@ -121,6 +121,7 @@ local function open_preview(contents, syntax, opts)
     vim.w[win].weld_look = true
     vim.wo[win].foldcolumn = "1"
     vim.wo[win].spell = false
+    vim.wo[win].concealcursor = "nvic"
   end
   if title then
     title = type(title) == "table" and vim.iter(title):map(function(chunk) return chunk[1] end):join("") or title

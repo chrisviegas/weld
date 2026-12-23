@@ -205,6 +205,27 @@ local ok, err = xpcall(function()
   eq({ again, api.nvim_win_get_width(float) }, { api.nvim_get_current_win(), 12 }, "focused, not grown")
   api.nvim_win_close(float, true)
 
+  -- focused markdown floats stay rendered under the cursor (no raw &nbsp;, \_ or markdown markers)
+  local hover_opts = { focus_id = "weld_hover_conceal" }
+  local hover_lines = { "&nbsp;&nbsp;dotenv\\_path: `io.StringIO`", "- item" }
+  local hbuf, hwin = vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
+  vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
+  local md_ns = api.nvim_get_namespaces().weld_markdown
+  local function has_marks(row)
+    return md_ns and #api.nvim_buf_get_extmarks(hbuf, md_ns, { row, 0 }, { row, -1 }, {}) > 0
+  end
+  assert(vim.wait(2000, function() return has_marks(0) and has_marks(1) end, 20), "hover rendered")
+  api.nvim_win_set_cursor(hwin, { 1, 0 })
+  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
+  vim.wait(100)
+  eq({ vim.wo[hwin].conceallevel, vim.wo[hwin].concealcursor }, { 2, "nvic" }, "hover conceal options")
+  eq(has_marks(0), true, "inline code mark stays on cursor line")
+  api.nvim_win_set_cursor(hwin, { 2, 0 })
+  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
+  vim.wait(100)
+  eq(has_marks(1), true, "bullet mark stays on cursor line")
+  api.nvim_win_close(hwin, true)
+
   vim.fn.delete(tmp, "rf")
 end, debug.traceback)
 if not ok then
