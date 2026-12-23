@@ -30,6 +30,22 @@ local function eq(expected, actual, what)
   end
 end
 
+check("rows of a panel", function()
+  local look = require("weld.git.look")
+  local function text(row, room)
+    local chunks, from, to = look.layout(row, room)
+    local line = table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
+    eq(room, api.nvim_strwidth(line), line)
+    return line, line:sub((from or 0) + 1, to)
+  end
+  local row = { { "* " }, { "new_name.lua", cut = "tail" }, { "  " }, { "lua/some/old", cut = "head" }, right = { { "+1 M" } } }
+  eq({ "* new_name.lua  lua/some/old    +1 M", "new_name.lua" }, { text(row, 36) })
+  eq({ "* new_name.lua  …e/old  +1 M", "new_name.lua" }, { text(row, 28) }) -- the last one gives way first
+  eq({ "* new_na…  …e/old  +1 M", "new_na…" }, { text(row, 23) })
+  text(row, 9)
+  eq("", look.fit("long", 0))
+end)
+
 local dir
 local function sh(...)
   local r = vim.system({ "git", ... }, { cwd = dir }):wait()

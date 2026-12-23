@@ -264,7 +264,9 @@ function M.open(o)
   M.views[buf] = self
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = false
-  self.win = M.window(buf, o.kind, { title = o.title or o.header, hints = o.hints, pill = o.pill })
+  self.win = M.window(buf, o.kind, { title = o.title or o.header, hints = o.hints, pill = o.pill and function(row)
+    return o.pill(self, row)
+  end })
   self.kind = vim.w[self.win].weld_neogit.kind
   if o.cwd then
     api.nvim_win_call(self.win, function()
@@ -390,8 +392,8 @@ api.nvim_set_decoration_provider(pills, {
     if not view or view.win ~= win or api.nvim_win_get_config(win).relative ~= "" then
       return false
     end
-    local info = vim.fn.getwininfo(win)[1]
-    pill = { row = api.nvim_win_get_cursor(win)[1] - 1, col = info.width - info.textoff - 1 }
+    -- The three cells of statuscolumn(), not `textoff`: that one is unset while folds change.
+    pill = { row = api.nvim_win_get_cursor(win)[1] - 1, col = api.nvim_win_get_width(win) - 3 - 1 }
     local line = view.lines[pill.row + 1]
     return line ~= nil and not line.line_hl
   end,
@@ -526,6 +528,9 @@ function View:draw()
   end
   vim.bo[self.buf].modifiable, vim.bo[self.buf].readonly = false, true
   vim.bo[self.buf].modified = false
+  if self.o.pill and api.nvim_win_is_valid(self.win) then
+    look.move(self.win)
+  end
   if self.o.context then
     self:highlight_context()
   end

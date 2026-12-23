@@ -266,7 +266,7 @@ function Tree:build_tree(displayed)
   for _, dir in pairs(self.dirs) do
     lines[dir.lnum].closed = {
       { string.rep("  ", dir.depth - 1) }, { look.CLOSED .. " ", "WeldAccent" }, { dir.name, cut = "tail" },
-      { "  " .. #dir.entries, "WeldFaint" }, right = { counts(dir) },
+      { "  " .. #dir.entries, "WeldFaint" }, right = { counts(dir), { "   " } }, -- no mark, but the counts in their column
     }
   end
 

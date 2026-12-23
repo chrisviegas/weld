@@ -888,8 +888,8 @@ function M.history()
     kind = "popup",
     title = "Git history",
     hints = { { "tab", "output" }, { "esc", "close" } },
-    pill = function()
-      return true
+    pill = function(view, row)
+      return view.folds[row] ~= nil
     end,
     maps = {
       n = {
@@ -906,7 +906,8 @@ function M.history()
             ui.line({
               { code, h.ok and "NeogitCommandCodeNormal" or "NeogitCommandCodeError" },
               { " " .. h.cmd },
-            }, { virt = { { " " }, { info, "NeogitCommandTime" }, { "  " } } }),
+              { "   " .. info, "NeogitCommandTime" },
+            }),
           }
           for _, l in ipairs(git.merge(h.stdout, h.stderr)) do
             lines[#lines + 1] = ui.line({ { "    " .. l, "NeogitCommandText" } })
@@ -914,9 +915,14 @@ function M.history()
           nodes[#nodes + 1] = ui.block(lines, { fold = "Command", folded = true })
         end
       end
+      if #nodes == 0 then
+        nodes[1] = ui.line({ { "No commands yet", "WeldFaint" } })
+      end
+      table.insert(nodes, 1, ui.blank())
       return nodes
     end,
   })
+  vim.cmd("normal! j")
 end
 
 return M

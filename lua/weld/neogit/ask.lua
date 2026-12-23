@@ -51,7 +51,7 @@ local function open_picker(entries, opts, done)
   vim.bo[input].bufhidden, vim.bo[list].bufhidden = "wipe", "wipe"
   vim.bo[input].filetype = "NeogitPrompt"
   require("weld.hl").set("SnacksPicker", { Match = "Special" })
-  local label, wanted = opts.prompt or "select", 48
+  local label, wanted = opts.prompt or "Select", 48
   for _, entry in ipairs(entries) do
     wanted = math.max(wanted, api.nvim_strwidth(entry))
   end

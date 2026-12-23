@@ -106,7 +106,8 @@ function Files:panel_lines()
       end
     end
     if not depth and file.path:find("/") then
-      line[#line + 1] = { "  " .. vim.fs.dirname(file.path), "WeldFaint" }
+      line[#line + 1] = { "  " }
+      line[#line + 1] = { vim.fs.dirname(file.path), "WeldFaint", cut = "head" }
     end
     line.item = file
     lines[#lines + 1] = line
