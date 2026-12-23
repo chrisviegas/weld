@@ -40,10 +40,11 @@ function M.pick(opts)
   local items = vim.tbl_map(function(r)
     local time = ("%6d ms %5.1f%%  "):format(r.ms, r.ms * 100 / total)
     local mods = vim.fn.fnamemodify
-    local where = ("%s:%d  %s"):format(mods(r.path, ":t"), r.line, mods(r.path, ":~:.:h"))
+    local name, place = ("%s:%d"):format(mods(r.path, ":t"), r.line), mods(r.path, ":~:.:h")
     return {
-      text = where,
-      display = time .. where,
+      text = name .. "  " .. place,
+      display = time .. name,
+      place = place,
       match_offset = #time,
       highlights = { { 0, #time, "Number" } },
       path = r.path,

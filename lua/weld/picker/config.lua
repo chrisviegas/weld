@@ -14,11 +14,6 @@ M.icons = {
   keymaps = {
     nowait = "󰓅 "
   },
-  tree = {
-    vertical = "│ ",
-    middle   = "├╴",
-    last     = "└╴",
-  },
   undo = {
     saved   = " ",
   },
@@ -319,130 +314,40 @@ end
 
 local L = {}
 
-L.default = {
-  layout = {
-    box = "horizontal",
-    width = 0.8,
-    min_width = 120,
-    height = 0.8,
-    {
-      box = "vertical",
-      border = true,
-      title = "{title} {live} {flags}",
-      { win = "input", height = 1, border = "bottom" },
-      { win = "list", border = "none" },
-    },
-    { win = "preview", title = "{preview}", border = true, width = 0.5 },
-  },
-}
+-- `layout` says which form of weld.picker.layout it is; without anything the page with the preview at the right.
+-- `below`: the preview goes below the results. The height of a panel is the one of its results.
+L.default = { layout = {} }
 
-L.sidebar = {
-  preview = "main",
-  layout = {
-    backdrop = false,
-    width = 40,
-    min_width = 40,
-    height = 0,
-    position = "left",
-    border = "none",
-    box = "vertical",
-    {
-      win = "input",
-      height = 1,
-      border = true,
-      title = "{title} {live} {flags}",
-      title_pos = "center",
-    },
-    { win = "list", border = "none" },
-    { win = "preview", title = "{preview}", height = 0.4, border = "top" },
-  },
-}
+L.vertical = { layout = { below = true } }
 
-L.ivy = {
-  layout = {
-    box = "vertical",
-    backdrop = false,
-    row = -1,
-    width = 0,
-    height = 0.4,
-    border = "top",
-    title = " {title} {live} {flags}",
-    title_pos = "left",
-    { win = "input", height = 1, border = "bottom" },
-    {
-      box = "horizontal",
-      { win = "list", border = "none" },
-      { win = "preview", title = "{preview}", width = 0.6, border = "left" },
-    },
-  },
-}
+L.sidebar = { preview = "main", layout = { position = "left", width = 40, below = true } }
 
-L.vertical = {
-  layout = {
-    backdrop = false,
-    width = 0.5,
-    min_width = 80,
-    height = 0.8,
-    min_height = 30,
-    box = "vertical",
-    border = true,
-    title = "{title} {live} {flags}",
-    title_pos = "center",
-    { win = "input", height = 1, border = "bottom" },
-    { win = "list", border = "none" },
-    { win = "preview", title = "{preview}", height = 0.4, border = "top" },
-  },
-}
+L.ivy = { layout = { panel = true, bottom = true, width = math.huge, height = 0.3 } }
 
 L.select = {
   hidden = { "preview" },
-  layout = {
-    backdrop = false,
-    width = 0.5,
-    min_width = 80,
-    max_width = 100,
-    height = 0.4,
-    min_height = 2,
-    box = "vertical",
-    border = true,
-    title = "{title}",
-    title_pos = "center",
-    { win = "input", height = 1, border = "bottom" },
-    { win = "list", border = "none" },
-    { win = "preview", title = "{preview}", height = 0.4, border = "top" },
-  },
+  layout = { panel = true, below = true, width = 0.6, min_width = 44, max_width = 100, height = 0.4 },
 }
 
 L.vscode = {
   hidden = { "preview" },
-  layout = {
-    backdrop = false,
-    row = 1,
-    width = 0.4,
-    min_width = 80,
-    height = 0.4,
-    border = "none",
-    box = "vertical",
-    { win = "input", height = 1, border = true, title = "{title} {live} {flags}", title_pos = "center" },
-    { win = "list", border = "hpad" },
-    { win = "preview", title = "{preview}", border = true },
-  },
+  layout = { panel = true, below = true, width = 0.4, min_width = 80, height = 0.4 },
 }
 
 L.left = L.sidebar
 L.right = { preset = "sidebar", layout = { position = "right" } }
-L.top = { preset = "ivy", layout = { position = "top" } }
-L.bottom = { preset = "ivy", layout = { position = "bottom" } }
+L.top = { layout = { position = "top", height = 0.4 } }
+L.bottom = { layout = { position = "bottom", height = 0.4 } }
 
 M.layouts = L
 
--- Shown in the title while the option has `value`; `toggle_<name>` flips it.
+-- `toggle_<name>` flips the option. `label` is shown beside the count while it has `value` and the source does not.
 M.toggles = {
-  { name = "follow", icon = "f", value = true },
-  { name = "hidden", icon = "h", value = true },
-  { name = "ignored", icon = "i", value = true },
-  { name = "modified", icon = "m", value = true },
-  { name = "regex", icon = "R", value = false },
+  { name = "follow", label = "follow", value = true },
+  { name = "hidden", label = "hidden", value = true },
+  { name = "ignored", label = "ignored", value = true },
+  { name = "modified", label = "modified", value = true },
+  { name = "regex", label = "literal", value = false },
 }
 
 M.defaults = {
@@ -458,7 +363,6 @@ M.defaults = {
   matcher = {},
   formatters = {
     text = {},
-    file = { truncate = "center", min_width = 40, icon_width = 2 },
     severity = { icons = true },
   },
   previewers = {
@@ -555,9 +459,6 @@ function M.layout(opts)
   if layout.preview == false then
     table.insert(layout.hidden, "preview")
     layout.preview = nil
-  end
-  if layout.config then
-    layout.config(layout)
   end
   return layout
 end

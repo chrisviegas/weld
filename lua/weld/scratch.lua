@@ -210,7 +210,8 @@ function M.select()
       local cwd = vim.fn.fnamemodify(s.cwd or "", ":~")
       return {
         text = table.concat({ s.name, s.branch or "", s.ft, cwd }, " "),
-        display = ("%s  %-20s %-20s %s"):format(icon, s.name, s.branch and "branch:" .. s.branch or "", cwd),
+        display = ("%s  %s"):format(icon, s.name),
+        place = (s.branch and s.branch .. "  " or "") .. cwd,
         highlights = { { 0, #icon, hl } },
         path = s.file,
       }

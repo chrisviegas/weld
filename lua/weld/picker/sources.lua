@@ -419,7 +419,6 @@ M.undo = {
   format = "undo",
   preview = "diff",
   confirm = "item_action",
-  icons = { tree = { last = "┌╴" } }, -- the tree is upside down
   diff = {
     ctxlen = 4,
     ignore_cr_at_eol = true,

@@ -1,8 +1,8 @@
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): picker/core/list.lua
 local api = vim.api
+local R = require("weld.round")
 local U = require("weld.picker.util")
 local H = require("weld.picker.highlight")
-local F = require("weld.picker.format")
 local Win = require("weld.picker.win")
 local native = require("weld.native").load()
 
@@ -10,6 +10,7 @@ local M = {}
 M.__index = M
 
 local ns = api.nvim_create_namespace("weld.picker.list")
+local ns_pill = api.nvim_create_namespace("weld.picker.list.pill")
 
 local function minmax(value, min, max)
   return math.max(min, math.min(value, max))
@@ -44,8 +45,6 @@ function M.new(picker)
   self.picker = picker
   self.selected = {}
   self.selected_map = {}
-  local winhl = H.winhl("SnacksPickerList", { CursorLine = "Visual" })
-  self.winhl = winhl
   self.win = Win.new(U.merge(picker.opts.win.list, {
     minimal = true,
     on_win = function()
@@ -57,14 +56,12 @@ function M.new(picker)
       foldenable = false,
       foldmethod = "manual",
       cursorline = false,
-      winhighlight = winhl,
-      linebreak = true,
-      breakindent = true,
+      winhighlight = "NormalFloat:Normal",
     },
   }))
-  self.visible = {}
+  self.visible, self.names, self.width = {}, {}, 0
   self.top, self.cursor = 1, 1
-  self.state = { height = 0, scrolloff = 0, scroll = 0, mousescroll = 1 }
+  self.state = { rows = 0, height = 0, scrolloff = 0, scroll = 0, mousescroll = 1 }
   self.dirty = true
 
   self.win:on("CursorMoved", function()
@@ -81,9 +78,7 @@ function M.new(picker)
     if not self.win:win_valid() then
       return
     end
-    local height = api.nvim_win_get_height(self.win.win)
-    if height ~= self.state.height then
-      self.state.height = height
+    if api.nvim_win_get_height(self.win.win) ~= self.state.rows then
       self:update({ force = true })
     end
   end)
@@ -131,14 +126,20 @@ function M:row2idx(row)
   return row + self.top - 1
 end
 
+-- `height` counts items: on a page with room there is a blank row between two of them.
+function M:measure()
+  local rows, layout = api.nvim_win_get_height(self.win.win), self.picker.layout
+  self.airy = rows >= 12 and not layout.panel and not layout.split
+  self.wo = nil -- a layout update resets them
+  self.state.rows = rows
+  self.state.height = self.airy and math.ceil(rows / 2) or rows
+  self.state.scroll = math.max(math.floor(self.state.height / 2), 1)
+end
+
 function M:on_show()
   self.state.scrolloff = vim.wo[self.win.win].scrolloff
-  self.state.scroll = vim.wo[self.win.win].scroll
-  self.state.height = api.nvim_win_get_height(self.win.win)
   self.state.mousescroll = tonumber(vim.o.mousescroll:match("ver:(%d+)")) or 1
   U.wo(self.win.win, { scrolloff = 0 })
-  self.dirty = true
-  self:update_cursorline()
   self:update({ force = true })
 end
 
@@ -160,8 +161,9 @@ function M:close()
 end
 
 function M:update(opts)
-  if opts and opts.force then
+  if opts and opts.force and self.win:valid() then
     self.dirty = true
+    self:measure()
   end
   self:render()
 end
@@ -301,10 +303,13 @@ end
 -- Text and extmarks of an item, with selection prefix and match highlights.
 function M:format(item)
   U.resolve(item)
-  local prefix = #self.selected > 0 and F.selected(item, self.picker) or { { " " } }
+  local prefix = { { "  " } }
+  if #self.selected > 0 then
+    prefix = { { " " }, { self:is_selected(item) and "● " or "  ", "WeldAccent", virtual = true } }
+  end
   local text, extmarks = H.to_text(prefix)
 
-  local line = H.resolve(self.picker.format(item, self.picker), api.nvim_win_get_width(self.win.win))
+  local line = self.picker.format(item, self.picker)
   while #line > 0 and type(line[#line][1]) == "string" and line[#line][1]:find("^%s*$") do
     table.remove(line)
   end
@@ -333,31 +338,126 @@ function M:format(item)
       from, to = re:match_str(text)
     end
     if ok and from then
-      extmarks[#extmarks + 1] = { col = from, end_col = to, hl_group = "SnacksPickerMatch" }
+      extmarks[#extmarks + 1] = { col = from, end_col = to, hl_group = "WeldAccent" }
     end
   end
   return text, extmarks
 end
 
+-- `text` in its place: what has `side = "right"` ends at the right side and gives way first when there is no room for all
+-- of it, `side = "skip"` is only there to be matched. The extmarks move along. Also returns how long the left side is.
+function M.arrange(text, extmarks, width)
+  local parts, sides = {}, { "", "" } -- parts: from, to, side, where it starts there
+  local pos = 0
+  local function add(to, side)
+    if to > pos then
+      parts[#parts + 1] = { pos, to, side, side and #sides[side] or 0 }
+      if side then
+        sides[side] = sides[side] .. text:sub(pos + 1, to)
+      end
+      pos = to
+    end
+  end
+  local inline = 0
+  for _, extmark in ipairs(extmarks) do
+    if extmark.side then
+      add(extmark.col, 1)
+      add(extmark.end_col, extmark.side == "right" and 2 or nil)
+    elseif extmark.virt_text_pos == "inline" then
+      inline = inline + H.offset(extmark.virt_text, { char_idx = true })
+    end
+  end
+  add(#text, 1)
+
+  local left, right = sides[1]:gsub("%s+$", ""), sides[2]
+  local room = width - 2 - inline -- the end of the pill and a blank
+  local wide, needed = api.nvim_strwidth(left), api.nvim_strwidth(right)
+  local cut = 0 -- bytes taken from the start of the right side
+  if needed > 0 and wide + 3 + needed > room then
+    local keep = math.max(room - wide - 3, math.min(needed, math.floor(room * 0.4)))
+    if keep < 5 then
+      right, needed = "", 0
+    elseif keep < needed then
+      local short = U.truncate(right, keep, true)
+      cut, right, needed = #right - #short + #"…", short, api.nvim_strwidth(short)
+    end
+  end
+  local limit = needed > 0 and room - needed - 3 or room
+  local kept = #left
+  if wide > limit then
+    local short = U.truncate(left, math.max(limit, 1))
+    kept, left, wide = #short - #"…", short, limit
+  end
+  local start = #left
+  if needed > 0 then
+    local gap = (" "):rep(room - wide - needed)
+    start, text = start + #gap, left .. gap .. right
+  else
+    text = left
+  end
+
+  local ret = {}
+  for _, extmark in ipairs(extmarks) do
+    local col = extmark.col or 0
+    for _, part in ipairs(parts) do
+      if col < part[2] or part == parts[#parts] then
+        local side, delta = part[3], part[4] - part[1]
+        local from, to = col + delta, extmark.end_col and math.min(extmark.end_col, part[2]) + delta
+        if side == 1 and from < kept then
+          extmark.col, extmark.end_col = from, to and math.min(to, kept)
+          ret[#ret + 1] = extmark
+        elseif side == 2 and needed > 0 and (to or from) > cut then
+          local shift = start - cut + (cut > 0 and #"…" or 0)
+          extmark.col, extmark.end_col = math.max(from + shift, start), to and to + shift
+          ret[#ret + 1] = extmark
+        end
+        break
+      end
+    end
+  end
+  return text, ret, #left
+end
+
 function M:_render(item, row)
-  local text, extmarks = self:format(item)
-  text = text:gsub("[\r\n]", " ")
+  local text, extmarks, name = self:format(item)
+  text, extmarks, name = M.arrange(text:gsub("[\r\n]", " "), extmarks, self.width)
+  self.names[row] = name
   api.nvim_buf_set_lines(self.win.buf, row - 1, row, false, { text })
+  if self.airy then
+    api.nvim_buf_set_extmark(self.win.buf, ns, row - 1, 0, { virt_lines = { { { "" } } } })
+  end
   for _, extmark in ipairs(extmarks) do
     local col = extmark.col
     extmark.col = nil
     extmark.row = nil
     extmark.field = nil
+    extmark.side = nil
     pcall(api.nvim_buf_set_extmark, self.win.buf, ns, row - 1, col, extmark)
   end
 end
 
+-- The pill of the chosen row: the cursor line between two round ends.
 function M:update_cursorline()
-  if self.win:win_valid() then
-    U.wo(self.win.win, {
-      cursorline = self:count() > 0,
-      winhighlight = self.winhl .. (self.picker:is_focused() and "" or ",CursorLine:CursorLine"),
-    })
+  if not self.win:win_valid() then
+    return
+  end
+  local focused, panel = self.picker:is_focused(), self.picker.layout.panel
+  local tone = self.picker.layout:tone("list")
+  local wo = {
+    cursorline = self:count() > 0,
+    winhighlight = ("NormalFloat:%s,CursorLine:%s"):format(tone, focused and "WeldPill" or panel and "Visual" or "WeldPanel"),
+  }
+  if not vim.deep_equal(wo, self.wo) then
+    self.wo = wo
+    U.wo(self.win.win, wo)
+  end
+  local buf, row = self.win.buf, self:idx2row(self.cursor) - 1
+  api.nvim_buf_clear_namespace(buf, ns_pill, 0, -1)
+  if wo.cursorline and row >= 0 and row < api.nvim_buf_line_count(buf) then
+    local edge = not focused and "WeldPanelEdge" or tone == "WeldPanel" and "WeldPillEdge" or "WeldPillEdgeLoose"
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.LEFT, edge } }, virt_text_pos = "overlay" })
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.RIGHT, edge } }, virt_text_win_col = self.width - 1 })
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { end_col = self.names[row + 1] or 0, hl_group = "Bold", strict = false })
   end
 end
 
@@ -386,6 +486,8 @@ function M:render()
   if redraw then
     self.dirty = false
     self.visible = visible
+    self.width = api.nvim_win_get_width(self.win.win)
+    self.names = {} -- length of what is at the left, by row
     api.nvim_win_call(self.win.win, function()
       vim.fn.winrestview({ topline = 1, leftcol = 0 })
     end)
@@ -402,7 +504,7 @@ function M:render()
   self:update_cursorline()
   local row = self:idx2row(self.cursor)
   if api.nvim_win_get_cursor(self.win.win)[1] ~= row then
-    api.nvim_win_set_cursor(self.win.win, { row, 0 })
+    api.nvim_win_set_cursor(self.win.win, { row, 2 }) -- a block cursor leaves the end of the pill alone
   end
   if redraw then
     self.win:redraw()

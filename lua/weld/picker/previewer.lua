@@ -1,5 +1,6 @@
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): picker/core/preview.lua
 local api = vim.api
+local R = require("weld.round")
 local U = require("weld.picker.util")
 local H = require("weld.picker.highlight")
 local Win = require("weld.picker.win")
@@ -38,7 +39,7 @@ function M.new(picker)
   local opts = picker.opts
   local self = setmetatable({}, M)
   self.opts = opts.previewers
-  self.winhl = H.winhl("SnacksPickerPreview", { CursorLine = "Visual" })
+  self.picker = picker
   local win_opts = U.merge(
     {
       wo = {
@@ -57,9 +58,6 @@ function M.new(picker)
         self.item = nil
         self:reset()
       end,
-      wo = {
-        winhighlight = self.winhl,
-      },
       scratch_ft = "weld_picker_preview",
       w = {
         weld_picker_preview = true,
@@ -102,21 +100,67 @@ end
 function M:update(picker)
   local main = picker.resolved_layout.preview == "main" and picker.main or nil
   self.main = main
+  for name, value in pairs({ signcolumn = "no", statuscolumn = "%{%&nu ? '%=%l  ' : ''%}", fillchars = "eob: " }) do
+    self.win.opts.wo[name] = main and vim.wo[main][name] or value
+  end
   if main then
     -- zindex below the default (50) so input/help windows stay on top
     self.win.opts = U.merge(self.win.opts, { relative = "win", win = main, zindex = 40 })
-    self.win.opts.wo.winhighlight = (vim.wo[main].winhighlight .. ",Normal:Normal,CursorLine:SnacksPickerPreviewCursorLine"):gsub(
-      "^,",
-      ""
-    )
+    self.win.opts.wo.winhighlight = (vim.wo[main].winhighlight .. ",Normal:Normal,CursorLine:Visual"):gsub("^,", "")
   else
     self.win.opts.relative, self.win.opts.win, self.win.layout = nil, nil, nil
-    self.win.opts.wo.winhighlight = self.winhl
+    self.win.opts.wo.winhighlight = ""
+  end
+end
+
+local spaces = {} -- namespace of the calm colors by the group behind the preview
+
+api.nvim_create_autocmd("User", {
+  group = api.nvim_create_augroup("weld.picker.preview.colors", { clear = true }),
+  pattern = "WeldRound", -- also after another colorscheme
+  callback = function()
+    spaces = {}
+  end,
+})
+
+-- Every text color a bit closer to the background. Groups that link need nothing: they end in one of these.
+local function calm(tone)
+  if spaces[tone] then
+    return spaces[tone]
+  end
+  local space = api.nvim_create_namespace("weld.picker.preview.calm." .. tone)
+  local c = R.colors()
+  local bg = tone == "WeldPanel" and c.panel or c.bg
+  local text = { fg = R.mix(c.text, bg, 0.25), bg = api.nvim_get_hl(0, { name = tone, link = false }).bg }
+  for name, hl in pairs(api.nvim_get_hl(0, {})) do
+    if hl.fg and not hl.bg then
+      hl.fg, hl.default = R.mix(hl.fg, bg, 0.25), nil
+      api.nvim_set_hl(space, name, hl)
+    end
+  end
+  for name, hl in pairs({
+    Normal = text,
+    NormalFloat = text,
+    LineNr = { fg = c.faint },
+    CursorLineNr = { fg = c.accent },
+    CursorLine = { bg = tone == "Normal" and c.panel or c.bg },
+    WeldPill = { bg = c.pill },
+  }) do
+    api.nvim_set_hl(space, name, hl)
+  end
+  spaces[tone] = space
+  return space
+end
+
+function M:style()
+  if self.win:valid() and not self.main then
+    api.nvim_win_set_hl_ns(self.win.win, calm(self.picker.layout:tone("preview")))
   end
 end
 
 -- refresh the preview after layout change
 function M:refresh(picker)
+  self:style()
   self.item = nil
   self:reset()
   if self.main then
@@ -171,10 +215,6 @@ function M:show(picker, opts)
   end
 end
 
-function M:set_title(title)
-  self.title = title
-end
-
 function M:wo(wo)
   if self.win:win_valid() then
     U.wo(self.win.win, wo)
@@ -207,7 +247,6 @@ function M:reset()
     self.win:scratch()
   end
   api.nvim_buf_clear_namespace(self.win.buf, -1, 0, -1)
-  self:set_title()
   vim.treesitter.stop(self.win.buf)
   vim.bo[self.win.buf].modifiable = true
   self:set_lines({})
@@ -306,14 +345,14 @@ function M:loc()
         extmark.col = nil
         extmark.row = nil
         extmark.field = nil
-        extmark.hl_group = "SnacksPickerSearch"
+        extmark.hl_group = "WeldPill"
         pcall(api.nvim_buf_set_extmark, self.win.buf, ns_loc, row - 1, col, extmark)
       end
     elseif self.item.end_pos then
       api.nvim_buf_set_extmark(self.win.buf, ns_loc, self.item.pos[1] - 1, self.item.pos[2], {
         end_row = self.item.end_pos[1] - 1,
         end_col = self.item.end_pos[2],
-        hl_group = "SnacksPickerSearch",
+        hl_group = "WeldPill",
       })
     elseif self.filter and vim.trim(self.filter.search) ~= "" then
       local ok, re = pcall(vim.regex, vim.trim(self.filter.search))
@@ -327,7 +366,7 @@ function M:loc()
           show({ self.item.pos[1], start + to }) -- make sure the to column is visible
           api.nvim_buf_set_extmark(self.win.buf, ns_loc, self.item.pos[1] - 1, start + from, {
             end_col = start + to,
-            hl_group = "SnacksPickerSearch",
+            hl_group = "WeldPill",
           })
         end
       end
