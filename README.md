@@ -128,7 +128,7 @@ Median / 95th percentile, in milliseconds. Text search, blame and memory are pra
 | Neogit with 500 changes | 435.7 / 478.1 | 172.6 / 181.8 | 2.5× |
 | Memory (MiB) | 170.6 / 170.9 | 164.5 / 166.2 | 1.0× |
 
-Measured on 2026-12-22 at commit `bb5a228`, before the current look, on a Ryzen 7 5700U with Neovim straight in the terminal. LazyVim is the personal setup weld replaced, with its own plugins. To run it again: `uv run bench/bench.py --json out.json`.
+Measured on 2026-12-22 at commit `bb5a228`, on a Ryzen 7 5700U with Neovim straight in the terminal. LazyVim is the personal setup weld replaced, with its own plugins. To run it again: `uv run bench/bench.py --json out.json`.
 
 </details>
 
