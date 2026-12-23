@@ -5,6 +5,7 @@ local M = {}
 local api = vim.api
 local git = require("weld.git")
 local Hunks = require("weld.git.hunks")
+local look = require("weld.git.look")
 
 local ns_inline = api.nvim_create_namespace("gitsigns_preview_inline")
 local ns_popup = api.nvim_create_namespace("gitsigns_popup")
@@ -94,8 +95,9 @@ function M.close_popup(id)
   end
 end
 
---- Open a cursor popup of captured lines; `line_hl` colours whole lines.
-function M.popup(lines, id)
+--- Open a cursor popup of captured lines; `line_hl` colours whole lines. o: title, hints; at = "top" is out of the island
+function M.popup(lines, id, o)
+  lines = vim.list_extend({ { text = "" } }, lines) -- air below the title
   local source = api.nvim_get_current_buf()
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
@@ -123,14 +125,22 @@ function M.popup(lines, id)
       width = math.max(width, vim.fn.strdisplaywidth(l.text))
     end
   end)
-  local config = { relative = "cursor", row = 0, col = 1, style = "minimal", border = "none", width = width + 1, height = #lines }
-  local win = api.nvim_open_win(buf, false, config)
+  local win = look.float(buf, false, vim.tbl_extend("keep", o, { at = "cursor", width = width, height = #lines }))
   vim.w[win].gitsigns_preview = id
-  vim.wo[win].signcolumn = "no"
+  local columns = api.nvim_win_get_width(win) - 2 -- without the air at the left
+  for i, line in ipairs(lines) do
+    if line.line_hl and api.nvim_strwidth(line.text) <= columns - 2 then -- air at the right of a coloured line too
+      api.nvim_buf_set_extmark(buf, ns_popup, i - 1, 0, {
+        virt_text = { { "  ", vim.wo[win].winhighlight:match("Normal:(%w+)") } }, virt_text_win_col = columns - 2, priority = 2000,
+      })
+    end
+  end
   -- Wrapped lines need more rows.
   local rows = api.nvim_win_text_height(win, {}).all
-  config.height = math.max(1, math.min(rows, vim.o.lines - vim.o.cmdheight))
-  api.nvim_win_set_height(win, config.height)
+  if rows > #lines then
+    look.resize(win, { height = rows })
+  end
+  local config = api.nvim_win_get_config(win)
 
   local group = api.nvim_create_augroup("gitsigns_popup", {})
   local cursor = api.nvim_win_get_cursor(0)
@@ -150,7 +160,7 @@ function M.popup(lines, id)
     buffer = source,
     callback = function()
       if api.nvim_win_is_valid(win) and api.nvim_get_current_win() ~= win then
-        api.nvim_win_set_config(win, config)
+        api.nvim_win_set_config(win, { relative = config.relative, row = config.row, col = config.col, anchor = config.anchor })
       end
     end,
   })
@@ -246,8 +256,7 @@ function M.hunk(s)
   end
   old = git.to_buffer(s, old, old[#old] ~= "")
   new = git.to_buffer(s, new, new[#new] ~= "")
-  local lines = { { text = ("Hunk %d of %d"):format(index, #all), line_hl = "Title" } }
-  M.popup(vim.list_extend(lines, M.hunk_lines(hunk, old, new, ft)), "hunk")
+  M.popup(M.hunk_lines(hunk, old, new, ft), "hunk", { title = ("Hunk %d of %d"):format(index, #all) })
 end
 
 -- Inline -------------------------------------------------------------------------------------

@@ -169,7 +169,7 @@ function View:acquire()
         set_options(win, diff_options)
       end
       if self.entry.kind == "conflicting" then
-        set_options(win, { winbar = ((self.titles or {})[side] or ""):gsub("%%", "%%%%") })
+        set_options(win, { winbar = ((self.titles or {})[side] or ""):gsub("%%", "%%%%") .. "%<" })
       end
       if self.entry.folds then
         self:fold(win, self.entry.folds[side])
@@ -625,6 +625,7 @@ function M.commit_log(view)
       view.log_win = look.float(buf, true, {
         width = math.min(width, 96), height = math.min(#lines + 2, 24), title = "Commit log", hints = { { ":q", "close" } },
       })
+      api.nvim_win_set_cursor(view.log_win, { 2, 0 }) -- below the air
       set_options(view.log_win, { wrap = true, breakindent = true, foldenable = false, spell = false })
     end
   end)

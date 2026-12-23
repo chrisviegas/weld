@@ -84,32 +84,37 @@ local function total(segs)
 end
 
 --- Segments of a row in exactly `room` cells: what it has at the left, air, and `row.right`. The segments with `cut`
---- ("head" or "tail": the end that may go) give way first. Also returns where the cut one starts and ends, in bytes.
+--- ("head" or "tail": the end that may go) give way, the last one first. Also returns where the first one of them starts
+--- and ends, in bytes.
 function M.layout(row, room)
   local right = row.right or {}
   local space = total(right)
   if space > 0 and space > room - 8 then
     right, space = {}, 0
   end
-  local free = room - space - (space > 0 and 1 or 0)
+  local gap = space > 0 and 2 or 0
+  local free = room - space - gap
   local over = total(row) - free
-  local out, col, from, to = {}, 0, nil, nil
-  for _, seg in ipairs(row) do
-    local text = seg[1]
+  local short = {}
+  for i = #row, 1, -1 do
+    local seg = row[i]
     if seg.cut and over > 0 then
-      local width = width_of(text)
-      text = M.fit(text, math.max(width - over, 6), seg.cut == "head")
-      over = over - width + width_of(text)
+      local width = width_of(seg[1])
+      short[i] = M.fit(seg[1], math.max(width - over, 6), seg.cut == "head")
+      over = over - width + width_of(short[i])
     end
-    text = M.fit(text, free)
+  end
+  local out, col, from, to = {}, 0, nil, nil
+  for i, seg in ipairs(row) do
+    local text = M.fit(short[i] or seg[1], free)
     free = free - width_of(text)
-    if seg.cut then
-      from, to = from or col, col + #text
+    if seg.cut and not from then
+      from, to = col, col + #text
     end
     out[#out + 1] = { text, seg[2] }
     col = col + #text
   end
-  out[#out + 1] = { (" "):rep(free + (space > 0 and 1 or 0)) }
+  out[#out + 1] = { (" "):rep(free + gap) }
   return vim.list_extend(out, right), from, to
 end
 
@@ -209,7 +214,7 @@ function M.air()
   if o and o.chosen and vim.v.virtnum == 0 and vim.v.lnum == o.chosen then
     return ("%%#%s#%s%%#WeldGitPill# "):format(round.filled() and "WeldPillEdge" or "WeldPillEdgeLoose", round.LEFT)
   end
-  return "  "
+  return "%#" .. (round.filled() and "WeldPanel" or "Normal") .. "#  "
 end
 
 --- Put the pill of a float on the cursor's row, when that is one to choose.
@@ -222,22 +227,24 @@ end
 --- Hide the cursor while a buffer is the current one: its pill says where it is.
 function M.hide_cursor(buf, group)
   local shown
-  local function show()
-    if shown then
+  local function sync()
+    local here = api.nvim_get_current_buf() == buf
+    if here and not shown then
+      shown = vim.o.guicursor
+      vim.o.guicursor = (shown ~= "" and shown .. "," or "") .. "n-v:WeldGitCursor"
+    elseif not here and shown then
       vim.o.guicursor, shown = shown, nil
     end
   end
-  local function hide()
-    if not shown then
-      shown = vim.o.guicursor
-      vim.o.guicursor = (shown ~= "" and shown .. "," or "") .. "n-v:WeldGitCursor"
+  -- Leaving is followed at once: the next buffer may have a cursor of its own to hide. Entering may be for a moment only.
+  api.nvim_create_autocmd("BufEnter", { group = group, buffer = buf, callback = vim.schedule_wrap(sync) })
+  api.nvim_create_autocmd({ "BufLeave", "BufWipeout" }, { group = group, buffer = buf, callback = function()
+    if shown then
+      vim.o.guicursor, shown = shown, nil
     end
-  end
-  api.nvim_create_autocmd("BufEnter", { group = group, buffer = buf, callback = hide })
-  api.nvim_create_autocmd({ "BufLeave", "BufWipeout" }, { group = group, buffer = buf, callback = show })
-  if api.nvim_get_current_buf() == buf then
-    hide()
-  end
+    vim.schedule(sync)
+  end })
+  vim.schedule(sync)
 end
 
 --- Open a rounded panel: out of the island, or at = "cursor". o: title, hints {{key, word}}, width, height, zindex,

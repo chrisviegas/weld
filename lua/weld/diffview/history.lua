@@ -69,7 +69,7 @@ function History:panel_lines()
       { c.oid:sub(1, 8) .. "  ", "WeldFaint" },
       { self.opts.walk_reflogs and c.selector ~= "" and c.selector .. "  " or "", "WeldMuted" },
       { c.subject == "" and "[empty message]" or c.subject, active and "WeldGitOpen" or nil, cut = "tail" },
-      { c.refs ~= "" and "  " .. c.refs or "", "WeldMuted", cut = "tail" },
+      { c.refs ~= "" and "  " .. c.refs or "", "WeldMuted" },
     })
     for col, text in ipairs(columns[i]) do
       if widths[col] > 0 then

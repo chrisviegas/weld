@@ -8,20 +8,8 @@ local api = vim.api
 local fn = vim.fn
 local compare_entries = require("weld.git.compare").compare_entries
 local icons = require("weld.icons")
+local look = require("weld.git.look")
 local preview = require("weld.git.preview")
-
-local ns = api.nvim_create_namespace("gitsigns_diff")
-local ns_selection = api.nvim_create_namespace("gitsigns_diff_selection")
-local ns_header = api.nvim_create_namespace("gitsigns_diff_header")
-
-local FOLDER = " "
-local HIGHLIGHTS = {
-  A = "GitSignsAdd",
-  D = "GitSignsDelete",
-  M = "GitSignsChange",
-  ["?"] = "GitSignsUntracked",
-  [" "] = "Comment",
-}
 
 --- Virtual text for added and removed line counts; without counts the file is binary.
 function M.diffstat(added, removed, binary)
@@ -38,42 +26,28 @@ function M.diffstat(added, removed, binary)
   return stats
 end
 
+local ns = api.nvim_create_namespace("gitsigns_diff_selection")
+
 local function file_entry(node)
   return node.entries[1]
 end
 
---- Fit closed directories and the header separator to the panel width.
-local function resize_panel(win, header_lines, dirs)
-  local panel, width = api.nvim_win_get_buf(win), api.nvim_win_get_width(win)
+--- The counts of a row of the panel, quieter than those of diffstat().
+local function counts(node)
+  local text = table.concat(vim.tbl_map(function(chunk)
+    return chunk[1]
+  end, M.diffstat(node.added, node.removed, node.binary)))
+  return { text ~= "" and text .. "  " or "", "WeldFaint" }
+end
 
-  -- Reserve space for counts and stats before clipping each closed directory label.
-  local folds = {}
-  for _, dir in pairs(dirs) do
-    local count = ("(%d)"):format(#dir.entries)
-    local stats = M.diffstat(dir.added, dir.removed, dir.binary)
-    local stats_width = 0
-    for _, chunk in ipairs(stats) do
-      stats_width = stats_width + fn.strdisplaywidth(chunk[1])
-    end
-
-    -- %S clips by display cells, including wide characters and folder icons.
-    local name_width = math.max(0, width - #count - stats_width - 2)
-    local name = fn.printf("%." .. name_width .. "S", dir.name)
-    local padding = math.max(1, width - fn.strdisplaywidth(name) - #count - stats_width - 1)
-    folds[tostring(dir.lnum)] = vim.list_extend({
-      { name .. " ", "Directory" },
-      { count, "Comment" },
-      { string.rep(" ", padding), "Normal" },
-    }, stats)
+--- The marks of a status as the explorer shows them: a check for what is staged, a letter for what is not.
+local function marks(status)
+  if #status < 2 or status == "??" then
+    status = status:sub(1, 1)
+    return { status, look.status(status) }
   end
-
-  vim.b[panel].gitsigns_diff_foldtext = folds
-
-  -- A virtual separator follows the header without adding a selectable row.
-  api.nvim_buf_set_extmark(panel, ns_header, header_lines - 1, 0, {
-    id = 1,
-    virt_lines = { { { string.rep("─", width), "WinSeparator" } } },
-  })
+  local staged, changed = status:sub(1, 1), status:sub(2, 2)
+  return { staged ~= " " and "✓" or "", "WeldGitAdded" }, { changed ~= " " and changed or "", look.status(changed) }
 end
 
 function M.key(path, section)
@@ -100,16 +74,29 @@ function M.temporary_map(key, callback, desc)
   end
 end
 
---- Show a buffer's mappings in a focused popup, with `extra` lines after them.
+--- Show a buffer's mappings in a focused popup, with the `extra` {key, text} of the files after them.
 function M.show_help(buf, title, extra)
   preview.close_popup("diff_help")
-  local lines = { { text = title, line_hl = "Title" } }
-  for _, map in ipairs(api.nvim_buf_get_keymap(buf, "n")) do
-    lines[#lines + 1] = { text = ("%-8s %s"):format(map.lhs == " " and "<Space>" or map.lhs, map.desc or map.rhs) }
+  local lines = {}
+  local function add(key, text)
+    lines[#lines + 1] = {
+      text = ("%-14s %s"):format(key, text), marks = { { 0, #key, "WeldAccent" }, { math.max(14, #key), math.max(14, #key) + 1 + #text, "WeldMuted" } },
+    }
   end
-  vim.list_extend(lines, extra or {})
-  vim.list_extend(lines, { { text = "" }, { text = "q / <Esc> / g?  Close this help", line_hl = "Comment" } })
-  local win, help = preview.popup(lines, "diff_help")
+  for _, map in ipairs(api.nvim_buf_get_keymap(buf, "n")) do
+    if not (map.desc or ""):find("^which%-key%-trigger") then -- keys that only wait for others
+      add(map.lhs == " " and "<Space>" or map.lhs, map.desc or map.rhs or "")
+    end
+  end
+  if extra then
+    vim.list_extend(lines, { { text = "" }, { text = "In the files", line_hl = "WeldGitTitle" } })
+    for _, key in ipairs(extra) do
+      add(key[1], key[2])
+    end
+  end
+  local win, help = preview.popup(lines, "diff_help", { title = title, hints = { { "esc", "close" } }, at = "top", pill = function()
+    return false
+  end })
   for _, key in ipairs({ "<Esc>", "g?" }) do
     vim.keymap.set("n", key, "<cmd>close<CR>", { buffer = help, silent = true })
   end
@@ -162,7 +149,9 @@ function Tree:append_section(section, lines, folds, staged)
       if not self.dirs[key] then
         -- Keep leading spaces in directory names visible.
         name = fn.strtrans(name):gsub("^ ", "\\ ")
-        lines[#lines + 1] = string.rep("  ", depth - 1) .. " " .. name .. "/"
+        lines[#lines + 1] = {
+          { string.rep("  ", depth - 1) }, { look.OPEN .. " ", "WeldAccent" }, { name, cut = "tail" },
+        }
 
         local node = {
           key = key,
@@ -170,7 +159,8 @@ function Tree:append_section(section, lines, folds, staged)
           section = section.kind,
           entries = {},
           directory = true,
-          name = lines[#lines],
+          depth = depth,
+          name = name,
           added = 0,
           removed = 0,
           binary = false,
@@ -194,13 +184,19 @@ function Tree:append_section(section, lines, folds, staged)
 
     -- Display rename origins in the label, but index the node by its destination.
     local path = fn.strtrans(parts[#parts])
-    if entry.oldpath then
-      path = fn.strtrans(entry.oldpath) .. " -> " .. path
+    local icon, icon_hl = icons.file(entry.path)
+    local letter = vim.trim(entry.status):sub(-1)
+    local line = {
+      { string.rep("  ", #parts - 1) }, { icon .. " ", icon_hl },
+      { path, just_staged and "WeldFaint" or look.status(letter), cut = "tail" },
+      { entry.oldpath and "  ← " .. fn.strtrans(entry.oldpath) or "", "WeldFaint", cut = "tail" },
+    }
+    if just_staged then
+      line.right = { { "staged ", "WeldFaint" }, { "✓", "WeldGitAdded" } }
+    else
+      line.right = { counts({ added = entry.added, removed = entry.removed, binary = not entry.added }), marks(entry.status) }
     end
-
-    local status = just_staged and "✓" or entry.status
-    local prefix = string.rep("  ", #parts - 1) .. " " .. status .. " "
-    lines[#lines + 1] = prefix .. path
+    lines[#lines + 1] = line
 
     -- A temporary row stays under its Unstaged key but opens the Staged comparison.
     local key = M.key(entry.path, section.kind)
@@ -210,7 +206,6 @@ function Tree:append_section(section, lines, folds, staged)
       section = just_staged and "staged" or section.kind,
       entries = { entry },
       just_staged = just_staged,
-      name_col = #prefix,
       file_index = #self.files + 1,
     }
     self.files[#self.files + 1] = node
@@ -226,15 +221,17 @@ function Tree:build_tree(displayed)
   local lines = {}
   if self.commit then
     local sha, summary = self.commit[1]:match("^(%S+) (.*)$")
-    lines[1] = sha
-    lines[2] = fn.strtrans(summary)
+    lines[1] = { { sha, "WeldFaint" } }
+    lines[2] = { { fn.strtrans(summary), "WeldGitTitle", cut = "tail" } }
   else
-    lines[1] = "Diff: " .. fn.strtrans(self.revision or "working tree")
+    lines[1] = { { fn.strtrans(self.revision or "working tree"), "WeldMuted", cut = "tail" } }
   end
+  lines[1].right = { { "g?", "WeldMuted" }, { " help", "WeldFaint" } }
   self.header_lines = #lines
+  lines[#lines + 1] = {}
 
   local folds = {}
-  for i = 1, self.header_lines do
+  for i = 1, #lines do
     folds[i] = "0"
   end
 
@@ -244,122 +241,45 @@ function Tree:build_tree(displayed)
   self.rows = {}
   self.nodes = {}
 
-  local headings = {}
+  local headings = 0
   local staged = just_staged_entry(self.sections, displayed)
   for _, section in ipairs(self.sections) do
     local extra = section.kind == "unstaged" and staged or nil
     if #section.entries > 0 or extra then
       if section.kind then
-        if #headings > 0 then
-          lines[#lines + 1] = ""
+        if headings > 0 then
+          lines[#lines + 1] = {}
           folds[#lines] = "0"
         end
 
-        lines[#lines + 1] = section.kind == "unstaged" and "Unstaged" or "Staged"
+        local count = #section.entries > 0 and "  " .. #section.entries or ""
+        lines[#lines + 1] = { { section.kind == "unstaged" and "Unstaged" or "Staged", "WeldGitTitle" }, { count, "WeldFaint" } }
         folds[#lines] = "0"
-        headings[#headings + 1] = #lines
+        headings = headings + 1
       end
 
       self:append_section(section, lines, folds, extra)
     end
   end
 
-  -- The empty-state message and key legend also stay outside the tree folds.
-  if #self.files == 0 then
-    lines[#lines + 1] = "No changes"
+  -- What a closed directory shows.
+  for _, dir in pairs(self.dirs) do
+    lines[dir.lnum].closed = {
+      { string.rep("  ", dir.depth - 1) }, { look.CLOSED .. " ", "WeldAccent" }, { dir.name, cut = "tail" },
+      { "  " .. #dir.entries, "WeldFaint" }, right = { counts(dir) },
+    }
   end
-  vim.list_extend(lines, { "", "g? help  <CR> open/fold  q close" })
+
+  -- The empty-state message also stays outside the tree folds.
+  if #self.files == 0 then
+    lines[#lines + 1] = { { "No changes", "WeldFaint" } }
+  end
 
   for i = #folds + 1, #lines do
     folds[i] = "0"
   end
 
-  return lines, folds, headings
-end
-
-local function highlight_line(buf, lnum, hl_group)
-  api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, {
-    end_row = lnum,
-    end_col = 0,
-    hl_group = hl_group,
-  })
-end
-
---- Add header, status, icon, and diffstat decorations to the rendered lines.
-function Tree:highlight_tree(lines, headings)
-  highlight_line(self.buf, #lines, "Comment")
-
-  if self.commit then
-    highlight_line(self.buf, 1, "Identifier")
-    highlight_line(self.buf, 2, "Title")
-  end
-
-  for _, lnum in ipairs(headings) do
-    highlight_line(self.buf, lnum, "Title")
-  end
-
-  -- Decorate status columns independently; attach each file's diffstat only once.
-  for _, node in ipairs(self.files) do
-    local lnum = node.lnum
-    local entry = file_entry(node)
-    local col = select(2, entry.path:gsub("/", "")) * 2 + 1
-
-    if node.just_staged then
-      api.nvim_buf_set_extmark(self.buf, ns, lnum - 1, col, {
-        end_col = #lines[lnum],
-        hl_group = "GitSignsDiffStaged",
-        priority = 40, -- Let QuickFixLine override the dimmed filename.
-        virt_text = { { "staged", "GitSignsDiffStaged" } },
-        virt_text_pos = "right_align",
-        hl_mode = "combine",
-      })
-    else
-      for j = 1, #entry.status do
-        local hl = HIGHLIGHTS[entry.status:sub(j, j)] or "GitSignsChange"
-        if node.section == "staged" or (j == 1 and #entry.status == 2) then
-          hl = hl:gsub("GitSigns", "GitSignsStaged")
-        end
-        api.nvim_buf_set_extmark(self.buf, ns, lnum - 1, col + j - 1, {
-          end_col = col + j,
-          hl_group = hl,
-          virt_text = j == 1 and M.diffstat(entry.added, entry.removed) or nil,
-          virt_text_pos = "right_align",
-          hl_mode = "combine",
-        })
-      end
-    end
-
-    -- Fully staged files have a clean working-tree column.
-    if not node.just_staged and entry.status:match("^%S $") then
-      api.nvim_buf_set_extmark(self.buf, ns, lnum - 1, col + 3, {
-        end_col = #lines[lnum],
-        hl_group = "GitSignsDiffStaged",
-      })
-    end
-
-    local icon, hl = icons.file(entry.path)
-    api.nvim_buf_set_extmark(self.buf, ns, lnum - 1, node.name_col, {
-      virt_text = { { icon .. " ", hl } },
-      virt_text_pos = "inline",
-      hl_mode = "combine",
-    })
-  end
-
-  -- Fold labels use the same directory icon as the expanded tree.
-  for _, dir in pairs(self.dirs) do
-    local col = dir.name:find("%S") - 1
-    local lnum = dir.lnum
-    api.nvim_buf_set_extmark(self.buf, ns, lnum - 1, col, {
-      end_row = lnum,
-      end_col = 0,
-      hl_group = "Directory",
-      virt_text = { { FOLDER, "Directory" } },
-      virt_text_pos = "inline",
-      hl_mode = "combine",
-    })
-
-    dir.name = dir.name:sub(1, col) .. FOLDER .. dir.name:sub(col + 1)
-  end
+  return lines, folds
 end
 
 --- Render the panel and configure its window.
@@ -368,75 +288,46 @@ function Tree:render(displayed)
   local initial = vim.bo[panel].filetype ~= "gitsigns-diff"
 
   -- Replace the text, lookup tables, and decorations as one render.
-  local lines, folds, headings = self:build_tree(displayed)
+  local lines, folds = self:build_tree(displayed)
   vim.b[panel].gitsigns_diff_folds = folds
 
-  vim.bo[panel].modifiable = true
-  api.nvim_buf_clear_namespace(panel, ns, 0, -1)
-  api.nvim_buf_clear_namespace(panel, ns_selection, 0, -1)
-  api.nvim_buf_set_lines(panel, 0, -1, false, lines)
-  self:highlight_tree(lines, headings)
-
+  if initial then
+    api.nvim_win_set_width(panel_win, look.WIDTH)
+    look.dress(self.sheet, panel_win)
+  end
+  look.draw(self.sheet, lines)
   vim.bo[panel].bufhidden = "wipe"
-  vim.bo[panel].modifiable = false
   if initial then
     vim.bo[panel].filetype = "gitsigns-diff"
   end
 
-  -- Hide editor furniture and use tree depth for folding, independent of status text.
+  -- Use tree depth for folding, independent of status text.
   local wo = vim.wo[panel_win][0]
-  wo.number = false
-  wo.relativenumber = false
-  wo.signcolumn = "no"
-  wo.foldcolumn = "0"
-
   wo.foldexpr = "get(b:gitsigns_diff_folds, v:lnum - 1, 0)"
-  wo.foldtext = "b:gitsigns_diff_foldtext[v:foldstart]"
+  wo.foldtext = "v:lua.require'weld.git.look'.foldtext()"
   wo.foldmethod = "expr"
   wo.foldminlines = 0
 
-  wo.wrap = true
-  wo.linebreak = true
-  wo.breakindent = true
-  wo.spell = false
-  wo.list = false
-
-  wo.cursorline = true
   wo.winfixbuf = true
-  wo.winfixwidth = true
-
-  if initial then
-    api.nvim_win_set_width(panel_win, 36)
-  end
 
   -- Begin with all files visible; refresh restores closed directories.
-  resize_panel(panel_win, self.header_lines, self.dirs)
   wo.foldenable = true
   vim.cmd("normal! zR")
   local first = self.files[1]
   api.nvim_win_set_cursor(
     panel_win,
-    { first and first.lnum or (self.commit and 1 or self.header_lines + 1), 0 }
+    { first and first.lnum or 1, 0 }
   )
 end
 
 --- Mark the displayed file without moving the panel cursor.
 function Tree:mark(node)
   self.current_file = node
-  if not node then
-    api.nvim_buf_clear_namespace(self.buf, ns_selection, 0, -1)
-    return
+  local row = node and self.sheet.rows[node.lnum]
+  api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
+  if row then
+    api.nvim_buf_set_extmark(self.buf, ns, node.lnum - 1, row.from, { end_col = row.to, hl_group = "WeldGitOpen", priority = 50 })
   end
-  local lnum = node.lnum
-  local line = api.nvim_buf_get_lines(self.buf, lnum - 1, lnum, false)[1]
-
-  -- Skip the indentation, status columns, and their separator.
-  api.nvim_buf_set_extmark(self.buf, ns_selection, lnum - 1, node.name_col, {
-    id = 1, -- Move the panel's single selection mark after a successful open.
-    end_col = #line,
-    hl_group = "QuickFixLine",
-    priority = 50, -- Preserve file icon colors above the filename highlight.
-  })
 end
 
 --- Find a row after a refresh. A file can move to the other section.
@@ -552,15 +443,11 @@ function Tree:mark_key(key)
 end
 
 function Tree:show_navigation_help()
-  local lines = {
-    { text = "" },
-    { text = "File buffers", line_hl = "Title" },
-    { text = "]f / [f  Next / previous file (accepts count)" },
-  }
+  local keys = { { "]f  [f", "Next / previous file (accepts count)" } }
   if self.changes then
-    lines[#lines + 1] = { text = "]c / [c  Next / previous change" }
+    keys[2] = { "]c  [c", "Next / previous change" }
   end
-  M.show_help(self.buf, "File panel", lines)
+  M.show_help(self.buf, "File panel", keys)
 end
 
 local function close_diff_tab()
@@ -616,25 +503,11 @@ function M.open(opts)
     }),
     Tree
   )
+  self.sheet = look.sheet(buf, "left", function()
+    self:redraw(self.current_file)
+  end)
   self:render()
   self:setup_keymaps()
-  local group = api.nvim_create_augroup("gitsigns_tree_" .. buf, {})
-  api.nvim_create_autocmd("WinResized", {
-    group = group,
-    callback = function()
-      if api.nvim_win_is_valid(win) then
-        resize_panel(win, self.header_lines, self.dirs)
-      end
-    end,
-  })
-  api.nvim_create_autocmd("BufWipeout", {
-    group = group,
-    buffer = buf,
-    once = true,
-    callback = function()
-      api.nvim_del_augroup_by_id(group)
-    end,
-  })
   return self
 end
 
