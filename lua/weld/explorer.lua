@@ -212,7 +212,7 @@ local function open_popup(title, width, height, opts)
   }
   if not outlined then
     local row, col = fn.screenrow() - 1, fn.screencol() - 1
-    config.row = math.max(0, math.min(row - 2, vim.o.lines - vim.o.cmdheight - height - 2))
+    config.row = math.max(side and api.nvim_win_get_position(0)[1] or 0, math.min(row - 2, vim.o.lines - vim.o.cmdheight - height - 2))
     config.col = side == "right" and room - width - 2 or side == "left" and vim.o.columns - room or col
   end
   local border, normal = round.border(width, outlined)
@@ -246,6 +246,7 @@ local function input(title, default, submit, opts)
   local buf, win, close = (opts.open or open_popup)(title, opts.width or 28, 1, opts)
   api.nvim_buf_set_lines(buf, 0, -1, false, { default or "" })
   api.nvim_buf_set_extmark(buf, NS, 0, 0, {
+    id = 2,
     virt_text = opts.prompt or { { (" "):rep(PAD - 1) } },
     virt_text_pos = "inline",
     right_gravity = false,
@@ -1889,7 +1890,12 @@ local function show_filter(S, title, mode)
       end)
     end,
   })
-  api.nvim_buf_set_extmark(buf, NS, 0, 0, { virt_text = { { title, "WeldFaint" } }, virt_text_pos = "eol_right_align" })
+  local function placeholder()
+    local text = api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" and title or ""
+    api.nvim_buf_set_extmark(buf, NS, 0, 0, { id = 1, virt_text = { { text, "WeldFaint" } }, virt_text_pos = "overlay" })
+  end
+  placeholder()
+  api.nvim_create_autocmd({ "TextChangedI", "TextChanged", "TextChangedP" }, { buffer = buf, callback = placeholder })
   if mode.on_submit then
     return
   end
