@@ -248,6 +248,19 @@ function M.field(width)
   return rows
 end
 
+--- The columns left of the tree when it is at the right: a panel over another one reads as a single odd shape.
+function M.right()
+  local right = vim.o.columns
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local col = api.nvim_win_get_position(win)[2]
+    local tree = vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_explorer"
+    if tree and col > 0 and api.nvim_win_get_config(win).relative == "" then
+      right = math.min(right, col - 1)
+    end
+  end
+  return right
+end
+
 -- Terminal ----------------------------------------------------------------------------------------
 
 --- Size of a cell in pixels, from the terminal Neovim's UI runs in.

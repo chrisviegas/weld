@@ -423,7 +423,7 @@ check("LSP progress ends and disappears", function()
   end)
   lua([[progress({ kind = "end" })]])
   wait("done", function()
-    return floats("weld_noice"):find("✔ Indexing", 1, true) ~= nil
+    return floats("weld_noice"):find("✓ Indexing", 1, true) ~= nil
   end)
   gone("weld_noice")
 end)

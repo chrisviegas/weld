@@ -273,7 +273,7 @@ local function progress_line(progress)
     end
   end
   local done = progress.kind == "end"
-  add(done and "✔" or SPINNER[math.floor(now() / 80) % #SPINNER + 1], "WeldAccent")
+  add(done and "✓" or SPINNER[math.floor(now() / 80) % #SPINNER + 1], "WeldAccent")
   add(progress.title)
   add(not done and progress.message, "WeldMuted")
   add(not done and type(progress.percentage) == "number" and progress.percentage .. "%", "WeldMuted")
@@ -299,13 +299,7 @@ local function mini_draw()
     end
     lines[i] = vim.list_extend(pill, { { " ", "WeldPanel" }, { round.RIGHT, "WeldPanelEdge" } })
   end
-  local right = vim.o.columns
-  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do -- beside the tree, not over it
-    local col = api.nvim_win_get_position(win)[2]
-    if vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_explorer" and col > 0 and api.nvim_win_get_config(win).relative == "" then
-      right = math.min(right, col - 1)
-    end
-  end
+  local right = round.right()
   width = math.min(width, right)
   local height = math.min(#lines, 10)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
