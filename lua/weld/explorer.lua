@@ -4,6 +4,7 @@ local M = {}
 
 local api, uv, fn = vim.api, vim.uv, vim.fn
 local bridge = require("weld.bridge")
+local panel = require("weld.panel")
 local round = require("weld.round")
 
 local NS = api.nvim_create_namespace("weld_explorer")
@@ -146,20 +147,7 @@ local function setup_highlights()
   set("Pill", { bg = tones.pill, bold = true })
   set("Calm", { bg = calm }) -- the pill when another window has the focus
   set("CalmEdge", { fg = calm, bg = round.filled() and tones.panel or nil })
-  set("Cursor", { blend = 100, nocombine = true })
   set("None", {})
-end
-
-local shown_cursor ---@type string? 'guicursor' while the tree hides the cursor
-
---- The pill is the cursor of the tree.
-local function hide_cursor(hide)
-  if hide and not shown_cursor then
-    shown_cursor = vim.o.guicursor
-    vim.o.guicursor = (shown_cursor ~= "" and shown_cursor .. "," or "") .. "n-v:WeldTreeCursor"
-  elseif not hide and shown_cursor then
-    vim.o.guicursor, shown_cursor = shown_cursor, nil
-  end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -844,17 +832,6 @@ local function margins(S)
   return S.position == "right" and 0 or 1, S.position == "left" and 0 or 1
 end
 
---- Keeps the last node off the end of the panel, and no free rows below it.
-local function settle(S)
-  local count, height = api.nvim_buf_line_count(S.buf), fn.winheight(S.win)
-  api.nvim_win_call(S.win, function()
-    local top, limit = fn.line("w0"), math.max(1, count + 2 - height)
-    if top > limit or top == limit - 1 and fn.line(".") > count - math.max(vim.wo.scrolloff, 1) then
-      fn.winrestview({ topline = limit })
-    end
-  end)
-end
-
 --- Put the cursor on a node, scrolling like neo-tree: as much context as the tree allows.
 local function focus_line(S, line, padding)
   padding = padding or 0
@@ -873,38 +850,7 @@ local function focus_line(S, line, padding)
     end
     api.nvim_win_set_cursor(S.win, { line, 0 })
   end)
-  settle(S)
-end
-
-local covers = {} ---@type table<integer, integer> window of a tree -> float
-
---- The separator at the left of the tree belongs to the code window: it is covered, so that window keeps its options.
---- Without a `position` the cover goes away.
-local function cover_separator(win, position)
-  local cover = covers[win]
-  local wanted = position == "right" and api.nvim_win_is_valid(win) and api.nvim_win_get_position(win)[2] > 0
-  if not wanted then
-    covers[win] = nil
-    if cover and api.nvim_win_is_valid(cover) then
-      api.nvim_win_close(cover, true)
-    end
-    return
-  end
-  -- Row 0 is the one below the window bar.
-  local config = { relative = "win", win = win, row = -1, col = -1, width = 1, height = api.nvim_win_get_height(win) }
-  if cover and api.nvim_win_is_valid(cover) then
-    return api.nvim_win_set_config(cover, config)
-  end
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  covers[win] = api.nvim_open_win(buf, false, vim.tbl_extend("force", config, {
-    style = "minimal",
-    border = "none",
-    focusable = false,
-    noautocmd = true,
-    zindex = 1,
-  }))
-  vim.wo[covers[win]].winhighlight = "NormalFloat:Normal"
+  panel.settle(S.win)
 end
 
 local panels = {} ---@type table<integer, table> buffer -> state
@@ -1056,7 +1002,7 @@ local function draw(S)
   vim.bo[S.buf].modifiable = false
   S.drawn_width = width
   draw_panel(S, width, marks)
-  cover_separator(S.win, S.position)
+  panel.cover(S.win, { left = S.position == "right" })
 
   if S.saved_view then
     view, previous, S.saved_view = S.saved_view, nil, nil
@@ -1072,7 +1018,7 @@ local function draw(S)
   if focus then
     focus_line(S, focus)
   else
-    settle(S)
+    panel.settle(S.win)
   end
   S.focus = nil
 end
@@ -1445,7 +1391,7 @@ local function close(S, keep_focus)
           api.nvim_set_current_win(prior)
         end
       end
-      cover_separator(S.win)
+      panel.cover(S.win)
       -- The last window of the editor cannot be closed.
       if not pcall(api.nvim_win_close, S.win, true) then
         return true
@@ -3183,10 +3129,12 @@ local function start()
     end
   end, "WeldRound")
   on("BufLeave", function()
-    hide_cursor(false)
+    panel.hide_cursor(false)
   end)
   on("BufEnter", function()
-    hide_cursor(vim.bo.filetype == FT)
+    if vim.bo.filetype == FT then
+      panel.hide_cursor(true)
+    end
   end)
   -- The pill gets calmer or comes back.
   on({ "WinEnter", "WinLeave" }, vim.schedule_wrap(function()
@@ -3196,14 +3144,14 @@ local function start()
   end))
   on("CursorMoved", function(ev)
     if panels[ev.buf] and panels[ev.buf].win == api.nvim_get_current_win() then
-      settle(panels[ev.buf])
+      panel.settle(panels[ev.buf].win)
     end
   end)
   -- A scroll moves what is on the screen: one row was the end of the panel, another one is now.
   on("WinScrolled", function()
     for _, S in ipairs(visible_states()) do
       if vim.v.event[tostring(S.win)] then
-        settle(S)
+        panel.settle(S.win)
         for _, row in ipairs({ S.panel.rim or 0, fn.line("w0", S.win) + fn.winheight(S.win) - 2 }) do
           api.nvim__redraw({ win = S.win, range = { row, row + 1 }, valid = false })
         end
@@ -3304,11 +3252,11 @@ local function start()
             S.width = width
           end
         end
-        cover_separator(S.win, S.position)
+        panel.cover(S.win, { left = S.position == "right" })
         if S.drawn_width ~= api.nvim_win_get_width(S.win) then
           render(S)
         end
-        settle(S)
+        panel.settle(S.win)
         local line, top = api.nvim_win_get_cursor(S.win)[1], fn.line("w0", S.win)
         if line < top or line > top + fn.winheight(S.win) - 2 then
           focus_line(S, line)
@@ -3318,14 +3266,12 @@ local function start()
   end)
   on("WinClosed", function(ev)
     local win = tonumber(ev.match)
-    if covers[win] then
-      vim.schedule(function()
-        cover_separator(win)
-      end)
-    end
     for _, S in pairs(states) do
       if S.win == win then
         stop_watchers(S)
+        vim.schedule(function()
+          panel.cover(win)
+        end)
         if S.target_win then
           vim.schedule(function()
             dispose(S)
