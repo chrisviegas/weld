@@ -407,22 +407,25 @@ def searching(run):
         ed.until(lambda: ed.has("plain text"))
         ed.ready()
 
-        def total():
-            found = re.search(r"(\d+)/(\d+) ", "\n".join(ed.lines()))
-            return found and (int(found[1]), int(found[2])) or (0, 0)
+        # LazyVim writes "3/1667", weld "3 of 1667", or just "1667", at the end of the field of the prompt
+        count = re.compile(r"(\d+)/\d+ |● .*?(\d+)(?: of \d+)? *(?:│|$)", re.M)
 
-        listed = re.compile(r"│ \S \S+\.\w+ ")
-        out["files_open"] = [ed.after("  ", lambda: total()[0] > 0 and listed.search("\n".join(ed.lines())))]
+        def total():
+            found = count.search("\n".join(ed.lines()))
+            return found and int(found[1] or found[2]) or 0
+
+        listed = re.compile(r"(?:│ |^ +[\ue0b6 ] *)\S \S+\.\w+ ", re.M)
+        out["files_open"] = [ed.after("  ", lambda: total() > 0 and listed.search("\n".join(ed.lines())))]
         ed.settle(1)
         out["files_filter"] = [
-            ed.after("snacks picker util init.lua", lambda: ed.has("snacks picker util init.lua") and 0 < total()[0] < 100)
+            ed.after("snacks picker util init.lua", lambda: ed.has("snacks picker util init.lua") and 0 < total() < 100)
         ]
         ed.settle()
         ed.send("\x1b\x1b")
         ed.settle()
         ed.send(" /")
         ed.settle(1)
-        out["grep"] = [ed.after("nvim_create_autocmd", lambda: total()[0] > 400)]
+        out["grep"] = [ed.after("nvim_create_autocmd", lambda: total() > 400)]
         ed.settle()
         ed.send("\x1b\x1b")
         ed.settle()

@@ -369,13 +369,16 @@ function M.arrange(text, extmarks, width)
   end
   add(#text, 1)
 
-  local left, right = sides[1]:gsub("%s+$", ""), sides[2]
+  local left, right = sides[1], sides[2]
+  if right ~= "" then
+    left = left:gsub("%s+$", "")
+  end
   local room = width - 2 - inline -- the end of the pill and a blank
   local wide, needed = api.nvim_strwidth(left), api.nvim_strwidth(right)
   local cut = 0 -- bytes taken from the start of the right side
   if needed > 0 and wide + 3 + needed > room then
     local keep = math.max(room - wide - 3, math.min(needed, math.floor(room * 0.45)))
-    if keep < 5 then
+    if keep < math.min(needed, 5) then
       right, needed = "", 0
     elseif keep < needed then
       local short = U.truncate(right, keep, true):gsub("^…[^/]+/", "…/") -- a path loses whole directories
@@ -403,7 +406,7 @@ function M.arrange(text, extmarks, width)
       if col < part[2] or part == parts[#parts] then
         local side, delta = part[3], part[4] - part[1]
         local from, to = col + delta, extmark.end_col and math.min(extmark.end_col, part[2]) + delta
-        if side == 1 and (from < kept or extmark.virt_text and from == kept) then
+        if side == 1 and from < kept then
           extmark.col, extmark.end_col = from, to and (to > kept and #left or to)
           ret[#ret + 1] = extmark
         elseif side == 2 and needed > 0 and (to or from) > cut then

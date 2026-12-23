@@ -94,14 +94,56 @@ local checks = {
   function() -- every group the windows are mapped to leads to one with a definition
     local s = ready(picker.files())
     for _, win in ipairs(vim.api.nvim_list_wins()) do
-      for name in vim.wo[win].winhighlight:gmatch(":(Snacks[%w_]+)") do
+      for name in vim.wo[win].winhighlight:gmatch(":(%u[%w_]+)") do
         local hl = vim.api.nvim_get_hl(0, { name = name })
-        while hl.link and hl.link:find("^Snacks") do
+        while hl.link do
           name, hl = hl.link, vim.api.nvim_get_hl(0, { name = hl.link })
         end
         assert(next(hl), name .. " is not defined")
       end
     end
+    close(s)
+  end,
+
+  function() -- a row: names at the left, the rest against the right edge, both cut when there is no room
+    local arrange = require("weld.picker.list").arrange
+    local function row(name, place, width)
+      local text, marks = arrange("  " .. name .. place, {
+        { col = 2 + #name, end_col = 2 + #name + #place, side = "right", hl_group = "WeldMuted" },
+      }, width)
+      return text, marks[1] and text:sub(marks[1].col + 1, marks[1].end_col)
+    end
+    eq({ row("a.lua", "lua/weld", 24) }, { "  a.lua       lua/weld", "lua/weld" })
+    eq({ row("a.lua", "lua/weld/picker/source", 24) }, { "  a.lua       …/source", "…/source" })
+    eq({ row(("n"):rep(30), "lua", 24) }, { "  " .. ("n"):rep(13) .. "…   lua", "lua" })
+    eq({ row(("n"):rep(30), "", 24) }, { "  " .. ("n"):rep(19) .. "…" })
+  end,
+
+  function() -- the page covers the screen with a blank row between two results; a menu covers only what it needs
+    local s = ready(picker.autocmds())
+    local list, root = s.picker.list, s.picker.layout.root.win
+    local function size(win)
+      return { api.nvim_win_get_width(win), api.nvim_win_get_height(win) }
+    end
+    eq(size(root), { vim.o.columns, vim.o.lines - vim.o.cmdheight })
+    list:move(10, true)
+    vim.cmd.redraw()
+    eq(fn.screenpos(list.win.win, 11, 1).row - fn.screenpos(list.win.win, 1, 1).row, 20 - 2 * (list.top - 1))
+    s.picker:action("list_scroll_top")
+    eq(list:idx2row(list.cursor), 1 + list.state.scrolloff)
+    eq(api.nvim_win_get_cursor(list.win.win)[1], list:idx2row(list.cursor))
+    s.picker:action("list_bottom")
+    eq(list.cursor, list:count())
+    assert(fn.screenpos(list.win.win, list:idx2row(list.cursor), 1).row > 0, "the last result is on screen")
+    s.picker:action("layout_right")
+    assert(size(s.picker.layout.root.win)[1] < vim.o.columns, "a split at the side")
+    s.picker:action("toggle_maximize")
+    eq(size(s.picker.layout.root.win)[1], vim.o.columns)
+    s.picker:action("toggle_maximize")
+    assert(s.picker.layout.split, "back to the split")
+    close(s)
+    s = ready(picker.select({ "one", "two" }, { prompt = "Pick:" }, function() end))
+    eq(s.picker.layout.root.opts.height, 6)
     close(s)
   end,
 
