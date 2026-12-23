@@ -381,7 +381,7 @@ check("the island keeps its place and says only what matters", function()
   assert(shows("● 100%.txt")(), island().text)
   local all = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
   assert(all:find("a.txt   a.txt   \u{e0b6}"), all)
-  lua([[vim.api.nvim_input_mouse("left", "press", "", 0, 0, vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str:find("a.txt"))]])
+  lua([[vim.api.nvim_input_mouse("left", "press", "", 0, 0, (vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str:find("a.txt")))]])
   wait("a click on the first tab", function()
     return lua("return vim.fn.tabpagenr()") == 1
   end)
