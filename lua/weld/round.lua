@@ -1,0 +1,300 @@
+-- Rounded shapes and the tones they use, both taken from whatever colorscheme is active.
+-- One-row pills are font glyphs. Larger panels get their corners as tiny images (kitty graphics protocol, unicode
+-- placeholders: plain cells for Neovim and tmux); terminals without it get a thin rounded outline of the same size.
+local api, uv = vim.api, vim.uv
+local M = {}
+
+M.LEFT, M.RIGHT = "\u{e0b6}", "\u{e0b4}" -- the ends of a pill
+
+-- Tones -------------------------------------------------------------------------------------------
+
+local function channels(color)
+  return math.floor(color / 0x10000), math.floor(color / 0x100) % 0x100, color % 0x100
+end
+
+--- `amount` of `b` over `a`.
+function M.mix(a, b, amount)
+  local ret = 0
+  for _, unit in ipairs({ 0x10000, 0x100, 1 }) do
+    local from, to = math.floor(a / unit) % 256, math.floor(b / unit) % 256
+    ret = ret + math.floor(from + (to - from) * amount + 0.5) * unit
+  end
+  return ret
+end
+
+--- WCAG contrast ratio, 1 to 21.
+function M.contrast(a, b)
+  local function luminance(color)
+    local r, g, b_ = channels(color)
+    return 0.2126 * (r / 255) ^ 2.2 + 0.7152 * (g / 255) ^ 2.2 + 0.0722 * (b_ / 255) ^ 2.2
+  end
+  local x, y = luminance(a), luminance(b)
+  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05)
+end
+
+local function first(attr, names)
+  for _, name in ipairs(names) do
+    local color = api.nvim_get_hl(0, { name = name, link = false })[attr]
+    if color then
+      return color
+    end
+  end
+end
+
+--- How far two colors are in hue, whatever their brightness: 0 for shades of the same one.
+local function tinge(a, b)
+  local r, g, b_ = channels(a)
+  local x, y, z = channels(b)
+  local p, q = math.max(r, g, b_, 1), math.max(x, y, z, 1)
+  return math.abs(r / p - x / q) + math.abs(g / p - y / q) + math.abs(b_ / p - z / q)
+end
+
+--- The color the colorscheme signs with: its statusline's normal mode, or the next one that is neither a shade of the
+--- text nor lost on `bg`.
+local function accent(bg, text)
+  local ok, theme = pcall(require("weld.theme.lualine"))
+  local a = ok and theme.normal and theme.normal.a
+  local color = type(a) == "table" and a.bg or -1
+  color = type(color) == "string" and api.nvim_get_color_by_name(color) or color
+  local info = first("fg", { "DiagnosticInfo" })
+  for _, candidate in ipairs({
+    color,
+    info ~= 0xadd8e6 and info or -1, -- LightBlue: Neovim's own, the colorscheme did not choose it
+    first("fg", { "Function" }) or -1,
+    first("fg", { "Title" }) or -1,
+  }) do
+    if candidate >= 0 and tinge(candidate, text) >= 0.2 and M.contrast(candidate, bg) >= 2 then
+      return candidate
+    end
+  end
+end
+
+--- Tones of the active colorscheme, as numbers. `bg` stays unpainted when transparency is on.
+function M.colors()
+  local dark = vim.o.background == "dark"
+  local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
+  local bg = normal.bg
+    or require("weld.theme").background()
+    or first("bg", { "NormalFloat", "Pmenu", "StatusLine" })
+    or (dark and 0x1e1e1e or 0xfafafa)
+  local text = normal.fg or (dark and 0xd0d0d0 or 0x303030)
+  local tint = accent(bg, text) or text
+  local panel = M.mix(bg, text, 0.075)
+  return {
+    bg = bg,
+    panel = panel,
+    pill = M.mix(panel, tint, 0.26), -- the selected row
+    text = text,
+    muted = M.mix(text, bg, 0.35),
+    faint = M.mix(text, bg, 0.6),
+    accent = tint,
+    error = first("fg", { "DiagnosticError" }) or 0xe05050,
+    warn = first("fg", { "DiagnosticWarn" }) or 0xe0a050,
+  }
+end
+
+function M.apply()
+  local c = M.colors()
+  for name, spec in pairs({
+    WeldPanel = { fg = c.text, bg = c.panel },
+    WeldPanelEdge = { fg = c.panel }, -- the ends of a pill of the panel's tone
+    WeldPill = { bg = c.pill },
+    WeldPillEdge = { fg = c.pill, bg = c.panel }, -- on a panel
+    WeldPillEdgeLoose = { fg = c.pill }, -- on the page
+    WeldOutline = { fg = c.faint },
+    WeldAccent = { fg = c.accent },
+    WeldMuted = { fg = c.muted },
+    WeldFaint = { fg = c.faint },
+  }) do
+    api.nvim_set_hl(0, name, spec)
+  end
+end
+
+-- Corners -----------------------------------------------------------------------------------------
+
+local HOLD = vim.fn.nr2char(0x10EEEE)
+local MARK = { vim.fn.nr2char(0x305), vim.fn.nr2char(0x30D), vim.fn.nr2char(0x30E), vim.fn.nr2char(0x310) }
+local SAMPLES = 4 -- per axis and pixel
+
+local terminal ---@type {width:integer, height:integer, tmux:boolean}? size of a cell; nil without graphics
+local signature
+local images = {} ---@type table<string, {id:integer, cells:table}>
+local count = 0
+
+local function send(text)
+  if terminal and terminal.tmux then
+    text = "\27Ptmux;" .. text:gsub("\27", "\27\27") .. "\27\\"
+  end
+  api.nvim_ui_send(text)
+end
+
+local function forget()
+  for _, image in pairs(images) do
+    send(("\27_Ga=d,d=I,q=2,i=%d\27\\"):format(image.id))
+  end
+  images = {}
+end
+
+--- RGBA pixels of the part of a rounded box that starts at a corner ("tl", "br"...) or a side ("l", "r").
+local function pixels(part, color, width, height, radius)
+  local r, g, b = channels(color)
+  local out = {}
+  for y = 0, height - 1 do
+    for x = 0, width - 1 do
+      local inside = 0
+      for i = 0, SAMPLES * SAMPLES - 1 do
+        local dx = x + (i % SAMPLES + 0.5) / SAMPLES
+        local dy = y + (math.floor(i / SAMPLES) + 0.5) / SAMPLES
+        dx = part:find("r") and width - dx or dx
+        dy = part:find("b") and height - dy or #part == 1 and math.min(dy, height - dy) or dy
+        if dx >= radius or dy >= radius or (radius - dx) ^ 2 + (radius - dy) ^ 2 <= radius * radius then
+          inside = inside + 1
+        end
+      end
+      out[#out + 1] = string.char(r, g, b, math.floor(inside / SAMPLES ^ 2 * 255 + 0.5))
+    end
+  end
+  return table.concat(out)
+end
+
+--- Cells of a corner or side: a list of rows, each a list of { text, group } chunks one cell wide.
+---@return table[]? nil when the terminal has no graphics
+local function piece(part, cols, rows, radius)
+  if not terminal then
+    return
+  end
+  local key = ("%s:%d:%d:%g"):format(part, cols, rows, radius)
+  if images[key] then
+    return images[key].cells
+  end
+  count = count % 0xff + 1
+  local id = (uv.os_getpid() % 0xffff + 1) * 0x100 + count -- also the color of its cells
+  local width, height = cols * terminal.width, rows * terminal.height
+  local color = api.nvim_get_hl(0, { name = "WeldPanel" }).bg
+  local data = vim.base64.encode(pixels(part, color, width, height, radius * terminal.height))
+  for from = 1, #data, 4096 do
+    local head = from == 1
+        and ("a=T,U=1,q=2,f=32,s=%d,v=%d,i=%d,c=%d,r=%d,"):format(width, height, id, cols, rows)
+      or ""
+    send(("\27_G%sm=%d;%s\27\\"):format(head, from + 4096 <= #data and 1 or 0, data:sub(from, from + 4095)))
+  end
+  local group = "WeldCorner" .. count
+  api.nvim_set_hl(0, group, { fg = id })
+  local cells = {}
+  for row = 1, rows do
+    cells[row] = {}
+    for col = 1, cols do
+      cells[row][col] = { HOLD .. MARK[row] .. MARK[col], group }
+    end
+  end
+  images[key] = { id = id, cells = cells }
+  return cells
+end
+
+--- Whether panels are filled; otherwise they are outlined and `WeldPanel` should not be painted.
+function M.filled()
+  return terminal ~= nil
+end
+
+--- First and last row of a panel `width` cells wide, as chunks, and the chunk of its sides on the rows in between.
+function M.frame(width)
+  local tl = piece("tl", 2, 1, 1)
+  if not tl then
+    local line = ("─"):rep(width - 2)
+    return {
+      top = { { "╭" .. line .. "╮", "WeldOutline" } },
+      bottom = { { "╰" .. line .. "╯", "WeldOutline" } },
+      side = { "│", "WeldOutline" },
+    }
+  end
+  local fill = { (" "):rep(width - 4), "WeldPanel" }
+  local tr, bl, br = piece("tr", 2, 1, 1)[1], piece("bl", 2, 1, 1)[1], piece("br", 2, 1, 1)[1]
+  return {
+    top = { tl[1][1], tl[1][2], fill, tr[1], tr[2] },
+    bottom = { bl[1], bl[2], fill, br[1], br[2] },
+    side = { " ", "WeldPanel" },
+  }
+end
+
+--- The three rows of a field with round ends, as chunks; the middle one leaves `width - 8` cells for text.
+function M.field(width)
+  local left = piece("l", 4, 3, 1.5)
+  if not left then
+    local frame = M.frame(width)
+    return { frame.top, { { "│", "WeldOutline" }, { (" "):rep(width - 2) }, { "│", "WeldOutline" } }, frame.bottom }
+  end
+  local right, rows = piece("r", 4, 3, 1.5), {}
+  for row = 1, 3 do
+    rows[row] = vim.list_extend(vim.list_extend({}, left[row]), { { (" "):rep(width - 8), "WeldPanel" } })
+    vim.list_extend(rows[row], right[row])
+  end
+  return rows
+end
+
+-- Terminal ----------------------------------------------------------------------------------------
+
+--- Size of a cell in pixels, from the terminal Neovim's UI runs in.
+local function cell_size()
+  local ffi = require("ffi")
+  pcall(ffi.cdef, "int ioctl(int, unsigned long, ...);")
+  local fd = uv.fs_open(("/proc/%d/fd/1"):format(uv.os_getppid()), "r", 0)
+  if not fd then
+    return -- shortcut: Linux only, outlines elsewhere; ask with `CSI 16 t` when weld runs on macOS
+  end
+  local size = ffi.new("unsigned short[4]")
+  local ok = ffi.C.ioctl(fd, 0x5413, size) == 0 -- TIOCGWINSZ: rows, columns, width, height
+  uv.fs_close(fd)
+  if ok and size[0] > 0 and size[1] > 0 and size[2] > 0 then
+    return math.floor(size[2] / size[1]), math.floor(size[3] / size[0])
+  end
+end
+
+local function update(name, width, height, tmux, client)
+  local graphics = name and (name:find("ghostty") or name:find("kitty")) and (width or 0) > 0
+  local new = graphics and ("%s %d %d %s"):format(name, width, height, client) or ""
+  if new == signature then
+    return
+  end
+  forget()
+  signature = new
+  terminal = graphics and { width = width, height = height, tmux = tmux } or nil
+  api.nvim_exec_autocmds("User", { pattern = "WeldRound", modeline = false })
+end
+
+--- Another font size or another terminal attached to tmux needs its own images.
+local function detect()
+  if not vim.env.TMUX then
+    local width, height = cell_size()
+    return update(vim.env.TERM, width, height, false, "")
+  end
+  local format = "#{allow-passthrough} #{client_cell_width} #{client_cell_height} #{client_pid} #{client_termname}"
+  local cmd = { "tmux", "display-message", "-p", "-t", vim.env.TMUX_PANE or "", format }
+  pcall(vim.system, cmd, { text = true }, vim.schedule_wrap(function(result)
+    local pass, width, height, client, name = (result.stdout or ""):match("^(%S+) (%d+) (%d+) (%d+) (%S+)")
+    if pass == "on" or pass == "all" then
+      update(name, tonumber(width), tonumber(height), true, client)
+    else
+      update()
+    end
+  end))
+end
+
+function M.setup()
+  local group = api.nvim_create_augroup("WeldRound", { clear = true })
+  api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      M.apply()
+      forget() -- `:hi clear` took their groups, and the panel has another tone
+      api.nvim_exec_autocmds("User", { pattern = "WeldRound", modeline = false })
+    end,
+  })
+  api.nvim_create_autocmd({ "UIEnter", "VimResized", "FocusGained", "VimResume" }, { group = group, callback = detect })
+  api.nvim_create_autocmd("VimLeavePre", { group = group, callback = forget })
+  M.apply()
+  if #api.nvim_list_uis() > 0 then
+    detect()
+  end
+end
+
+return M
