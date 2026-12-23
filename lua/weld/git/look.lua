@@ -197,6 +197,7 @@ function M.resize(win, size)
     c.relative, c.row, c.col, c.anchor = nil, nil, nil, nil
   end
   api.nvim_win_set_config(win, c)
+  round.behind(win)
   local groups = {}
   for _, name in ipairs({
     "Normal", "NormalFloat", "LineNr", "CursorLineNr", "SignColumn", "FoldColumn", "Folded", "EndOfBuffer", "WinBar", "WinBarNC",

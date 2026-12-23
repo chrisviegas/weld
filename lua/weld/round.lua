@@ -285,6 +285,40 @@ function M.border(width, outlined)
   }, "WeldPanel"
 end
 
+--- Give the corners of a float made with `M.border` the background that is under each of their cells: a cell has one,
+--- and without it the outside of the curve is the page's.
+--- shortcut: grid 1 holds only the splits, so a float over a float shows what the splits have there; taken when the
+--- float is placed, not when what is under it changes.
+function M.behind(win)
+  local config = api.nvim_win_get_config(win)
+  local border, title, footer = config.border, config.title, config.footer
+  if not terminal or type(title) ~= "table" or type(footer) ~= "table" then
+    return
+  end
+  local top, left = unpack(api.nvim_win_get_position(win))
+  local function paint(chunk, row, col)
+    local group = type(chunk) == "table" and tostring(chunk[2]):match("^WeldCorner%d+")
+    if not group or row < 0 or col < 0 or row >= vim.o.lines or col >= vim.o.columns then
+      return
+    end
+    local under = api.nvim__inspect_cell(1, row, col)[2]
+    local bg = under and under.background
+    chunk[2] = bg and group .. "_" .. bg or group
+    if bg then
+      api.nvim_set_hl(0, chunk[2], { fg = api.nvim_get_hl(0, { name = group }).fg, bg = bg, blend = 0 })
+    end
+  end
+  local right, bottom = left + config.width + 1, top + config.height + 1
+  for _, edge in ipairs({ { title, top, 1, 3 }, { footer, bottom, 7, 5 } }) do
+    local chunks, row = edge[1], edge[2]
+    paint(border[edge[3]], row, left)
+    paint(chunks[1], row, left + 1)
+    paint(chunks[#chunks], row, right - 1)
+    paint(border[edge[4]], row, right)
+  end
+  api.nvim_win_set_config(win, { border = border, title = title, footer = footer })
+end
+
 --- The three rows of a field with round ends, as chunks; the middle one leaves `width - 8` cells for text.
 function M.field(width)
   local left = piece("l", 4, 3, 1.5)
@@ -361,6 +395,10 @@ local function update(name, width, height, tmux, client)
   forget()
   signature = new
   terminal = graphics and { width = width, height = height, tmux = tmux } or nil
+  if terminal then
+    pcall(api.nvim__inspect_cell, 1, 0, 0) -- the first call empties the highlight tables: do it before `M.behind`
+    vim.cmd("redraw!")
+  end
   api.nvim_exec_autocmds("User", { pattern = "WeldRound", modeline = false })
 end
 
