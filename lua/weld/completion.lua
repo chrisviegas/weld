@@ -426,6 +426,7 @@ local function select(index, opts)
     undo_preview()
     if item and opts.insert ~= false then preview(item) end
   end)
+  if item and opts.insert ~= false then require("weld.copilot").dismiss() end
   list.explicit = opts.explicit ~= false
   list.index = item and index or nil
   menu.select(list.index)
@@ -483,7 +484,6 @@ show_list = function(now, found)
   end
   list.index = nil
   menu.draw(now, list.items, forced or now.mode == "default" or fn.getcmdtype() == ":")
-  if menu.is_open() then require("weld.copilot").dismiss() end
 
   local ready = on_show
   on_show = nil
@@ -881,7 +881,11 @@ local actions = {
   next = step(1), prev = step(-1),
   docs_up = scroll(-4), docs_down = scroll(4),
   snippet_next = jump(1), snippet_prev = jump(-1),
-  copilot = function() return require("weld.copilot").accept() end,
+  copilot = function()
+    if not require("weld.copilot").accept() then return false end
+    if menu.is_open() then vim.schedule(hide) end
+    return true
+  end,
   open_first = open_or_accept(1), open_last = open_or_accept(-1),
 }
 

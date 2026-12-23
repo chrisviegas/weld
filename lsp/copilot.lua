@@ -124,6 +124,14 @@ return {
       telemetryLevel = "off",
     },
   },
+  handlers = {
+    didChangeStatus = function(err, res, ctx)
+      require("weld.copilot").on_status(err, res, ctx)
+    end,
+    statusNotification = function(err, res, ctx)
+      require("weld.copilot").on_status(err, res, ctx)
+    end,
+  },
   on_attach = function(_, bufnr)
     local group = vim.api.nvim_create_augroup("WeldCopilotCommands", { clear = false })
     vim.api.nvim_clear_autocmds({ group = group, buffer = bufnr })

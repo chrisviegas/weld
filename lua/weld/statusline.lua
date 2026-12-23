@@ -29,11 +29,16 @@ local MODES = { -- by first letter; the names are those of the lualine themes
 local function define()
   local c = round.colors()
   local theme = require("weld.theme.lualine")()
+  local special = api.nvim_get_hl(0, { name = "Special", link = false }).fg
+  if not special or round.contrast(special, c.panel) < 2 then
+    special = c.accent
+  end
   local groups = {
     Page = { fg = c.faint },
     [""] = { fg = c.text, bg = c.panel, blend = 0 },
     Name = { fg = c.text, bg = c.panel, bold = true, blend = 0 },
     Muted = { fg = c.muted, bg = c.panel, blend = 0 },
+    Special = { fg = special, bg = c.panel, blend = 0 },
     Error = { fg = c.error, bg = c.panel, blend = 0 },
     Warn = { fg = c.warn, bg = c.panel, blend = 0 },
   }
@@ -495,6 +500,11 @@ function M.render()
   end
   if package.loaded["weld.profiler"] and package.loaded["weld.profiler"].is_enabled() then
     add(" profiler", "Error")
+  end
+  local copilot = package.loaded["weld.copilot"] and package.loaded["weld.copilot"].status(buf)
+  if copilot then
+    local tone = copilot == "error" and "Error" or copilot == "pending" and "Warn" or "Special"
+    table.insert(right, 1, { "\u{f4b8}", tone })
   end
   local keys = noice("command")
   if keys then

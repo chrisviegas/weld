@@ -22,6 +22,13 @@ local function told(command)
 end
 local attached = "#vim.lsp.get_clients({ name = 'copilot', bufnr = 0 }) > 0"
 local shown = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace('nvim.lsp.inline_completion'), 0, -1, {}) > 0"
+local function island_hl()
+  local hl = lua([[
+    local rendered = require("weld.statusline").render()
+    return rendered:match("%%#WeldIsland(%a+)#\u{f4b8}") or ""
+  ]])
+  return hl ~= "" and hl or nil
+end
 
 local function run()
   lua([[
@@ -33,6 +40,7 @@ local function run()
     end
     vim.lsp.config("copilot", { cmd = function(dispatchers)
       _G.started = _G.started + 1
+      _G.dispatchers = dispatchers
       local closing, id = false, 0
       local answers = {
         initialize = { capabilities = { inlineCompletionProvider = true, textDocumentSync = 1 } },
@@ -84,28 +92,45 @@ local function run()
   ]])
 
   -- Off: only a forced attach starts it, and for this buffer alone.
+  eq(island_hl(), nil, "island hides icon while off")
   eq(told("Copilot"), "Status:\nOffline", "status while off")
   eq(told("Copilot attach"), "should_attach config\nto force attach, run ':Copilot! attach'", "attach while off")
   eq(lua("return _G.started"), 0, "not started")
   lua("vim.cmd('Copilot! attach')")
   wait("forced attach", attached)
+  eq(island_hl(), "Special", "island shows icon on force-attached buffer")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: force attached", "status of a forced buffer")
   lua("vim.cmd.edit('b.txt')")
   vim.wait(200)
   assert(not lua("return " .. attached), "other buffers stay detached")
+  eq(island_hl(), nil, "island hides icon on unattached buffer")
   lua("vim.cmd('Copilot enable')")
   wait("attached when on", attached)
+  eq(island_hl(), "Special", "island shows icon when enabled")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: attached", "status while on")
+
+  -- Server status notifications drive the icon's tone in the island.
+  lua("_G.dispatchers.notification('statusNotification', { status = 'InProgress', busy = true, kind = 'Normal', message = '' })")
+  wait("pending status", "require('weld.copilot').status(0) == 'pending'")
+  eq(island_hl(), "Warn", "island warns while busy")
+  lua("_G.dispatchers.notification('didChangeStatus', { busy = false, kind = 'Warning' })")
+  wait("error status", "require('weld.copilot').status(0) == 'error'")
+  eq(island_hl(), "Error", "island flags errors")
+  lua("_G.dispatchers.notification('didChangeStatus', { busy = false, kind = 'Normal' })")
+  wait("ok status", "require('weld.copilot').status(0) == 'ok'")
+  eq(island_hl(), "Special", "island returns to ok")
 
   -- A buffer detached by hand stays so when it is loaded again.
   lua("vim.cmd('Copilot detach')")
   assert(not lua("return " .. attached), "detached")
+  eq(island_hl(), nil, "island hides icon on detached buffer")
   lua("vim.cmd('silent edit')")
   vim.wait(200)
   assert(not lua("return " .. attached), "still detached")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: manually detached", "status of a detached buffer")
   lua("vim.cmd('Copilot toggle')")
   wait("attached again", attached)
+  eq(island_hl(), "Special", "island shows icon after re-attach")
 
   -- Models, kept for the next start.
   eq(told("Copilot model"), "No model configured (using server default)", "model at first")
@@ -119,6 +144,7 @@ local function run()
   eq(lua("return " .. last .. ".telemetry.telemetryLevel"), "off", "other settings stay")
   lua("_G.sent = {}; vim.cmd('Copilot disable')")
   wait("stopped", "#vim.lsp.get_clients({ name = 'copilot' }) == 0")
+  eq(island_hl(), nil, "island hides icon after disable")
   lua("vim.cmd('Copilot enable')")
   wait("attached after a restart", attached)
   eq(lua("return " .. last .. ".github.copilot.selectedCompletionModel"), "z", "model after a restart")
@@ -143,6 +169,16 @@ local function run()
   assert(not lua("return " .. shown), "none after typing")
   input("<Cmd>Copilot suggestion next<CR>")
   wait("asked for", shown)
+  input("<Esc>")
+
+  -- Suggestions still show while the completion menu is open, and <Tab> accepts them and closes the menu.
+  lua("vim.b.copilot_suggestion_auto_trigger = true; vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'alpha_word', '' }); vim.api.nvim_win_set_cursor(0, { 2, 0 })")
+  input("ialp")
+  wait("completion menu open", "require('weld.completion').is_open()")
+  wait("suggestion alongside completion menu", shown)
+  input("<Tab>")
+  wait("accepted copilot via Tab", "vim.api.nvim_buf_line_count(0) == 4")
+  wait("completion menu closed after Tab", "not require('weld.completion').is_open()")
   input("<Esc>")
 
   eq(told("Copilot workspace add " .. dir), "added workspace folder: " .. dir .. "/", "workspace")
