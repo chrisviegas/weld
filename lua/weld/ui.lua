@@ -133,7 +133,7 @@ local function render(notif)
   for _, line in ipairs(notif.lines) do
     notif.text = math.max(notif.text, vim.fn.strdisplaywidth(line))
   end
-  notif.sign = vim.trim(notif.icon) .. " "
+  notif.sign = vim.trim(notif.icon) .. "  "
   notif.source = PLAIN[notif.title] and "" or vim.trim(notif.title)
   notif.dirty = false
 end
@@ -184,7 +184,7 @@ local function show(notif, config, tone, head, edge)
     statuscolumn = head and blank
       or ("%%{%%v:lnum==1&&v:virtnum==0?'%s':'%s'%%}"):format((sign:gsub("'", "''")), blank),
     winbar = head and sign .. "%#Bold#" .. notif.source:gsub("%%", "%%%%") .. "%#WeldMuted#%=" .. head or "",
-    winhighlight = ("Normal:%s,NormalNC:%s,LineNr:%s,CursorLineNr:%s,WinBar:%s,WinBarNC:%s,FloatBorder:%s"):format(
+    winhighlight = ("Normal:%s,NormalNC:%s,LineNr:%s,CursorLineNr:%s,WinBar:%s,WinBarNC:%s,FloatBorder:%s,IncSearch:,CurSearch:,Search:"):format(
       tone,
       tone,
       tone,
@@ -215,10 +215,9 @@ local function show_pill(notif)
   redraw({ notif.win })
 end
 
---- More than that: a panel below the island, the newest first, as many as fit.
+--- More than that: a panel in its place, the newest first, as many as fit.
 local function show_panel(notifs, right)
-  island.leave("notice")
-  local top = math.max(island.row("notice"), 1)
+  local top = island.row("notice")
   local room = math.min(WIDTH, math.max(right - 8, 20))
   local width = 36
   for _, notif in ipairs(notifs) do
@@ -255,7 +254,7 @@ local function show_panel(notifs, right)
     end
   end
 
-  local config = island.panel(width + 4, used, top)
+  local config = island.cover("notice", width + 4, used)
   if not (panel.buf and api.nvim_buf_is_valid(panel.buf)) then
     panel.buf = api.nvim_create_buf(false, true)
   end

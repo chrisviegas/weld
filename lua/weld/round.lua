@@ -108,6 +108,7 @@ function M.apply()
   }) do
     api.nvim_set_hl(0, name, spec)
   end
+  api.nvim_set_hl(0, "Bold", { bold = true, default = true }) -- few colorschemes have it
 end
 
 -- Corners -----------------------------------------------------------------------------------------

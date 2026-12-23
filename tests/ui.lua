@@ -457,7 +457,7 @@ check("an internal error gives the native command line back", function()
   end)
 end)
 
-check("a short notice stands on the island, more of them hang below it", function()
+check("a short notice stands on the island, more of them are a panel in its place", function()
   local function rows()
     return lua([[
       local rows = {}
@@ -476,7 +476,7 @@ check("a short notice stands on the island, more of them hang below it", functio
     return rows().saved == 0
   end)
   lua([[vim.notify("first line\nsecond line", vim.log.levels.ERROR, { title = "Theme" })]])
-  wait("newest first, below the island", function()
+  wait("newest first", function()
     local now = rows()
     return now["first line"] and now["first line"] > 0 and now.saved > now["first line"]
   end)

@@ -42,7 +42,9 @@ end
 ---@param lines? weld.Chunk[][] append to these
 local function to_lines(text, lines)
   lines = lines or { {} }
+  local block = api.nvim_get_hl_id_by_name("ErrorMsg") -- in many colorschemes a block of colour
   for _, chunk in ipairs(type(text) == "string" and { { 0, text } } or text) do
+    local hl = chunk[3] == block and "DiagnosticError" or chunk[3]
     local content = chunk[2]:gsub("%^M", "\r"):gsub("\r\n", "\n")
     for i, part in ipairs(vim.split(content, "\n", { plain = true })) do
       if i > 1 then
@@ -54,7 +56,7 @@ local function to_lines(text, lines)
         lines[#lines], part = {}, part:sub(cr + 1)
       end
       if part ~= "" then
-        table.insert(lines[#lines], { part, chunk[3] and chunk[3] ~= 0 and chunk[3] or nil })
+        table.insert(lines[#lines], { part, hl ~= 0 and hl or nil })
       end
     end
   end
@@ -226,6 +228,7 @@ local function show_split(name, lines, enter)
       number = false,
       relativenumber = false,
       signcolumn = "no",
+      colorcolumn = "",
       statuscolumn = "    ",
       winbar = header(TITLES[name]),
       winhighlight = "WinBar:Normal,WinBarNC:Normal",
@@ -535,16 +538,21 @@ local function button(choice, edge)
 end
 
 local function confirm_draw(prompt)
-  local lines = vim.deepcopy(confirm.lines)
-  if not line_text(lines[#lines]):find("%s$") then
-    to_lines(" ", lines)
+  local lines = {}
+  for i, line in ipairs(confirm.lines) do
+    lines[i] = { { line_text(line) } }
   end
-  to_lines(prompt, lines)
-  local choices = confirm.kind == "confirm" and line_text(lines[#lines]):match("(.*):")
-  if choices then
-    lines[#lines] = nil
+  local choices = confirm.kind == "confirm" and prompt:match("(.*):")
+  if not choices then
+    if not line_text(lines[#lines]):find("%s$") then
+      to_lines(" ", lines)
+    end
+    to_lines(prompt, lines)
   end
-  local texts = #trim_empty(lines)
+  local texts = #lines[1][1][1] > 0 and #lines or 0
+  if texts == 0 then
+    lines = {}
+  end
   for i, line in ipairs(lines) do
     table.insert(line, 1, i == 1 and { "  \u{25cf} ", "WeldAccent" } or { "    " })
   end
@@ -710,9 +718,9 @@ local function notify(messages, title, level, id)
     id = id,
     title = title,
     keep = is_blocking,
-    highlight = function(buf, ns)
+    highlight = level ~= levels.ERROR and function(buf, ns) -- the sign has the colour already
       highlight(buf, ns, lines)
-    end,
+    end or nil,
   })
 end
 

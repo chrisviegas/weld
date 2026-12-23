@@ -142,6 +142,7 @@ local function window()
   local win = api.nvim_get_current_win()
   local buf = api.nvim_win_get_buf(win)
   local aside = vim.bo[buf].filetype == "weld_explorer"
+    or vim.bo[buf].filetype == "weld_noice" -- these two carry their own name
     or api.nvim_win_get_config(win).relative ~= "" and vim.bo[buf].buftype ~= "terminal" and name_of(win).tool
   local here = shown
     and api.nvim_win_is_valid(shown)
@@ -256,7 +257,9 @@ end
 function M.row(name)
   local row = 0
   for other, value in pairs(guests) do
-    row = math.max(row, other ~= name and value.bottom or 0)
+    if other ~= name and other ~= "notice" then -- they make room for a prompt
+      row = math.max(row, value.bottom)
+    end
   end
   for _, win in ipairs(row == 0 and api.nvim_tabpage_list_wins(0) or {}) do
     local config = api.nvim_win_get_config(win)
@@ -266,7 +269,7 @@ function M.row(name)
       end
     end
   end
-  return row
+  return row > 0 and row + 1 or 0
 end
 
 --- A float of one row with round ends where the island is, as the keys of its config. It is as wide as the island at
