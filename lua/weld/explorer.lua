@@ -220,7 +220,8 @@ local function open_popup(title, width, height, opts)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "weld_explorer_popup"
   local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", config, border))
-  vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s,FloatBorder:WeldOutline"):format(normal, normal, normal)
+  vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s,FoldColumn:%s,FloatBorder:WeldOutline"):gsub("%%s", normal)
+  vim.wo[win].foldcolumn = tostring(PAD - 1) -- air at the left that stays when a long text scrolls
   vim.wo[win].winbar = "%#WeldMuted#" .. (" "):rep(PAD - 1) .. fit(title, width - 2 * (PAD - 1)):gsub("%%", "%%%%")
   local closed = false
   local function close()
@@ -247,7 +248,7 @@ local function input(title, default, submit, opts)
   api.nvim_buf_set_lines(buf, 0, -1, false, { default or "" })
   api.nvim_buf_set_extmark(buf, NS, 0, 0, {
     id = 2,
-    virt_text = opts.prompt or { { (" "):rep(PAD - 1) } },
+    virt_text = opts.prompt or { { "" } },
     virt_text_pos = "inline",
     right_gravity = false,
   })
@@ -295,7 +296,7 @@ end
 local function confirm(message, callback)
   input(message, "", function(text)
     callback(text == "y" or text == "Y")
-  end, { prompt = { { (" "):rep(PAD - 1) .. "y/n: ", "WeldMuted" } } })
+  end, { prompt = { { "y/n: ", "WeldMuted" } } })
 end
 
 local function alert(title, lines)
@@ -306,9 +307,7 @@ local function alert(title, lines)
   end
   lines = vim.list_extend(vim.deepcopy(lines), { "", hint })
   local buf, _, close = open_popup(title, width, #lines, { zindex = 60 })
-  api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(line)
-    return (" "):rep(PAD - 1) .. line
-  end, lines))
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   api.nvim_buf_set_extmark(buf, NS, #lines - 1, 0, { end_row = #lines, hl_group = "WeldFaint", strict = false })
   for _, lhs in ipairs({ "<esc>", "<cr>" }) do
     vim.keymap.set("n", lhs, close, { buffer = buf })
@@ -781,7 +780,6 @@ local function render_node(S, node, room)
   local name, hl = node.name, node.filter and node.filter.hl
   local right = {}
   if node.level == 0 then
-    name = root_label(S, node, room)
     hl = not node.search and "WeldMuted" or nil
   elseif node.type ~= "terminal" then
     local loaded = node.type ~= "directory" and (node.bufnr or S.buffers[node.path])
@@ -817,6 +815,9 @@ local function render_node(S, node, room)
   end
   local gap = right_width > 0 and 1 or 0
   S.wanted = math.max(S.wanted, fixed + width_of(name) + #suffix + gap + right_width)
+  if node.level == 0 then
+    name = root_label(S, node, room - fixed - gap - right_width)
+  end
   if room - fixed - #suffix - gap - right_width < 4 then
     suffix = ""
   end
@@ -2343,14 +2344,14 @@ local function show_help(title, prefix)
       column = math.max(column, #key.lhs)
     end
     for i, key in ipairs(keys) do
-      lines[i] = (" "):rep(PAD - 1) .. key.lhs .. (" "):rep(column - #key.lhs + 2) .. key.name
+      lines[i] = key.lhs .. (" "):rep(column - #key.lhs + 2) .. key.name
       width = math.max(width, column + 2 + #key.name)
     end
     local buf, win, close_help = open_popup(title, width, #lines)
     api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.wo[win].foldenable = false
     for i, key in ipairs(keys) do
-      api.nvim_buf_set_extmark(buf, NS, i - 1, PAD - 1, { end_col = PAD - 1 + #key.lhs, hl_group = "WeldAccent" })
+      api.nvim_buf_set_extmark(buf, NS, i - 1, 0, { end_col = #key.lhs, hl_group = "WeldAccent" })
     end
     vim.keymap.set("n", "<esc>", close_help, { buffer = buf, nowait = true })
     for _, key in ipairs(keys) do
@@ -3162,6 +3163,15 @@ local function protect_window(buf)
   end
 end
 
+--- Changes when windows open or close or the screen does, not when somebody resizes a window.
+local function arrangement_of(tab)
+  local count = 0
+  for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
+    count = count + (is_float(win) and 0 or 1)
+  end
+  return vim.o.columns .. ":" .. count
+end
+
 local function start()
   local function on(events, callback, pattern)
     api.nvim_create_autocmd(events, { group = GROUP, pattern = pattern, callback = callback })
@@ -3279,22 +3289,29 @@ local function start()
     refresh_all("git_status")
   end, "*lazygit")
   on("WinResized", function()
-    for _, win in ipairs(vim.v.event.windows) do
-      for _, S in ipairs(visible_states()) do
-        if S.win == win then
-          cover_separator(win, S.position)
-          settle(S)
-          local line = api.nvim_win_get_cursor(win)[1]
-          local top = fn.line("w0", win)
-          if line < top or line > top + fn.winheight(win) - 2 then
-            focus_line(S, line)
+    for _, S in ipairs(visible_states()) do
+      -- The tree is the last column: a window that opens or closes at the right would take its width or give it more.
+      local arrangement = arrangement_of(S.tab)
+      local rearranged = S.arrangement ~= arrangement
+      S.arrangement = arrangement
+      if rearranged or vim.list_contains(vim.v.event.windows, S.win) then
+        local width = api.nvim_win_get_width(S.win)
+        local beside = (S.position == "left" or S.position == "right") and width < vim.o.columns
+        if beside and not S.auto_width then
+          if rearranged then
+            api.nvim_win_set_width(S.win, math.min(S.width, math.max(vim.o.columns - 20, 10)))
+          elseif S.drawn_width ~= width then
+            S.width = width
           end
         end
-        if S.win == win and S.drawn_width ~= api.nvim_win_get_width(win) then
-          if not S.auto_width and (S.position == "left" or S.position == "right") and api.nvim_win_get_width(win) < vim.o.columns then
-            S.width = api.nvim_win_get_width(win)
-          end
+        cover_separator(S.win, S.position)
+        if S.drawn_width ~= api.nvim_win_get_width(S.win) then
           render(S)
+        end
+        settle(S)
+        local line, top = api.nvim_win_get_cursor(S.win)[1], fn.line("w0", S.win)
+        if line < top or line > top + fn.winheight(S.win) - 2 then
+          focus_line(S, line)
         end
       end
     end
