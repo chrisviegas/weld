@@ -292,7 +292,7 @@ local function hang()
     vim.w[win].weld_island = true
     api.nvim_set_option_value("winblend", 1, { win = win, scope = "local" })
   end
-  local rest = "NormalFloat:" .. (spec.cover and "WeldCover" or "WeldClear") .. ",WinBar:WeldClear,WinBarNC:WeldClear"
+  local rest = "NormalFloat:WeldClear,WinBar:WeldClear,WinBarNC:WeldClear"
   api.nvim_set_option_value("winhighlight", rest, { win = win, scope = "local" })
   bubble.shown = spec.shown
   api.nvim_set_option_value("winbar", spec.bar, { win = win, scope = "local" })
@@ -423,16 +423,35 @@ function M.hold(buf, ns, width)
 end
 
 -- A fold closed on the first line takes no air above it (diffs): its row, only the label of the fold, is painted
--- over instead.
+-- over instead. The columns of those windows, and no others: the panels beside them start on that row.
 local function folded()
+  local ret = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if api.nvim_win_get_config(win).relative == "" and api.nvim_win_get_position(win)[1] == 1 then
+    local row, col = unpack(api.nvim_win_get_position(win))
+    if api.nvim_win_get_config(win).relative == "" and row == 1 then
       if api.nvim_win_call(win, function() return fn.line("w0") == 1 and fn.foldclosed(1) == 1 end) then
-        return true
+        ret[#ret + 1] = { col, col + api.nvim_win_get_width(win) }
       end
     end
   end
-  return false
+  return ret
+end
+
+-- Chunks of the screen columns from..to: covered over the `spans`, clear elsewhere.
+local function veil(spans, from, to)
+  local ret = {}
+  for col = from, to - 1 do
+    local tone = "WeldClear"
+    for _, span in ipairs(spans) do
+      tone = col >= span[1] and col < span[2] and "WeldCover" or tone
+    end
+    if ret[#ret] and ret[#ret][2] == tone then
+      ret[#ret][1] = ret[#ret][1] .. " "
+    else
+      ret[#ret + 1] = { " ", tone }
+    end
+  end
+  return ret
 end
 
 function M.render()
@@ -540,14 +559,14 @@ function M.render()
   -- as narrow as it can be: what is under a float does not always look the same through it
   local col, span, bottom = 0, vim.o.columns, tall.bottom
   local cover = folded()
-  if others == "" and after == "" and not cover then
+  if others == "" and after == "" and #cover == 0 then
     col, span = before, width + 4
     bar = bar:sub(#PAGE + free + 1)
   else
-    bottom = vim.list_extend({ { (" "):rep(before), cover and "WeldCover" or "WeldClear" } }, tall.bottom)
+    bottom = vim.list_extend(vim.list_extend(veil(cover, 0, before), tall.bottom), veil(cover, before + width + 4, span))
   end
-  local shown = bar .. before .. " " .. vim.o.columns .. tall.bottom[1][2] .. tostring(cover)
-  under({ bar = bar, bottom = bottom, col = col, width = span, shown = shown, cover = cover })
+  local shown = bar .. before .. " " .. vim.o.columns .. tall.bottom[1][2] .. vim.inspect(cover)
+  under({ bar = bar, bottom = bottom, col = col, width = span, shown = shown })
   return PAGE .. (" "):rep(before) .. table.concat(vim.tbl_map(chunk, tall.top))
 end
 
