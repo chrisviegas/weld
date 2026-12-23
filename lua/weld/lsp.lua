@@ -110,8 +110,8 @@ local function vtsls_command(title, command, arguments)
   end
 end
 
--- noice's "hover" view: no border, at most 20 rows, set off by blank columns.
-local DOCS = { border = { "", "", "", " ", "", "", "", " " }, max_height = 20, max_width = 120 }
+-- `border` keeps Neovim from writing the signature's title into the text; weld.lsp.look replaces it.
+local DOCS = { border = "rounded", max_height = 20, max_width = 120 }
 
 local function signature_help()
   lsp.buf.signature_help(DOCS)
@@ -348,6 +348,7 @@ function M.setup()
     underline = true,
     update_in_insert = false,
     virtual_text = { spacing = 4, source = "if_many", prefix = "●" },
+    float = require("weld.lsp.look").float,
     severity_sort = true,
     signs = {
       text = {
@@ -417,6 +418,7 @@ function M.setup()
     end,
   })
 
+  require("weld.lsp.look").setup()
   require("weld.lsp.rename").setup()
   api.nvim_create_user_command("WeldLspInfo", function()
     require("weld.lsp.config").pick()

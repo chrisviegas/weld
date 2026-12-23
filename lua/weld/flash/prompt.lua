@@ -1,5 +1,6 @@
 -- Derived from flash.nvim (Apache-2.0, Folke Lemaitre)
 local Config = require("weld.flash.config")
+local round = require("weld.round")
 
 local M = {}
 
@@ -9,39 +10,24 @@ function M.visible()
   return M.win and vim.api.nvim_win_is_valid(M.win) and M.buf and vim.api.nvim_buf_is_valid(M.buf)
 end
 
-function M.show()
-  if M.visible() then
-    return
+--- Open the pill, or resize it, for a text `width` cells wide.
+function M.show(width)
+  local config = vim.tbl_extend("force", Config.prompt.win_config, { width = width })
+  if config.row < 0 then
+    config.row = vim.go.lines + config.row
   end
-  require("weld.flash.highlight")
+  config.col = math.max(0, math.floor((round.right() - width) / 2))
+  if M.visible() then
+    return vim.api.nvim_win_set_config(M.win, config)
+  end
 
   M.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[M.buf].buftype = "nofile"
   vim.bo[M.buf].bufhidden = "wipe"
   vim.bo[M.buf].filetype = "flash_prompt"
-
-  local config = vim.deepcopy(Config.prompt.win_config)
-
-  if config.width <= 1 then
-    config.width = config.width * vim.go.columns
-  end
-
-  if config.row < 0 then
-    config.row = vim.go.lines + config.row
-  end
-
-  if config.col < 0 then
-    config.col = vim.go.columns + config.col
-  end
-
-  config = vim.tbl_extend("force", config, {
-    style = "minimal",
-    focusable = false,
-    noautocmd = true,
-  })
-
+  config.style, config.focusable, config.noautocmd = "minimal", false, true
   M.win = vim.api.nvim_open_win(M.buf, false, config)
-  vim.wo[M.win].winhighlight = "Normal:FlashPrompt"
+  vim.wo[M.win].winhighlight = "NormalFloat:Normal"
 end
 
 function M.hide()
@@ -72,21 +58,17 @@ function M.set(pattern, show)
     return
   end
 
-  M.show()
-
-  vim.api.nvim_buf_set_lines(M.buf, 0, -1, false, { str })
-  vim.api.nvim_buf_clear_namespace(M.buf, ns, 0, -1)
-  local col = 0
+  table.insert(text, 1, { round.LEFT, "WeldPanelEdge" })
+  table.insert(text, 2, { " ", "WeldPanel" })
+  text[#text] = { pattern .. " ", "WeldPanel" }
+  text[#text + 1] = { round.RIGHT, "WeldPanelEdge" }
+  local width = 0
   for _, item in ipairs(text) do
-    local width = vim.fn.strlen(item[1])
-    if item[2] then
-      vim.api.nvim_buf_set_extmark(M.buf, ns, 0, col, {
-        hl_group = item[2],
-        end_col = col + width,
-      })
-    end
-    col = col + width
+    width = width + vim.fn.strdisplaywidth(item[1])
+    item[2] = item[2]:find("Edge$") and item[2] or { "WeldPanel", item[2] }
   end
+  M.show(width)
+  vim.api.nvim_buf_set_extmark(M.buf, ns, 0, 0, { id = 1, virt_text = text, virt_text_pos = "overlay" })
 end
 
 return M

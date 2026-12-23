@@ -503,7 +503,8 @@ local function code_block(ctx, node)
   end
   local first, last = node.start_row, node.end_row - 1
   local info = child(node, "info_string")
-  local language = info and child(info, "language")
+  -- the code in a hover or signature speaks for itself
+  local language = info and not vim.w[buf_win(ctx.buf)].lsp_floating_bufnr and child(info, "language")
   local widths = vim.tbl_map(width, api.nvim_buf_get_lines(ctx.buf, first, node.end_row, false))
   -- one column to the right, or a whole tab when the block has tabs
   local body = fn.max(widths) + (node.text:find("\t") and vim.bo[ctx.buf].tabstop or 1)
