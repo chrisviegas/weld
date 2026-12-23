@@ -184,6 +184,7 @@ function M:toggle_help()
   local win = M.new({
     minimal = true,
     row = vim.o.lines - vim.o.cmdheight - height,
+    col = 1,
     width = width,
     height = height,
     focusable = false,
