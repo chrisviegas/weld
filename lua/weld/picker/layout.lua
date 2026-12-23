@@ -185,7 +185,7 @@ function M:measure()
   end
   at.root = { row = 0, col = 0, width = columns, height = lines }
   local full = self.opts.fullscreen
-  local margin = full and 0 or columns >= 100 and 4 or columns >= 60 and 1 or 0
+  local margin = full and 0 or columns >= 100 and 4 or 1
   local width = math.min(columns - 2 * margin, full and columns or 200)
   local left = math.floor((columns - width) / 2)
   local field = math.min(fit(math.floor(columns * 0.6), 48, 100), columns - 2)

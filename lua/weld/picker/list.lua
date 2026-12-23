@@ -503,7 +503,8 @@ function M:render()
   -- Fix cursor and cursorline
   self:update_cursorline()
   local row = self:idx2row(self.cursor)
-  if api.nvim_win_get_cursor(self.win.win)[1] ~= row then
+  local at = api.nvim_win_get_cursor(self.win.win)
+  if at[1] ~= row or at[2] < 2 then
     api.nvim_win_set_cursor(self.win.win, { row, 2 }) -- a block cursor leaves the end of the pill alone
   end
   if redraw then

@@ -216,6 +216,7 @@ function M:show(picker, opts)
     end
   else
     self:reset()
+    self:minimal()
   end
 end
 

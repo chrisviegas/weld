@@ -154,9 +154,9 @@ function M:status()
   local count, total = picker.list:count(), picker.view:total()
   if count ~= total then
     ret[#ret + 1] = ("%d of %d"):format(count, total)
-  elseif total > 0 then
+  elseif total > 0 and not picker.layout.panel then -- a menu is all there to see
     ret[#ret + 1] = tostring(total)
-  elseif self:get() ~= "" and not picker:is_active() then
+  elseif total == 0 and self:get() ~= "" and not picker:is_active() then
     ret[#ret + 1] = "nothing found"
   end
   return ret

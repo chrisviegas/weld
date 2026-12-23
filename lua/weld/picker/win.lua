@@ -167,15 +167,16 @@ function M:toggle_help()
     return true
   end, keys)
 
-  local width, column = vim.o.columns - 2, 30
+  local width, column = vim.o.columns - 2, 32
   local rows = math.ceil(#keys / math.max(math.floor((width - 6) / column), 1))
   local lines = {}
   for i, keymap in ipairs(keys) do
     local row = (i - 1) % rows + 1
     lines[row] = lines[row] or { { "  " } }
     vim.list_extend(lines[row], {
-      { U.align(U.normkey(keymap.lhs or ""), 10, { truncate = true }), "WeldAccent" },
-      { U.align(keymap.desc, column - 12, { truncate = true }) },
+      { U.align(U.normkey(keymap.lhs or ""), 11, { truncate = true }), "WeldAccent" },
+      { " " },
+      { U.align(keymap.desc, column - 14, { truncate = true }) },
       { "  " },
     })
   end
