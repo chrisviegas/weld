@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How weld is laid out</title>
+<style>
+:root{color-scheme:light dark;
+--fg:var(--foreground,light-dark(#1c1d20,#e8e8ea));--soft:var(--muted-foreground,light-dark(#5d6068,#a3a6ae));
+--line:var(--border,light-dark(#dcdde1,#34363c));--box:var(--card,light-dark(#f7f7f8,#1d1e22));
+--lua:light-dark(#2f6fdb,#6ea3ff);--rust:light-dark(#b9560b,#f0934a);--vim:light-dark(#2c8547,#5fc27e);--data:light-dark(#7a51c4,#b594f2);--test:light-dark(#7b7e87,#8d909a);
+--mono:var(--font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--fg);font:15px/1.5 var(--font-sans,system-ui,sans-serif)}
+main{max-width:1040px;margin:0 auto;padding:clamp(24px,5vw,56px) clamp(18px,5vw,40px)}
+section+section{margin-top:44px}
+h2{font-size:20px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+p{margin:0 0 16px;max-width:66ch}
+code{font:.9em var(--mono);overflow-wrap:anywhere}
+.soft{color:var(--soft)}
+.k{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:8px;flex:none}
+.k.lua{background:var(--lua)}.k.rust{background:var(--rust)}.k.vim{background:var(--vim)}.k.data{background:var(--data)}.k.test{background:var(--test)}
+
+.stack{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,260px);column-gap:36px}
+.layer{grid-column:1;border:1px solid var(--line);border-left:4px solid var(--c);border-radius:var(--radius,8px);background:var(--box);padding:12px 16px}
+.layer b,.feed b{display:block;font:600 14px var(--mono)}
+.layer .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.layer .top span{color:var(--soft);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.down{grid-column:1;display:flex;align-items:center;gap:10px;min-height:38px;padding-left:22px;color:var(--soft);font-size:13px}
+.down svg{flex:none}
+.feed{grid-column:2;align-self:center;position:relative;border:1px dashed var(--line);border-radius:var(--radius,8px);padding:10px 14px;font-size:13px;color:var(--soft)}
+.feed b{color:var(--fg);font-size:13px}
+.feed::before{content:"";position:absolute;right:100%;top:50%;width:36px;border-top:1px dashed var(--soft)}
+
+.order{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;counter-reset:s}
+.order li{counter-increment:s;border-top:2px solid var(--lua);padding-top:8px;font-size:13px;color:var(--soft)}
+.order li.r{border-color:var(--rust)}
+.order b{display:block;color:var(--fg);font-size:14px}
+.order b::before{content:counter(s) ". "}
+
+.lanes{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1fr);row-gap:14px}
+.head{font-weight:600;padding-bottom:6px;border-bottom:2px solid var(--c)}
+.head small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+.step{border:1px solid var(--line);border-radius:var(--radius,8px);background:var(--box);padding:12px 14px;font-size:14px}
+.step b{display:block}
+.l{grid-column:1}.r2{grid-column:3}
+.q{grid-column:2;align-self:center;text-align:center;font-size:12.5px;line-height:1.35;color:var(--soft);padding:0 6px}
+.q svg{display:block;width:100%;height:14px;margin-bottom:4px}
+
+.tree ul{list-style:none;margin:0;padding:0 0 0 13px;border-left:1px solid var(--line);margin-left:9px}
+.tree>ul{border:0;margin:0;padding:0}
+.row{display:grid;grid-template-columns:minmax(150px,250px) 56px minmax(0,1fr);gap:12px;padding:5px 6px;border-radius:6px;align-items:baseline}
+.tree ul ul .row{grid-template-columns:minmax(130px,227px) 56px minmax(0,1fr)}
+.tree ul ul ul .row{grid-template-columns:minmax(110px,204px) 56px minmax(0,1fr)}
+.tree ul ul ul ul .row{grid-template-columns:minmax(100px,181px) 56px minmax(0,1fr)}
+.name{font:13.5px/1.45 var(--mono);display:flex;align-items:baseline;overflow-wrap:anywhere;min-width:0}
+.n,.num{font-size:13px;color:var(--soft);text-align:right;font-variant-numeric:tabular-nums}
+.desc{font-size:14px}
+summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary .name::after{content:"";width:6px;height:6px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-left:8px;flex:none;align-self:center}
+details[open]>summary .name::after{transform:rotate(45deg)}
+summary:hover{background:var(--box)}summary:focus-visible{outline:2px solid var(--lua);outline-offset:-2px}
+
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--soft);margin:0 0 12px;padding:0;list-style:none}
+.wide{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,tbody th{text-align:left;vertical-align:baseline;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);font-weight:400}
+thead th{text-align:left;font-size:13px;font-weight:500;color:var(--soft);padding:0 12px 6px 0}
+.g th{font-weight:600;padding-top:20px}
+.from{color:var(--soft);font-size:13px}.num{padding-right:0;text-align:right}thead .num{text-align:right;padding-right:0}
+.mods th[scope=row]{width:27%}.mods .from{width:24%}
+.marks{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:center}.mark{white-space:nowrap;font-size:12.5px;color:var(--soft)}.mark .k{width:7px;height:7px;margin-right:4px}
+.where th[scope=row]{width:38%}
+
+@media (max-width:600px){
+.stack{grid-template-columns:minmax(0,1fr)}.feed{grid-column:1;margin:8px 0 0 20px}.feed::before{right:auto;left:14px;top:-9px;width:0;height:8px;border:0;border-left:1px dashed var(--soft)}
+.order{grid-template-columns:1fr}.order li{border-top:0;border-left:2px solid var(--lua);padding:0 0 0 10px}
+.lanes{grid-template-columns:minmax(0,1fr)}.lanes>*{grid-column:1}.lanes .head{display:none}.lanes .step{border-left:4px solid var(--c)}.q svg{display:none}.s3{order:1}.back{order:2}.s4{order:3}.s5{order:4}
+.row,.tree ul ul .row,.tree ul ul ul .row,.tree ul ul ul ul .row{grid-template-columns:minmax(0,1fr) auto;gap:0 10px}.desc{grid-column:1/-1;color:var(--soft);padding-left:17px}
+.mods .from,.mods thead th:nth-child(3){display:none}
+}
+</style></head><body><main>
+
+<section>
+<h2>Four layers, from Neovim to Rust</h2>
+<p>Lua takes care of what you see and type. Rust takes care of the heavy work: walking folders, grep, sorting lists, running linters. On the right, the folders each layer reads.</p>
+<div class="stack">
+  <div class="layer" style="--c:var(--vim)"><div class="top"><b>Neovim 0.12.6</b><span>no external plugin</span></div>Windows, buffers, LSP, treesitter, diagnostics and terminal.</div>
+  <div class="feed"><b>lsp/ &nbsp; queries/ &nbsp; colors/</b>servers, language rules and the theme's name</div>
+  <div class="down"><svg width="12" height="26" aria-hidden="true"><path d="M6 0v24M1.5 19l4.500 5 4.500-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span><code>nvim-config/init.lua</code> calls <code>setup()</code></span></div>
+  <div class="layer" style="--c:var(--lua)"><div class="top"><b>lua/weld</b><span>209 files, 65,079 lines</span></div>Shortcuts, windows, menus, colors. It is most of the project.</div>
+  <div class="down"><svg width="12" height="26" aria-hidden="true"><path d="M6 0v24M1.5 19l4.500 5 4.500-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span><code>native.lua</code> loads <code>libweld_nvim.so</code>; <code>bridge.lua</code> sends the jobs</span></div>
+  <div class="layer" style="--c:var(--rust)"><div class="top"><b>crates/weld-nvim</b><span>1,242 lines</span></div>The border. It translates Lua to Rust, owns the threads and catches any error before it can take the editor down.</div>
+  <div class="down"><svg width="12" height="26" aria-hidden="true"><path d="M6 0v24M1.5 19l4.500 5 4.500-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>plain function call</span></div>
+  <div class="layer" style="--c:var(--rust)"><div class="top"><b>crates/weld-core</b><span>5,482 lines</span></div>The rules in pure Rust. It does not know Neovim exists.</div>
+  <div class="feed"><b>vendor/friendly-snippets</b>ready-made snippets</div>
+</div>
+<ol class="order" aria-label="Startup order">
+  <li><b>Base</b>options, autocmds and keymaps</li>
+  <li class="r"><b>Rust</b>loads the library and starts the bridge</li>
+  <li><b>Look</b>theme, icons, status and start screen</li>
+  <li><b>Editor</b>LSP, completion, formatting and lint</li>
+  <li><b>Tools</b>picker, tree, git and which-key</li>
+</ol>
+<p class="soft" style="margin-top:12px">This is the order of <code>setup()</code>, in <code>lua/weld/init.lua</code>. Without a file to open, the last two steps wait for the start screen.</p>
+</section>
+
+<section>
+<h2>What happens when you search the project</h2>
+<p>Grep runs outside the editor's thread, so the screen never freezes while it works.</p>
+<div class="lanes">
+  <div class="head l" style="--c:var(--lua)">Neovim<small>main thread, in Lua</small></div>
+  <div class="head r2" style="--c:var(--rust)">Rust<small>4 worker threads</small></div>
+
+  <div class="step l" style="--c:var(--lua)"><b>1. You type in <code>&lt;leader&gt;/</code></b><code>picker/session.lua</code> cancels the previous search and asks for another through <code>bridge.lua</code>.</div>
+  <div class="q"><svg viewBox="0 0 140 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 7h134M130 2l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>job queue<br>up to 64</div>
+  <div class="step r2" style="--c:var(--rust)"><b>2. A thread takes the job</b><code>weld-core</code> walks the project and keeps the results on the Rust side.</div>
+
+  <div class="step l s4" style="--c:var(--lua)"><b>4. The editor wakes up</b>It reads the notices in blocks of 16, for at most 4 ms at a time, and goes back to you.</div>
+  <div class="q back"><svg viewBox="0 0 140 14" preserveAspectRatio="none" aria-hidden="true"><path d="M138 7H4M10 2L4 7l6 5" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>notice queue, up to 256<br><code>eventfd</code> wakes the editor</div>
+  <div class="step r2 s3" style="--c:var(--rust)"><b>3. It says there is news</b>The notice is only "more arrived" or "finished". The results do not travel with it.</div>
+
+  <div class="step l s5" style="--c:var(--lua)"><b>5. The list appears</b><code>picker/list.lua</code> fetches from Rust the items it will show and draws the window.</div>
+</div>
+<p class="soft" style="margin-top:16px">Short work, such as scoring completion items or reading the palette, skips the queue: Lua calls the Rust function and gets the answer right away.</p>
+</section>
+
+<section>
+<h2>Repository tree</h2>
+<p>Click a folder to open it. The number is its lines of code.</p>
+<ul class="key"><li><i class="k lua"></i>Lua</li><li><i class="k rust"></i>Rust</li><li><i class="k data"></i>data that Neovim or Rust reads</li><li><i class="k test"></i>tests and benchmark</li></ul>
+<div class="tree"><ul><li><details open><summary class="row"><span class="name"><i class="k "></i>weld/</span><span class="n"></span><span class="desc">the repository root</span></summary><ul><li><details><summary class="row"><span class="name"><i class="k lua"></i>nvim-config/</span><span class="n"></span><span class="desc">The config that <code>weld</code> and <code>nvim -u</code> open.</span></summary><ul><li><div class="row leaf"><span class="name"><i class="k lua"></i>init.lua</span><span class="n">11</span><span class="desc">Puts the repository in Neovim's path and calls <code>require("weld").setup()</code>. Nothing else.</span></div></li></ul></details></li><li><details open><summary class="row"><span class="name"><i class="k lua"></i>lua/weld/</span><span class="n">63,641</span><span class="desc">Everything you see and type. One file per subject.</span></summary><ul><li><div class="row leaf"><span class="name"><i class="k lua"></i>init.lua</span><span class="n">126</span><span class="desc"><code>setup()</code>: starts the modules in the right order.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>native.lua</span><span class="n">62</span><span class="desc">Finds and loads the <code>libweld_nvim.so</code> built in this folder.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>bridge.lua</span><span class="n">227</span><span class="desc">The only door to the Rust jobs: sends, receives and cancels.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>config/</span><span class="n">511</span><span class="desc">LazyVim's options, autocmds and keymaps, with the user's changes on top.</span></div></li><li><details><summary class="row"><span class="name"><i class="k lua"></i>picker/</span><span class="n">10,181</span><span class="desc">File search, grep, symbols, git and everything that opens as a list.</span></summary><ul><li><div class="row leaf"><span class="name"><i class="k lua"></i>session.lua</span><span class="n">901</span><span class="desc">The life of an open search.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>source/</span><span class="n">2,080</span><span class="desc">Where the items come from: files, git, GitHub, LSP, Neovim.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>layout, list, input, preview</span><span class="n"></span><span class="desc">The parts of the window.</span></div></li></ul></details></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>completion/</span><span class="n">1,064</span><span class="desc">Completion menu and sources. The main logic is in <code>completion.lua</code>.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>flash/</span><span class="n">2,795</span><span class="desc">Labeled jumps on the screen (<code>s</code>, <code>S</code>, <code>f</code>, <code>t</code>).</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>lsp/</span><span class="n">746</span><span class="desc">Rename, go to, Lua tweaks. The main part is in <code>lsp.lua</code>.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>treesitter/</span><span class="n">1,047</span><span class="desc">Installs parsers, indents and jumps between functions.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>theme/</span><span class="n">675</span><span class="desc">Colors of the generated Omarchy themes and of the status island.</span></div></li><li><div class="row leaf"><span class="name"><i class="k lua"></i>other files</span><span class="n"></span><span class="desc">One per tool: which-key, tree, git, statusline, terminal. The list is in the next section.</span></div></li></ul></details></li><li><details open><summary class="row"><span class="name"><i class="k rust"></i>crates/</span><span class="n">6,724</span><span class="desc">What has to be fast, in Rust.</span></summary><ul><li><details><summary class="row"><span class="name"><i class="k rust"></i>weld-core/</span><span class="n">5,482</span><span class="desc">The rules. It does not know Neovim, so <code>cargo test</code> is enough to test it.</span></summary><ul><li><div class="row leaf"><span class="name"><i class="k rust"></i>picker.rs</span><span class="n">985</span><span class="desc">Walks folders, greps and sorts the results.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>lint.rs</span><span class="n">583</span><span class="desc">Runs the linters and reads their output.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>replace.rs</span><span class="n">1,146</span><span class="desc">Preview and writing of search and replace.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>snippets.rs</span><span class="n">495</span><span class="desc">Reads the snippet catalog.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>complete.rs</span><span class="n">468</span><span class="desc">Scores the completion items.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>markdown.rs</span><span class="n">376</span><span class="desc">Turns Markdown into HTML for the browser preview.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>theme.rs, visuals.rs</span><span class="n"></span><span class="desc">Read the Omarchy palette and find colors in the text.</span></div></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>explorer.rs, git.rs, store.rs</span><span class="n"></span><span class="desc">List folders, read git and write files without corrupting them.</span></div></li></ul></details></li><li><div class="row leaf"><span class="name"><i class="k rust"></i>weld-nvim/</span><span class="n">1,242</span><span class="desc">The border: exposes the core to Lua and takes care of the threads. Becomes <code>libweld_nvim.so</code>.</span></div></li></ul></details></li><li><div class="row leaf"><span class="name"><i class="k data"></i>lsp/</span><span class="n">656</span><span class="desc">One config per language server (19 in all). Neovim reads this folder on its own.</span></div></li><li><div class="row leaf"><span class="name"><i class="k data"></i>queries/</span><span class="n"></span><span class="desc">Rules for colors, folds, indentation and text objects of over 320 languages. From nvim-treesitter.</span></div></li><li><div class="row leaf"><span class="name"><i class="k data"></i>vendor/</span><span class="n"></span><span class="desc"><code>friendly-snippets</code>, the catalog of ready-made snippets.</span></div></li><li><div class="row leaf"><span class="name"><i class="k data"></i>colors/</span><span class="n"></span><span class="desc">Names the theme for <code>:colorscheme</code>.</span></div></li><li><details><summary class="row"><span class="name"><i class="k test"></i>tests/</span><span class="n">4,035</span><span class="desc">The suites. <code>tests/run.sh</code> runs them all without touching your clipboard.</span></summary><ul><li><div class="row leaf"><span class="name"><i class="k test"></i>parity.lua</span><span class="n">95</span><span class="desc">Compares keymaps, options and servers with what was recorded from the real LazyVim.</span></div></li><li><div class="row leaf"><span class="name"><i class="k test"></i>fixtures/lazyvim/</span><span class="n"></span><span class="desc">That recording, one JSON per file type.</span></div></li><li><div class="row leaf"><span class="name"><i class="k test"></i>core, ui, picker, completion, lsp, motions, git, tools, theme, smoke, copilot</span><span class="n"></span><span class="desc">One suite per area, with real keys.</span></div></li></ul></details></li><li><div class="row leaf"><span class="name"><i class="k test"></i>bench/</span><span class="n">545</span><span class="desc">The benchmark against LazyVim. <code>uv run bench/bench.py</code> measures everything again.</span></div></li><li><div class="row leaf"><span class="name"><i class="k "></i>docs/</span><span class="n"></span><span class="desc">The LazyVim inventory, the architecture and this page.</span></div></li><li><div class="row leaf"><span class="name"><i class="k "></i>AGENTS.md</span><span class="n"></span><span class="desc">The project's rules for whoever changes it, person or agent.</span></div></li><li><div class="row leaf"><span class="name"><i class="k "></i>target/</span><span class="n"></span><span class="desc">Build output. It is not in git, and each worktree has its own.</span></div></li></ul></details></li></ul></div>
+</section>
+
+<section>
+<h2>What is inside <code>lua/weld</code></h2>
+<p>Almost every module rebuilds a plugin that LazyVim used. Rust appears where there is a lot to compute; drawing windows and creating shortcuts only works through Neovim's API, and that is Lua.</p>
+<div class="wide"><table class="mods"><thead><tr><th>Module</th><th>What it does</th><th>Rebuilds</th><th class="num">Lines</th></tr></thead><tbody><tr class="g"><th colspan="4" scope="colgroup">Look</th></tr><tr><th scope="row"><code>markdown</code></th><td>Markdown rendered inside the editor</td><td class="from">render-markdown</td><td class="num">1,697</td></tr><tr><th scope="row"><code>whichkey</code></th><td>shortcuts popup</td><td class="from">which-key.nvim</td><td class="num">1,696</td></tr><tr><th scope="row"><code>indent, scope, dim, zen, scroll, animate</code></th><td>guides, focus and animation</td><td class="from">snacks.nvim</td><td class="num">1,437</td></tr><tr><th scope="row"><code>noice</code></th><td>command line and messages</td><td class="from">noice.nvim</td><td class="num">1,300</td></tr><tr><th scope="row"><code>theme</code></th><td>Omarchy theme, live switching<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">aether.nvim</td><td class="num">1,145</td></tr><tr><th scope="row"><code>ui</code></th><td>notifications, input and select</td><td class="from">snacks.nvim</td><td class="num">582</td></tr><tr><th scope="row"><code>statusline</code></th><td>the island: file, branch and position, on the first line<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">lualine</td><td class="num">341</td></tr><tr><th scope="row"><code>dashboard</code></th><td>start screen</td><td class="from">snacks.nvim</td><td class="num">311</td></tr><tr><th scope="row"><code>icons</code></th><td>icons</td><td class="from">mini.icons</td><td class="num">251</td></tr><tr><th scope="row"><code>statuscolumn</code></th><td>numbers, signs and folds</td><td class="from">snacks.nvim</td><td class="num">140</td></tr><tr><th scope="row"><code>visuals</code></th><td>colors written in the text<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">mini.hipatterns</td><td class="num">118</td></tr></tbody><tbody><tr class="g"><th colspan="4" scope="colgroup">Editing</th></tr><tr><th scope="row"><code>flash</code></th><td>labeled jumps</td><td class="from">flash.nvim</td><td class="num">2,795</td></tr><tr><th scope="row"><code>completion</code></th><td>completion menu<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">blink.cmp</td><td class="num">2,065</td></tr><tr><th scope="row"><code>autopair, autotag, comments, editing</code></th><td>pairs, tags, comments and <code>jj</code></td><td class="from">ultimate-autopair, ts-autotag, ts-comments</td><td class="num">1,459</td></tr><tr><th scope="row"><code>textobjects</code></th><td><code>af</code>, <code>ic</code>, <code>ao</code> and the like</td><td class="from">mini.ai</td><td class="num">1,152</td></tr><tr><th scope="row"><code>copilot</code></th><td>Copilot suggestions, off by default</td><td class="from">copilot.lua</td><td class="num">826</td></tr><tr><th scope="row"><code>snippets</code></th><td>snippets and variables<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">blink.cmp</td><td class="num">196</td></tr></tbody><tbody><tr class="g"><th colspan="4" scope="colgroup">Code</th></tr><tr><th scope="row"><code>treesitter</code></th><td>parsers, indentation and jumps</td><td class="from">nvim-treesitter</td><td class="num">1,332</td></tr><tr><th scope="row"><code>lsp</code></th><td>servers, hover, go to, rename</td><td class="from">LazyVim, inc-rename, lazydev</td><td class="num">1,185</td></tr><tr><th scope="row"><code>schemastore, venv, root</code></th><td>schemas, Python environment and project root<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">SchemaStore, venv-selector, LazyVim</td><td class="num">887</td></tr><tr><th scope="row"><code>format</code></th><td>format on save</td><td class="from">conform.nvim</td><td class="num">857</td></tr><tr><th scope="row"><code>lint</code></th><td>linters in the background<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">nvim-lint</td><td class="num">165</td></tr></tbody><tbody><tr class="g"><th colspan="4" scope="colgroup">Navigation and tools</th></tr><tr><th scope="row"><code>picker</code></th><td>files, grep and lists<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">snacks.nvim</td><td class="num">10,181</td></tr><tr><th scope="row"><code>neogit</code></th><td>menus, commit editor and console of the git page</td><td class="from">neogit</td><td class="num">8,893</td></tr><tr><th scope="row"><code>git</code></th><td>the git page, signs, hunks and blame</td><td class="from">gitsigns</td><td class="num">7,853</td></tr><tr><th scope="row"><code>explorer</code></th><td>file tree<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">neo-tree</td><td class="num">3,267</td></tr><tr><th scope="row"><code>diffview</code></th><td>diffs, history and conflicts</td><td class="from">diffview.nvim</td><td class="num">2,745</td></tr><tr><th scope="row"><code>trouble</code></th><td>problems, symbols and references</td><td class="from">trouble.nvim</td><td class="num">2,495</td></tr><tr><th scope="row"><code>replace</code></th><td>search and replace<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">grug-far</td><td class="num">2,429</td></tr><tr><th scope="row"><code>terminal, scratch, bufs, toggles, profiler</code></th><td>terminal, scratch and toggles</td><td class="from">snacks.nvim</td><td class="num">990</td></tr><tr><th scope="row"><code>liveserver, http</code></th><td>HTML page in the browser, with reload</td><td class="from">live-server.nvim</td><td class="num">474</td></tr><tr><th scope="row"><code>mdpreview</code></th><td>Markdown in the browser<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">markdown-preview</td><td class="num">426</td></tr><tr><th scope="row"><code>todo</code></th><td>marks and lists TODOs<div class=marks><span class="mark"><i class="k rust"></i>heavy part in Rust</span></div></td><td class="from">todo-comments</td><td class="num">382</td></tr><tr><th scope="row"><code>harpoon, sessions</code></th><td>marked files and sessions<div class=marks><span class="mark">Rust only for quick calls</span></div></td><td class="from">harpoon, persistence</td><td class="num">331</td></tr></tbody></table></div>
+</section>
+
+<section>
+<h2>Where to change things</h2>
+<div class="wide"><table class="where"><tbody><tr><th scope="row">Change a general shortcut</th><td><code>lua/weld/config/keymaps.lua</code><br><span class=soft>A tool's shortcuts are in the tool's file.</span></td></tr><tr><th scope="row">Change a Neovim option</th><td><code>lua/weld/config/options.lua</code></td></tr><tr><th scope="row">Add or adjust a language server</th><td><code>lsp/&lt;server&gt;.lua</code><br><span class=soft>And its name in the list at the top of <code>lua/weld/lsp.lua</code>.</span></td></tr><tr><th scope="row">Change a color</th><td><code>lua/weld/theme/aether.lua</code><br><span class=soft>The palette comes from Omarchy; the rules are here.</span></td></tr><tr><th scope="row">Change the order of search results</th><td><code>crates/weld-core/src/picker.rs</code><br><span class=soft>Then <code>cargo build --release</code>.</span></td></tr><tr><th scope="row">Add a new Rust function</th><td><code>crates/weld-core/ → crates/weld-nvim/src/lib.rs → lua/weld/bridge.lua</code><br><span class=soft>Rule in the core, door in weld-nvim, call in the bridge.</span></td></tr><tr><th scope="row">Check that nothing broke</th><td><code>tests/run.sh</code></td></tr></tbody></table></div>
+</section>
+
+</main></body></html>

@@ -2,13 +2,13 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyte==0.8.2"]
 # ///
-"""Compares weld with the LazyVim setup installed in ~/.config/nvim.
+"""Compares weld with a LazyVim setup: the one `install.sh --default` put aside, or ~/.config/nvim.
 
 Both run in the same pseudo-terminal, alone and inside tmux, with the same files and the same keys. Times are read from
 outside, when the bytes that draw the result come out of Neovim or tmux, so nothing in either configuration can bias
 them. What the terminal emulator needs to paint them is not included.
 
-    uv run bench/bench.py [--rounds 9] [--json out.json]
+    uv run bench/bench.py [--rounds 9] [--json out.json] [--lazyvim ~/.config/nvim]
 
 Leave the machine idle while it runs. State, cache and clipboard are isolated from the real ones.
 """
@@ -80,6 +80,7 @@ def plain_sgr(match):
 
 class Editor:
     def __init__(self, setup, cwd, args, env, tmux=None):
+        self.setup = setup
         self.screen = pyte.Screen(COLS, ROWS)
         self.stream = pyte.ByteStream(self.screen)
         self.chunks, self.rest = [], b""
@@ -215,8 +216,9 @@ class Editor:
         shutil.rmtree(self.swap, ignore_errors=True)  # else the next run is asked about the killed one
 
 
-def environment(tmp, setup):
-    """The user's environment with state, cache and picker history of its own, and a clipboard that goes nowhere."""
+def environment(tmp, setup, lazyvim):
+    """The user's environment with this setup as its only Neovim configuration, state, cache and picker history of its
+    own, and a clipboard that goes nowhere."""
     base = tmp / setup
     data = base / "data/nvim"
     data.mkdir(parents=True)
@@ -227,6 +229,13 @@ def environment(tmp, setup):
         (base / name).mkdir(parents=True)
     # lazy.nvim fetches every plugin when the last check is over an hour old
     (base / "state/nvim/lazy/state.json").write_text(json.dumps({"checker": {"last_check": int(time.time())}}))
+    config = base / "config"
+    config.mkdir()
+    for entry in (HOME / ".config").iterdir():
+        if entry.name != "nvim":
+            (config / entry.name).symlink_to(entry)
+    if setup == "lazyvim":
+        (config / "nvim").symlink_to(lazyvim)
     tools = tmp / "bin"
     if not tools.exists():
         tools.mkdir()
@@ -238,6 +247,7 @@ def environment(tmp, setup):
         PATH=f"{tools}:{env['PATH']}",
         TERM="xterm-256color",
         COLORTERM="truecolor",
+        XDG_CONFIG_HOME=str(config),
         XDG_DATA_HOME=str(base / "data"),
         XDG_STATE_HOME=str(base / "state"),
         XDG_CACHE_HOME=str(base / "cache"),
@@ -441,11 +451,12 @@ def using_git(run):
     try:
         out["git_signs"] = [(ed.until(lambda: any("▎" in line[:8] for line in ed.lines()), what="sign") - ed.start) * 1000]
         ed.ready()
-        out["git_blame"] = [ed.after(" ghB", lambda: any("┍" in line and "local row_" in line for line in ed.lines()))]
+        out["git_blame"] = [ed.after(" ghB", lambda: any(("┍" in line or "change 0" in line) and "local row_" in line for line in ed.lines()))]
         ed.settle(1)
         ed.send("q")
         ed.settle()
-        out["git_status"] = [ed.after(" gg", lambda: ed.has("Changes  "))]
+        keys, text = (" gg", "not staged") if ed.setup == "weld" else (" gn", "Untracked files")
+        out["git_status"] = [ed.after(keys, lambda: ed.has(text))]
     finally:
         ed.close()
     return out
@@ -473,7 +484,7 @@ LABELS = {
     "explorer": "File tree",
     "git_signs": "Open a changed file: git signs",
     "git_blame": "Blame a file with 300 commits",
-    "git_status": "Git page with 500 changed files",
+    "git_status": "Git status with 500 changed files",
     "memory": "Memory (MiB)",
 }
 
@@ -505,14 +516,18 @@ def main():
     parser.add_argument("--json", type=Path)
     parser.add_argument("--only", help="run one scenario: " + ", ".join(s.__name__ for s in SCENARIOS))
     parser.add_argument("--via", choices=["pty", "tmux"], help="default: both")
+    aside = sorted((HOME / ".config").glob("nvim.before-weld-*"))
+    parser.add_argument("--lazyvim", type=Path, default=aside[-1] if aside else HOME / ".config/nvim")
     args = parser.parse_args()
+    if not (args.lazyvim / "lazyvim.json").exists():
+        parser.error(f"{args.lazyvim} is not a LazyVim setup")
     sys.setswitchinterval(0.0002)  # the reader thread must stamp output while the screen is being parsed
 
     results = {via: {setup: {} for setup in SETUPS} for via in ([args.via] if args.via else ["pty", "tmux"])}
     with tempfile.TemporaryDirectory(prefix="weld-bench-", ignore_cleanup_errors=True) as name:
         tmp = Path(name)
         dirs = dict(zip(("small", "big"), corpora(tmp)))
-        envs = {setup: environment(tmp, setup) for setup in SETUPS}
+        envs = {setup: environment(tmp, setup, args.lazyvim.resolve()) for setup in SETUPS}
         conf = tmp / "tmux.conf"
         conf.write_text(TMUX)
 

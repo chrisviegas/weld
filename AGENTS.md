@@ -1,35 +1,38 @@
 # AGENTS.md — weld
 
-## Objetivo do Projeto
-Substituir LazyVim + 65 plugins externos por **Neovim puro (0.12.6+)** + **um único plugin unificado em Rust (`weld`)**, preservando 100% da memória muscular (options, autocmds, keymaps e fluxos catalogados em `docs/01-lazyvim-native-inventory.md`).
+## Goal
+Replace LazyVim + 65 external plugins with **plain Neovim (0.12.6+)** + **one unified Rust plugin (`weld`)**, keeping 100% of the muscle memory (options, autocmds, keymaps and workflows listed in `docs/01-lazyvim-native-inventory.md`).
 
-## Invariantes Arquiteturais (Não Quebrar)
-1. **Nunca usar `nvim-oxi`:** manter `mlua = "=0.11.6"` com `features = ["module", "luajit"]` para estabilidade de ABI entre versões do Neovim.
-2. **Nunca abortar o processo do Neovim:** manter `panic = "unwind"` no `Cargo.toml` e `std::panic::catch_unwind` em toda função exportada para Lua e em todo worker Rust.
-3. **Workers Rust nunca tocam em estado Lua:** toda comunicação volta por fila bounded (`crossbeam-channel`) + Linux `eventfd` observado via `vim.uv.new_poll` e drenado na main loop via `vim.schedule`.
-4. **Core desacoplado:** lógica de domínio fica em `crates/weld-core` (zero dependência de `mlua`/Neovim) com testes unitários (`cargo test -p weld-core`).
-5. **Reaproveitar Neovim nativo sempre que for bom:** `vim.lsp.config`, `vim.lsp.inline_completion`, `vim.diagnostic`, `vim.treesitter`, `vim.snippet`, `gc`/`gcc`, `vim.ui.clipboard.osc52`.
+## Language
+Everything in the repository is written in **English**: docs, comments, commit messages, interface text.
 
-## Critério de Paridade
-- **Portar tudo:** comportamento do LazyVim, dos plugins e das customizações do usuário. "Existe, mas se comporta diferente" conta como falta.
-- A referência é o **LazyVim real**, rodando ao lado (`~/.config/nvim`, fontes em `~/.local/share/nvim/lazy/<plugin>`), não a memória nem a documentação. Compare as duas telas em tmux.
-- Fora por decisão do usuário: bufferline, DBUI, telas do Lazy/Mason, changelog do LazyVim, vim-be-good.
-- Código adaptado de plugin leva o cabeçalho `-- Derived from <plugin> (<licença>, <autor>)`. `diffview.nvim` é GPL-3: nunca copiar, só reimplementar pelo comportamento.
+## Architectural Invariants (Do Not Break)
+1. **Never use `nvim-oxi`:** keep `mlua = "=0.11.6"` with `features = ["module", "luajit"]`, for a stable ABI across Neovim versions.
+2. **Never abort the Neovim process:** keep `panic = "unwind"` in `Cargo.toml` and `std::panic::catch_unwind` in every function exported to Lua and in every Rust worker.
+3. **Rust workers never touch Lua state:** everything comes back through a bounded queue (`crossbeam-channel`) + a Linux `eventfd` watched with `vim.uv.new_poll` and drained on the main loop with `vim.schedule`.
+4. **Decoupled core:** domain logic lives in `crates/weld-core` (no dependency on `mlua` or Neovim), with unit tests (`cargo test -p weld-core`).
+5. **Reuse native Neovim whenever it is good:** `vim.lsp.config`, `vim.lsp.inline_completion`, `vim.diagnostic`, `vim.treesitter`, `vim.snippet`, `gc`/`gcc`, `vim.ui.clipboard.osc52`.
 
-## Onde Trabalhar
-- Nunca editar nem commitar no checkout principal. Use uma worktree em `.worktrees/<slug>`.
-- `lua/weld/native.lua` carrega `<raiz da worktree>/target/release/libweld_nvim.so`: cada worktree precisa do seu próprio `cargo build --release`.
+## Parity
+- **Port everything:** the behavior of LazyVim, of its plugins and of the user's customizations. "It exists but behaves differently" counts as missing.
+- The reference is the **real LazyVim** running side by side, not memory or documentation: the configuration `install.sh --default` put aside (`~/.config/nvim.before-weld-*`), with its sources in `~/.local/share/nvim/lazy/<plugin>`. Compare both screens in tmux.
+- Left out by the user's decision: bufferline, DBUI, the Lazy/Mason screens, the LazyVim changelog, vim-be-good.
+- Code adapted from a plugin carries the header `-- Derived from <plugin> (<license>, <author>)`. `diffview.nvim` is GPL-3: never copy it, only reimplement its behavior.
 
-## Área de Transferência (Regra Dura)
-Neovim de teste **nunca** escreve no clipboard do sistema (a config usa `unnamedplus`, então todo `y`/`d` iria para lá).
-- Teste no repositório: carregar `tests/clipboard.lua` (clipboard em memória) antes de qualquer tecla.
-- Teste manual em tmux: pôr `wl-copy`, `wl-paste`, `xclip` e `xsel` falsos na frente do `PATH`.
+## Where to Work
+- Never edit or commit in the main checkout. Use a worktree in `.worktrees/<slug>`.
+- `lua/weld/native.lua` loads `<worktree root>/target/release/libweld_nvim.so`: each worktree needs its own `cargo build --release`.
 
-## Orquestração de Modelos (Preferência do Usuário)
-- Frentes paralelas em **Claude Opus 5.6, esforço high**, uma worktree por frente. **Sem Codex.**
+## Clipboard (Hard Rule)
+A Neovim under test **never** writes to the system clipboard (the configuration uses `unnamedplus`, so every `y`/`d` would go there).
+- Tests in the repository: load `tests/clipboard.lua` (an in-memory clipboard) before any key.
+- Manual tests in tmux: put fake `wl-copy`, `wl-paste`, `xclip` and `xsel` first in `PATH`.
 
-## Comandos Essenciais
+## Model Orchestration (User Preference)
+- Parallel work goes to **Claude Opus 5.6, high effort**, one worktree each. **No Codex.**
+
+## Essential Commands
 - `mise exec -- cargo test --workspace`
 - `mise exec -- cargo build --release`
-- `tests/run.sh` roda todas as suítes com estado e clipboard isolados; `tests/run.sh core ui` roda só essas. `parity` compara mapas, opções e servidores LSP com o que foi gravado do LazyVim real (`tests/fixtures/lazyvim`)
-- `nvim -u nvim-config/init.lua` abre o editor desta worktree
+- `tests/run.sh` runs every suite with isolated state and clipboard; `tests/run.sh core ui` runs only those. `parity` compares keymaps, options and LSP servers with what was recorded from the real LazyVim (`tests/fixtures/lazyvim`)
+- `nvim -u nvim-config/init.lua` opens this worktree's editor

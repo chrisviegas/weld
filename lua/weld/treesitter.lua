@@ -204,12 +204,6 @@ local function setup_commands()
 end
 
 function M.setup()
-  -- Under another NVIM_APPNAME the parsers' site directory is not on the runtimepath yet
-  local rtp, site = vim.opt.rtp:get(), require("weld.treesitter.install").dir
-  if not vim.tbl_contains(rtp, site) then
-    table.insert(rtp, 2, site)
-    vim.opt.rtp = rtp
-  end
   -- Neovim's own parsers fit our queries; LazyVim, which shares the site directory, swaps the ones there on its own
   local add = ts.language.add
   ts.language.add = function(lang, opts)

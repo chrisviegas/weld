@@ -124,6 +124,16 @@ check("popup appears for <leader> and <Esc> closes it", function()
   wait("popup", function()
     return floats("weld_whichkey"):find("Harpoon", 1, true) ~= nil
   end)
+  local gap = lua([[
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_whichkey" then
+        local config = vim.api.nvim_win_get_config(win)
+        return { vim.o.columns - config.col - config.width - 2,
+          vim.o.lines - vim.o.cmdheight - config.row - config.height - 2, config.width }
+      end
+    end
+  ]])
+  assert(gap[1] == 1 and gap[2] == 1 and gap[3] <= 58, "not at the bottom right: " .. vim.inspect(gap))
   input("<Esc>")
   wait("closed", function()
     return floats("weld_whichkey") == ""
@@ -415,6 +425,12 @@ check("the island keeps its place and says only what matters", function()
   assert(shows("● a.txt")(), "a small float took the island: " .. island().text)
   lua("vim.api.nvim_win_close(_G.float, true)")
 
+  lua([[vim.cmd("botright 40vnew") vim.bo.filetype = "weld_explorer"]])
+  local beside = island()
+  assert(beside.at + beside.width < 59, "the island touches the tree: " .. vim.inspect(beside))
+  lua([[vim.cmd("bwipeout!")]])
+  assert(island().at == 30, "the island stays off the centre without the tree")
+
   lua([[vim.o.columns = 40 vim.cmd.edit(("long"):rep(20) .. ".txt")]])
   local narrow = island()
   assert(narrow.width <= 40 and narrow.text:find("…", 1, true), vim.inspect(narrow))
@@ -572,7 +588,7 @@ vim.fn.jobstop(job)
 start()
 check("start without a file", function()
   wait("editing modules", function()
-    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gn', 'n') ~= ''")
+    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gg', 'n') ~= ''")
   end)
   input(":edit b.lua<CR>ilocal a = 1<Esc>")
   wait("syntax colours", function()

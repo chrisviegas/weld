@@ -46,10 +46,6 @@ function M.log(opts, ctx)
     local line = cursor[1]
     args[#args + 1] = "-L"
     args[#args + 1] = line .. ",+1:" .. file
-  elseif opts.current_file then
-    file = api.nvim_buf_get_name(ctx.filter.current_buf)
-    args[#args + 1] = opts.follow and "--follow" or nil
-    vim.list_extend(args, { "--", file })
   end
 
   if ctx.filter.search ~= "" then

@@ -113,6 +113,7 @@ end
 
 local HINTS = {
   file = { { "s", "stage" }, { "x", "discard" }, { "c", "commit" } },
+  conflict = { { "⏎", "solve" }, { "x", "take a side" }, { "s", "it is solved" } },
   staged = { { "u", "unstage" }, { "c", "commit" }, { "x", "discard" } },
   drilled = { { "⏎", "open" }, { "^o", "back" } },
   commit = { { "⏎", "files" }, { "J", "join" }, { "R", "reword" }, { "x", "drop" }, { "u", "undo" } },
@@ -141,9 +142,9 @@ function Page:title()
     local section = item and item.section
     kind = section == "staged" and "diff_staged" or section and "diff" or "reading"
   elseif item then
-    kind = item.section == "staged" and "staged" or item.diff and "drilled" or "file"
+    kind = item.section == "staged" and "staged" or item.diff and "drilled" or git.is_unmerged(item.mode) and "conflict" or "file"
   elseif kind == "head" then
-    kind = row.head == "staged" and "staged" or vim.tbl_contains({ "changes", "conflicts" }, row.head) and "file" or nil
+    kind = ({ staged = "staged", changes = "file" })[row.head]
   end
   local width = api.nvim_win_get_width(win) - 4
   local title, dir = doc.title or "", ""

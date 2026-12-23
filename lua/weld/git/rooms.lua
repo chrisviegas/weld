@@ -25,7 +25,7 @@ local function age(time)
 end
 
 local function head(id, text, count, more)
-  local row = { { text, "WeldGitTitle", cut = "tail" }, { count and "  " .. count or "", "WeldFaint" }, id = "#" .. id, kind = "head", head = id }
+  local row = { { text, "WeldGitTitle", cut = "tail" }, { count and count ~= 0 and "  " .. count or "", "WeldFaint" }, id = "#" .. id, kind = "head", head = id }
   return vim.tbl_extend("error", row, more or {})
 end
 
@@ -306,7 +306,9 @@ M.rooms.Changes = {
     if #changed + #staged + #conflicts == 0 then
       section(rows, head("changes", "Changes"), {}, "Nothing to commit")
     else
-      section(rows, head("changes", "Changes", #changed), changed, #conflicts == 0 and "Everything is staged" or "None")
+      if #changed > 0 or #conflicts == 0 then
+        section(rows, head("changes", "Changes", #changed), changed, "Everything is staged")
+      end
       section(rows, head("staged", "Staged", #staged), staged, "Nothing yet")
     end
     local remote, listed = s.push or s.upstream, false

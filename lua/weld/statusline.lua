@@ -261,6 +261,13 @@ local function git_page(space)
   return left, right
 end
 
+--- Column where a pill of `width` starts: the centre, or off it by what keeps it clear of the tree at the right.
+local function start(width)
+  local centre = math.floor((vim.o.columns - width) / 2)
+  local clear = round.right() - width - 1
+  return clear > 0 and math.min(centre, clear) or centre
+end
+
 -- What takes its place ----------------------------------------------------------------------------
 
 local latest = WIDTH + 4 -- of the whole island
@@ -312,7 +319,7 @@ function M.pill(name, width)
     style = "minimal",
     border = { "", "", "", round.RIGHT, "", "", "", round.LEFT },
     row = row,
-    col = math.floor((columns - width) / 2),
+    col = start(width),
     width = width - 2,
     height = 1,
   }
@@ -422,7 +429,7 @@ function M.render()
   if away > 0 then
     width, island = away - 4, PAGE .. (" "):rep(away)
   end
-  local before = math.floor((room - width) / 2)
+  local before = start(width + 4)
   local number = api.nvim_tabpage_get_number(0)
   local last = #api.nvim_list_tabpages()
   local others, free = tabs(number - 1, 1, -1, before)
@@ -443,7 +450,7 @@ function M.setup()
     names = {}
     redraw()
   end)
-  on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet" }, redraw)
+  on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet", "WinResized" }, redraw)
   on({ "CursorMoved", "CursorMovedI" }, function()
     vim.o.tabline = vim.o.tabline -- with the next redraw instead of one of its own
   end)
