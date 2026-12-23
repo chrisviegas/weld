@@ -5,11 +5,51 @@ local function augroup(name)
   return vim.api.nvim_create_augroup("weld_" .. name, { clear = true })
 end
 
+--- Neovim's own windows and marks in the tones of weld, whatever the colorscheme does with them.
 function M.apply_visual_overrides()
-  vim.api.nvim_set_hl(0, "ColorColumn", {
-    bg = vim.o.background == "light" and "#d6d0ca" or "#3b3432",
-    ctermbg = vim.o.background == "light" and 252 or 237,
-  })
+  local round = require("weld.round")
+  local tones = round.colors()
+  local muted, faint = { fg = tones.muted }, { fg = tones.faint }
+  local strong = { fg = tones.text, bold = true }
+  for name, spec in pairs({
+    ColorColumn = { bg = round.mix(tones.bg, tones.text, 0.04) },
+    FoldColumn = faint,
+    Folded = muted,
+    -- the popup menu of the command line, of <C-x> and of the mouse
+    Pmenu = { fg = tones.text, bg = tones.panel },
+    PmenuSel = { bg = tones.pill, bold = true },
+    PmenuKind = { fg = tones.muted, bg = tones.panel },
+    PmenuKindSel = { fg = tones.muted, bg = tones.pill },
+    PmenuExtra = { fg = tones.muted, bg = tones.panel },
+    PmenuExtraSel = { fg = tones.muted, bg = tones.pill },
+    PmenuMatch = { fg = tones.accent, bold = true },
+    PmenuMatchSel = { fg = tones.accent, bold = true },
+    PmenuSbar = { bg = tones.panel },
+    PmenuThumb = { bg = round.mix(tones.panel, tones.text, 0.15) },
+    PmenuBorder = { fg = tones.faint },
+    -- quickfix and location lists
+    QuickFixLine = { fg = tones.accent },
+    qfFileName = strong,
+    qfLineNr = muted,
+    qfSeparator1 = faint,
+    qfSeparator2 = faint,
+    -- help, man and :checkhealth
+    ["@markup.heading.1.vimdoc"] = { fg = tones.accent, bold = true },
+    ["@markup.heading.2.vimdoc"] = strong,
+    ["@markup.heading.3.vimdoc"] = strong,
+    ["@markup.heading.4.vimdoc"] = strong,
+    ["@markup.heading.1.delimiter.vimdoc"] = faint,
+    ["@markup.heading.2.delimiter.vimdoc"] = faint,
+    ["@label.vimdoc"] = faint,
+    manHeader = faint,
+    manFooter = faint,
+    manSectionHeading = strong,
+    manSubHeading = strong,
+    healthHeader = strong,
+    healthSectionDelim = faint,
+  }) do
+    vim.api.nvim_set_hl(0, name, spec)
+  end
 end
 
 function M.setup()
@@ -161,7 +201,32 @@ function M.setup()
     end,
   })
 
-  -- Visible ColorColumn on ColorScheme
+  vim.api.nvim_create_autocmd("FileType", {
+    group = augroup("lists"),
+    pattern = "qf",
+    callback = vim.schedule_wrap(function(event)
+      if not vim.api.nvim_buf_is_valid(event.buf) then
+        return
+      end
+      for _, win in ipairs(vim.fn.win_findbuf(event.buf)) do
+        if vim.api.nvim_win_get_config(win).relative == "" then
+          local whole = vim.api.nvim_win_get_height(win) > vim.o.lines / 2
+          require("weld.panel").attach(win, not whole and "bottom" or nil)
+        end
+      end
+    end),
+  })
+  vim.api.nvim_create_autocmd("FileType", {
+    group = augroup("pages"),
+    pattern = { "help", "man", "checkhealth" },
+    callback = function()
+      vim.opt_local.statuscolumn = "    " -- air
+      vim.opt_local.colorcolumn = ""
+      vim.opt_local.cursorline = false
+    end,
+  })
+
+  -- Neovim's own groups follow the colorscheme
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = augroup("visual_overrides"),
     callback = M.apply_visual_overrides,

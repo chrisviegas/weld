@@ -803,7 +803,7 @@ local function open_float(buf, opts, parent)
     col = place(position[2], parent.width, width),
     zindex = opts.zindex,
   }, border))
-  vim.wo[win].winhighlight = ("Normal:%s,FloatBorder:WeldOutline"):format(tone)
+  vim.wo[win].winhighlight = ("Normal:%s,FloatBorder:WeldOutline,CursorLine:WeldPanelPick"):format(tone)
   return win
 end
 
@@ -1994,6 +1994,7 @@ function View:mount()
   if opts.type == "float" then
     self.win = open_float(self.buf, opts, { width = vim.o.columns, height = vim.o.lines })
     set_wo(self.win, {
+      colorcolumn = "",
       cursorline = true,
       list = false,
       number = false,

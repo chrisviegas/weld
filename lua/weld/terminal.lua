@@ -1,6 +1,7 @@
 -- Terminals and lazygit. Derived from snacks.nvim terminal/lazygit (Apache-2.0, Folke Lemaitre).
 local M = {}
 local api = vim.api
+local panel = require("weld.panel")
 
 local terminals = {}
 
@@ -27,17 +28,6 @@ local function close(term)
   end
 end
 
-local function float_config()
-  local width, height = math.floor(vim.o.columns * 0.9), math.floor(vim.o.lines * 0.9)
-  return {
-    relative = "editor",
-    width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height) / 2),
-    col = math.floor((vim.o.columns - width) / 2),
-  }
-end
-
 local function splits()
   return vim.tbl_filter(function(win)
     return vim.w[win].weld_terminal
@@ -46,7 +36,13 @@ end
 
 local function open_win(term)
   if term.float then
-    term.win = api.nvim_open_win(term.buf, true, vim.tbl_extend("force", float_config(), { style = "minimal" }))
+    term.win = panel.float(term.buf, {
+      minimal = true,
+      air = 0,
+      size = function(columns, lines)
+        return math.floor(columns * 0.95), lines
+      end,
+    })
   else
     local parent = splits()[1]
     if parent then
@@ -60,26 +56,31 @@ local function open_win(term)
       vim.cmd("silent noswapfile botright sbuffer " .. term.buf)
       term.win = api.nvim_get_current_win()
       api.nvim_win_set_height(term.win, math.floor(vim.o.lines * 0.4))
+      panel.arrange(term.win, "bottom")
     end
     vim.w[term.win].weld_terminal = true
-    local all = splits()
+    local all, columns = splits(), 0
     for _, win in ipairs(all) do
-      api.nvim_win_set_width(win, math.floor(vim.o.columns / #all))
+      columns = columns + api.nvim_win_get_width(win)
+    end
+    for _, win in ipairs(all) do
+      api.nvim_win_set_width(win, math.floor(columns / #all))
     end
   end
   local wo = vim.wo[term.win][0]
-  require("weld.hl").set("Snacks", {
-    Normal = "NormalFloat",
-    NormalNC = "NormalFloat",
-    WinBar = "Title",
-    WinBarNC = "SnacksWinBar",
-    WinSeparator = "WinSeparator",
-  })
-  wo.winhighlight = "Normal:SnacksNormal,NormalNC:SnacksNormalNC,WinBar:SnacksWinBar,WinBarNC:SnacksWinBarNC,WinSeparator:SnacksWinSeparator"
+  if not term.float then
+    wo.winhighlight = "WinBar:Normal,WinBarNC:Normal"
+    wo.winbar = "  %#WeldAccent#\u{25cf}%* %#WeldPanelName#" .. "%{v:lua.require'weld.terminal'.title()}%*%=%#WeldMuted#" .. term.count .. "  "
+  end
   wo.number, wo.relativenumber, wo.cursorline, wo.list, wo.spell, wo.wrap = false, false, false, false, false, false
-  wo.signcolumn, wo.foldcolumn, wo.statuscolumn, wo.colorcolumn = "no", "0", "", ""
+  wo.signcolumn, wo.statuscolumn, wo.colorcolumn = "no", term.float and "" or "  ", ""
   wo.sidescrolloff = 0
-  wo.winbar = term.float and "" or (term.count .. ": %{get(b:, 'term_title', '')}")
+end
+
+--- What runs in the terminal being drawn: the title it gave itself, or the program.
+function M.title()
+  local name = vim.b.term_title or ""
+  return name:match("^term://.*:(.*)$") and vim.fs.basename(name) or name
 end
 
 local function set_keys(term)
@@ -189,6 +190,9 @@ local function create(id, cmd, opts)
     close(term)
     return vim.notify("Cannot start terminal: " .. tostring(job), vim.log.levels.ERROR)
   end
+  if not term.float then -- the defaults for terminals took it away
+    vim.wo[term.win][0].statuscolumn = "  "
+  end
   vim.cmd("noh")
   vim.cmd.startinsert()
   return term.buf
@@ -297,16 +301,6 @@ function M.setup()
     group = group,
     callback = function()
       theme_dirty = true
-    end,
-  })
-  api.nvim_create_autocmd("VimResized", {
-    group = group,
-    callback = function()
-      for _, term in pairs(terminals) do
-        if term.float and win_of(term) then
-          api.nvim_win_set_config(term.win, float_config())
-        end
-      end
     end,
   })
   -- Before the "job still running" check, so :qa is never blocked by a shell.

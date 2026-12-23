@@ -1,6 +1,7 @@
 -- Zen and zoom modes. Derived from snacks.nvim zen (Apache-2.0, Folke Lemaitre).
 local M = {}
 local api = vim.api
+local round = require("weld.round")
 
 local current ---@type {win:integer, close:fun()}?
 
@@ -76,13 +77,17 @@ local function open(zoom)
   end
 
   if zoom then
-    require("weld.hl").set("SnacksZen", { Icon = "DiagnosticWarn" })
-    local text = "▍ zoom  󰊓  "
+    local text = round.LEFT .. " zoom " .. round.RIGHT
     local indicator, buf = overlay(
-      { row = 0, col = vim.o.columns - 11, width = api.nvim_strwidth(text), height = 1, zindex = zindex + 1 },
-      "NormalFloat:SnacksZenIcon"
+      { row = 0, col = vim.o.columns - 9, width = api.nvim_strwidth(text), height = 1, zindex = zindex + 1 },
+      "NormalFloat:Normal"
     )
     api.nvim_buf_set_lines(buf, 0, -1, false, { text })
+    local function paint(from, to, group)
+      api.nvim_buf_set_extmark(buf, api.nvim_create_namespace("weld_zoom"), 0, from, { end_col = to, hl_group = group })
+    end
+    paint(0, #text, "WeldPanelEdge")
+    paint(#round.LEFT, #text - #round.RIGHT, "WeldPanel")
     overlays.indicator = indicator
   end
 
@@ -144,7 +149,7 @@ local function open(zoom)
       api.nvim_win_set_config(overlays.backdrop, { width = vim.o.columns, height = new.height })
     end
     if overlays.indicator then
-      api.nvim_win_set_config(overlays.indicator, { relative = "editor", row = 0, col = vim.o.columns - 11 })
+      api.nvim_win_set_config(overlays.indicator, { relative = "editor", row = 0, col = vim.o.columns - 9 })
     end
   end)
 end

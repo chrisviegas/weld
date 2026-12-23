@@ -70,7 +70,7 @@ local function decorate(buf)
   for _, r in ipairs(list) do
     if r.path == name and r.line <= api.nvim_buf_line_count(buf) then
       api.nvim_buf_set_extmark(buf, ns, r.line - 1, 0, {
-        virt_text = { { (" %d ms %.1f%% "):format(r.ms, r.ms * 100 / total), "DiagnosticVirtualTextWarn" } },
+        virt_text = { { (" %d ms %.1f%% "):format(r.ms, r.ms * 100 / total), "DiagnosticWarn" } },
         virt_text_win_col = 80,
       })
     end

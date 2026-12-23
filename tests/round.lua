@@ -32,6 +32,43 @@ local ok, err = pcall(function()
   for _, row in ipairs(R.field(40)) do
     assert(width(row) == 40, "field size")
   end
+
+  -- A panel in a split: rows of the window's width, its ends on screen, gone with the buffer.
+  local P, api = require("weld.panel"), vim.api
+  local code = api.nvim_get_current_win()
+  vim.cmd("botright 8split | enew")
+  local win, lines = api.nvim_get_current_win(), {}
+  for i = 1, 30 do
+    lines[i] = "row " .. i
+  end
+  api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  P.attach(win, "bottom")
+  vim.cmd.redraw()
+  local top = api.nvim_win_get_position(win)[1] + 1
+  local function screen(row)
+    local text = {}
+    for col = 1, vim.o.columns do
+      text[col] = vim.fn.screenstring(row, col)
+    end
+    return table.concat(text)
+  end
+  local rows = {}
+  for row = 0, 7 do
+    rows[row] = screen(top + row)
+    assert(rows[row]:find("^ [╭│╰]") and api.nvim_strwidth(rows[row]) == vim.o.columns, "row " .. row .. ": " .. rows[row])
+  end
+  assert(rows[0]:find("╭", 1, true) and rows[7]:find("╰.*╯"), "the ends of the panel")
+  assert(rows[1]:find(R.LEFT .. " row 1 ", 1, true), "the pill: " .. rows[1])
+  assert(vim.o.guicursor:find("WeldPanelCursor"), "the pill is the cursor")
+  vim.cmd("normal! G")
+  api.nvim_exec_autocmds("CursorMoved", {})
+  vim.cmd.redraw()
+  assert(screen(top + 6):find("row 30", 1, true) and screen(top + 7):find("╰", 1, true), "the end of a long list")
+  api.nvim_set_current_win(code)
+  assert(not vim.o.guicursor:find("WeldPanelCursor"), "the cursor of the code")
+  api.nvim_win_close(win, true)
+  vim.wait(50)
+  assert(#api.nvim_list_wins() == 1, "the covers go with the panel")
 end)
 if not ok then
   io.stderr:write(tostring(err) .. "\n")

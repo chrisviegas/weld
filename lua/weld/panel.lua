@@ -128,7 +128,7 @@ local function tree()
 end
 
 --- A list at the bottom leaves the tree its height; one at the tree's side goes below it.
-local function arrange(win, position)
+function M.arrange(win, position)
   local other, col = tree()
   if not other or api.nvim_win_get_tabpage(win) ~= api.nvim_get_current_tabpage() then
     return
@@ -269,7 +269,7 @@ function M.attach(win, position)
   end
   vim.wo[win][0].scrolloff = math.max(vim.o.scrolloff, 1) -- the last row is the end of the panel
   vim.wo[win][0].winfixwidth = position ~= "bottom"
-  arrange(win, position)
+  M.arrange(win, position)
   M.refresh(win)
   M.hide_cursor(panels[api.nvim_get_current_win()] ~= nil)
 end
@@ -334,7 +334,7 @@ end))
 on("WinNew", vim.schedule_wrap(function()
   each(function(win)
     if api.nvim_win_is_valid(win) then
-      arrange(win, panels[win].position)
+      M.arrange(win, panels[win].position)
     end
   end)
 end))
@@ -381,17 +381,25 @@ function M.title(text, hints)
   for i, hint in ipairs(hints or {}) do
     bar[i] = ("%%#WeldMuted#%s %%#WeldFaint#%s"):format(hint[1]:gsub("%%", "%%%%"), hint[2])
   end
-  return ("  %%#WeldAccent#\u{25cf}%%* %%#Bold#%%<%s%%*%%=%s  "):format(text:gsub("%%", "%%%%"), table.concat(bar, "   "))
+  return ("  %%#WeldAccent#\u{25cf}%%* %%#WeldPanelName#%%<%s%%*%%=%s  "):format(text:gsub("%%", "%%%%"), table.concat(bar, "   "))
 end
 
 --- Opens `buf` in a rounded panel, centred in the columns the tree leaves free and below the island.
 --- opts: title, hints, size (function: free columns and rows -> width and height), air (cells at the left), zindex,
---- minimal (no numbers and signs), still (a text to read: no cursor).
+--- minimal (no numbers and signs), still (a text to read: no cursor), gap (a free row below the title).
 function M.float(buf, opts)
   local config = float_config(opts)
   local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", config, { style = opts.minimal and "minimal" or nil }))
   floats[win] = opts
+  if opts.minimal then
+    vim.wo[win][0].foldenable = false -- its marks would show in the air at the left
+  end
   show_float(win)
+  if opts.gap then
+    api.nvim_buf_clear_namespace(buf, NS, 0, -1)
+    api.nvim_buf_set_extmark(buf, NS, 0, 0, { virt_lines = { { { "" } } }, virt_lines_above = true, right_gravity = false })
+    fn.winrestview({ topline = 1, topfill = 1 })
+  end
   if opts.still then
     M.hide_cursor(true)
   end
