@@ -3,6 +3,7 @@
 -- detaches again, so Neovim's own command line is always one error away, never lost.
 local M = {}
 
+local round = require("weld.round")
 local api, fn, levels = vim.api, vim.fn, vim.log.levels
 local NS = api.nvim_create_namespace("weld_noice")
 
@@ -268,28 +269,15 @@ local function progress_line(progress)
   local line = {}
   local function add(value, hl)
     if value and value ~= "" then
-      table.insert(line, { value .. " ", hl })
+      table.insert(line, { (#line > 0 and " " or "") .. value, hl })
     end
   end
-  if progress.kind == "end" then
-    add("✔", "NoiceLspProgressSpinner")
-  else
-    local text = progress.message and progress.message .. " " or ""
-    if type(progress.percentage) == "number" then
-      local width = math.max(20, fn.strdisplaywidth(text) + 2)
-      text = (" "):rep(width - fn.strdisplaywidth(text)) .. text
-      local done = fn.byteidx(text, math.min(width, math.floor(progress.percentage / 100 * width + 0.5)))
-      done = done < 0 and #text or done
-      table.insert(line, { text:sub(1, done), "NoiceFormatProgressDone" })
-      table.insert(line, { text:sub(done + 1), "NoiceFormatProgressTodo" })
-      table.insert(line, { " (" .. progress.percentage .. "%) " })
-    else
-      add(progress.message and text)
-    end
-    add(SPINNER[math.floor(now() / 80) % #SPINNER + 1], "NoiceLspProgressSpinner")
-  end
-  add(progress.title, "NoiceLspProgressTitle")
-  add(progress.client, "NoiceLspProgressClient")
+  local done = progress.kind == "end"
+  add(done and "✔" or SPINNER[math.floor(now() / 80) % #SPINNER + 1], "WeldAccent")
+  add(progress.title)
+  add(not done and progress.message, "WeldMuted")
+  add(not done and type(progress.percentage) == "number" and progress.percentage .. "%", "WeldMuted")
+  add(progress.client, "WeldMuted")
   return line
 end
 
@@ -302,12 +290,23 @@ local function mini_draw()
   if #lines == 0 then
     return hide("mini")
   end
-  local width = width_of(lines)
-  for i, line in ipairs(lines) do
-    local pad = (" "):rep(width - fn.strdisplaywidth(line_text(line)))
-    lines[i] = vim.list_extend({ { pad } }, line)
+  local width = width_of(lines) + 4
+  for i, line in ipairs(lines) do -- each one a pill
+    local pad = (" "):rep(width - 4 - fn.strdisplaywidth(line_text(line)))
+    local pill = { { pad }, { round.LEFT, "WeldPanelEdge" }, { " ", "WeldPanel" } }
+    for _, chunk in ipairs(line) do
+      pill[#pill + 1] = { chunk[1], { "WeldPanel", chunk[2] } }
+    end
+    lines[i] = vim.list_extend(pill, { { " ", "WeldPanel" }, { round.RIGHT, "WeldPanelEdge" } })
   end
-  width = math.min(width, vim.o.columns)
+  local right = vim.o.columns
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do -- beside the tree, not over it
+    local col = api.nvim_win_get_position(win)[2]
+    if vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_explorer" and col > 0 and api.nvim_win_get_config(win).relative == "" then
+      right = math.min(right, col - 1)
+    end
+  end
+  width = math.min(width, right)
   local height = math.min(#lines, 10)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
   show("mini", lines, {
@@ -319,10 +318,9 @@ local function mini_draw()
     width = width,
     height = height,
     row = bottom - height,
-    col = vim.o.columns - width,
+    col = right - width,
   }, {
     wo = {
-      winblend = 30,
       eventignorewin = "all",
       winhighlight = "Normal:NoiceMini,IncSearch:,CurSearch:,Search:",
     },
