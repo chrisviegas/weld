@@ -1,5 +1,5 @@
 -- The island: one pill centred in the top row (the tabline) instead of a statusline. A dot in the mode's color, the
--- file, the branch and the position; anything else is there only while it has something to say.
+-- file after its path, the branch and the position; anything else is there only while it has something to say.
 local M = {}
 local api, fn = vim.api, vim.fn
 local round = require("weld.round")
@@ -101,8 +101,8 @@ local function label(win, buf)
   return text == "" and "Scratch" or text:sub(1, 1):upper() .. text:sub(2):lower()
 end
 
---- The folder that tells a file from the loaded ones with the same name.
-local function folder(buf, path)
+--- How many names at the end of the path, its own included, a file shares with a loaded one called the same.
+local function shared(buf, path)
   local parts, same = vim.split(path, "/", { plain = true }), 0
   for _, other in ipairs(api.nvim_list_bufs()) do
     if other ~= buf and api.nvim_buf_is_loaded(other) and vim.bo[other].buflisted then
@@ -113,17 +113,41 @@ local function folder(buf, path)
       same = math.max(same, count)
     end
   end
+  return same
+end
+
+--- The folder that tells a file from the loaded ones with the same name.
+local function folder(path, same)
+  local parts = vim.split(path, "/", { plain = true })
   return same > 0 and parts[#parts - same] and parts[#parts - same] .. (same > 1 and "/\u{2026}/" or "/") or ""
 end
 
-local names = {} ---@type table<integer, {tool:boolean, dir:string, text:string}>
+--- The way to a file from the working directory, or from its root: the first folder, the last one and the one that
+--- tells it from the others with the same name, like LazyVim's pretty_path.
+local function trail(buf, path, same)
+  local root = require("weld.root")
+  path = vim.fs.normalize(path)
+  local relative = vim.fs.relpath(vim.uv.cwd() or "", path)
+    or vim.fs.relpath(root.cwd(), path)
+    or vim.fs.relpath(root.get({ buf = buf }), path)
+  local parts, ret, last = vim.split(relative or path, "/", { plain = true }), "", 0
+  for i = 1, #parts - 1 do
+    if i == 1 or i == #parts - 1 or i == #parts - same then
+      ret, last = ret .. (i > last + 1 and "\u{2026}/" or "") .. parts[i] .. "/", i
+    end
+  end
+  return ret
+end
+
+---@type table<integer, {tool:boolean, dir:string, brief:string, text:string}> `brief` where `dir` does not fit
+local names = {}
 
 local function name_of(win)
   local buf = api.nvim_win_get_buf(win)
   if names[buf] then
     return names[buf]
   end
-  local tool, dir, text = label(win, buf), "", nil
+  local tool, dir, brief, text = label(win, buf), "", nil, nil
   if not tool then
     local path = api.nvim_buf_get_name(buf)
     local rev, file = path:match("^gitsigns://.-//(:?[^:]+):(.+)$")
@@ -136,10 +160,13 @@ local function name_of(win)
     elseif vim.bo[buf].buftype == "help" then
       dir, text = "help ", text:gsub("%.txt$", "")
     elseif text ~= "" then
-      dir = folder(buf, path)
+      local same = shared(buf, path)
+      brief = folder(path, same)
+      dir = path:find("^[%w-]+://") and brief or trail(buf, path, same)
     end
   end
-  names[buf] = { tool = tool ~= nil, dir = dir, text = tool or text ~= "" and text or "Untitled" }
+  text = tool or text ~= "" and text or "Untitled"
+  names[buf] = { tool = tool ~= nil, dir = dir, brief = brief or dir, text = text }
   return names[buf]
 end
 
@@ -478,6 +505,14 @@ function M.render()
     wanted = wanted + SPACE + digits + 3
     right[#right + 1] = { position, "Muted" }
   end
+  local room = vim.o.columns - 4
+  local function abridge()
+    wanted = wanted - api.nvim_strwidth(left[2][1]) + api.nvim_strwidth(name.brief)
+    left[2][1] = name.brief
+  end
+  if wanted > math.min(room, round.right() - 6) then -- it would run into the tree
+    abridge()
+  end
 
   local function add(text, group)
     left[#left + 1] = { " " .. text, group }
@@ -511,7 +546,6 @@ function M.render()
     table.insert(right, 1, { keys, "" })
   end
 
-  local room = vim.o.columns - 4
   local rooms, about = git_page(room)
   if rooms then
     left, right = rooms, about
@@ -524,6 +558,9 @@ function M.render()
     table.remove(right, 1)
   end
   if not rooms then
+    if measure(left, 0) > room then
+      abridge()
+    end
     left[3][1] = short(name.text, room - measure(left, 0) + api.nvim_strwidth(name.text))
   end
   local used = measure(left, 0) + measure(right, SPACE)
@@ -634,12 +671,12 @@ function M.setup()
   end)
   on("ColorScheme", define)
   define()
-  on({ "BufEnter", "BufFilePost", "BufReadPost", "BufUnload", "FileType", "TermOpen" }, function()
+  on({ "BufEnter", "BufFilePost", "BufReadPost", "BufUnload", "DirChanged", "FileType", "TermOpen" }, function()
     names = {}
     redraw()
   end)
   api.nvim_create_autocmd("User", { group = group, pattern = "WeldRound", callback = redraw })
-  on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet", "WinResized" }, redraw)
+  on({ "ModeChanged", "DiagnosticChanged", "BufModifiedSet", "WinResized" }, redraw)
   local breathe = vim.schedule_wrap(M.air)
   api.nvim_create_autocmd("User", { group = group, pattern = "WeldRound", callback = breathe })
   on({ "WinScrolled", "CursorMoved", "WinNew", "WinEnter", "WinClosed", "WinResized", "VimResized", "TabEnter", "BufWinEnter", "TermOpen" }, breathe)

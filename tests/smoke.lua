@@ -64,7 +64,7 @@ check("theme_island_statuscolumn", function()
 
   vim.cmd.edit(root .. "/lua/weld/init.lua")
   local rendered = require("weld.statusline").render():gsub("%%#.-#", "")
-  assert(rendered:find("● init.lua", 1, true) and rendered:find(branch:sub(1, 20), 1, true), "island incomplete: " .. rendered)
+  assert(rendered:find("● lua/weld/init.lua", 1, true) and rendered:find(branch:sub(1, 20), 1, true), "island incomplete: " .. rendered)
   local mode_hl = api.nvim_get_hl(0, { name = "WeldIslandnormal", link = false })
   assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "island colors missing")
   assert(vim.wo.statuscolumn ~= "", "statuscolumn should be active on normal file")
