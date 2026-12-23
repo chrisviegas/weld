@@ -299,20 +299,12 @@ local function parse_patch(text)
 end
 
 --- Commits, each with its files. o: args, range, paths, lines (-L), base. Also an error message.
-function M.log(repo, o)
+--- stream.on_commits gets the list of commits every time it grew.
+function M.log(repo, o, stream)
   local format = "--format=%x1e%H%x1f%P%x1f%an%x1f%at%x1f%ar%x1f%ai%x1f%D%x1f%gd%x1f%s"
   local traced = #o.lines > 0
-  local out, err = repo:git(merge(
-    { "log", format, "--no-color", "--no-ext-diff" },
-    not traced and { "--raw", "--numstat", "--no-abbrev", "-z" } or nil,
-    o.args,
-    { o.range },
-    traced and vim.tbl_map(function(l)
-      return "-L" .. l
-    end, o.lines) or merge({ "--" }, o.paths)
-  ))
-  local commits = {}
-  for record in out:gmatch("[^\30]+") do
+  local commits, pending = {}, {}
+  local function add(record)
     local header, rest = record:match(traced and "^([^\n]*)(.*)$" or "^(%Z*)%z?(.*)$")
     local oid, parents, author, time, rel, iso, refs, selector, subject = unpack(vim.split(header, "\31", { plain = true }))
     local c = {
@@ -336,6 +328,33 @@ function M.log(repo, o)
       commits[#commits + 1] = c
     end
   end
+  local function parse()
+    for record in table.concat(pending):gmatch("[^\30]+") do
+      add(record)
+    end
+  end
+  function stream.on_data(data)
+    local last = data:match(".*()\30") -- only the next commit tells that one is complete
+    pending[#pending + 1] = data:sub(1, last and last - 1)
+    if last then
+      local known = #commits
+      parse()
+      pending = { data:sub(last) }
+      if #commits > known then
+        stream.on_commits(commits)
+      end
+    end
+  end
+  local _, err = repo:git(merge(
+    { "log", format, "--no-color", "--no-ext-diff" },
+    not traced and { "--raw", "--numstat", "--no-abbrev", "-z" } or nil,
+    o.args,
+    { o.range },
+    traced and vim.tbl_map(function(l)
+      return "-L" .. l
+    end, o.lines) or merge({ "--" }, o.paths)
+  ), nil, stream)
+  parse()
   return commits, err
 end
 

@@ -249,13 +249,42 @@ local function none_found(view, args)
   ))
 end
 
---- Read the log again and open its first file.
+--- Stop reading the log.
+function History:cancel()
+  if self.reading and self.reading.proc then
+    self.reading.proc:kill("sigterm")
+  end
+  self.reading = nil
+end
+
+--- Read the log again. Commits are listed as git finds them, and the first file opens with the first one.
 function History:refresh()
+  self:cancel()
   self.updating = true
   self.single = is_single(self)
   self:render()
-  local token = {}
-  self.reading = token
+  local stream, draw_at = {}, nil
+  self.reading = stream
+  local function current()
+    return self.reading == stream and api.nvim_tabpage_is_valid(self.tab)
+  end
+  function stream.on_commits(commits)
+    if not current() then
+      return
+    end
+    local start = vim.uv.hrtime()
+    if not draw_at then
+      self.entry, self.commits = nil, commits
+      self:select(commits[1].files[1])
+    elseif start >= draw_at then
+      self:render()
+    else
+      return
+    end
+    -- A long list takes a while to draw: leave most of the time to the keys.
+    local now = vim.uv.hrtime()
+    draw_at = now + math.max(100 * 1000 * 1000, 4 * (now - start))
+  end
   async(function()
     local o = self.opts
     local range, base = o.rev_range, o.base
@@ -269,26 +298,37 @@ function History:refresh()
         dv.notify(("Bad base revision, ignoring: %q"):format(o.base), vim.log.levels.WARN)
       end
     end
+    if not current() then
+      return
+    end
     local args = log_args(self)
     local commits, err = dv.log(self.repo, {
       args = args, range = range, base = base, paths = self.paths, lines = self.lines_traced,
-    })
-    if self.reading ~= token or not api.nvim_tabpage_is_valid(self.tab) then
+    }, stream)
+    if not current() then
       return
     end
-    self.updating, self.commits = false, commits
+    self.updating, self.reading = false, nil
     if err then
       dv.error("Failed to read the history!\n" .. err)
     elseif #commits == 0 and not self.opened then
       none_found(self, args)
     end
-    self.entry = nil
+    if draw_at then
+      return self:render()
+    end
+    self.entry, self.commits = nil, commits
     if commits[1] then
       self:select(commits[1].files[1])
     else
       self:show({ sides = {}, kind = "none" })
     end
   end)
+end
+
+function History:dispose()
+  self:cancel()
+  ui.View.dispose(self)
 end
 
 --- The history doesn't follow what happens in the repository.

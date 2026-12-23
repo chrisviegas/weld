@@ -817,6 +817,61 @@ check("diffview shows the history of files and lines", function()
   vim.cmd("DiffviewClose")
 end)
 
+check("diffview lists the history while git is still reading it", function()
+  fresh()
+  for i = 1, 60 do
+    write("f.txt", i .. "\n")
+    sh("add", "-A")
+    sh("commit", "-qm", "c" .. i)
+  end
+  vim.cmd.edit(dir .. "/f.txt")
+  -- A git whose log stops halfway, in the middle of a commit, until it is told to go on.
+  local path, bin, go = vim.env.PATH, vim.fn.tempname(), vim.fn.tempname()
+  vim.fn.mkdir(bin)
+  vim.fn.writefile({
+    "#!/bin/sh",
+    'case "$*" in *--numstat*) ;; *) exec ' .. vim.fn.exepath("git") .. ' "$@" ;; esac',
+    vim.fn.exepath("git") .. ' "$@" > ' .. go .. ".log",
+    "head -c 9000 " .. go .. ".log",
+    "echo $$ > " .. go .. ".pid",
+    "while [ ! -e " .. go .. " ]; do sleep 0.02; done",
+    "tail -c +9001 " .. go .. ".log",
+  }, bin .. "/git")
+  vim.fn.setfperm(bin .. "/git", "rwxr-xr-x")
+  vim.env.PATH = bin .. ":" .. path
+  local ok, err = pcall(function()
+    local v = view("DiffviewFileHistory", function(v) return v.updating and v.opened end)
+    local known = #v.commits
+    assert(known > 20 and known < 60, "commits so far: " .. known)
+    eq({ "59\n", "60\n" }, { diff_text(v, "a"), diff_text(v, "b") })
+    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("(" .. known .. ") (Updating...)", 1, true))
+    -- What the user does meanwhile stays: the open file, the cursor and what the panel shows.
+    press("<tab>")
+    wait(function() return v.entry == v.commits[2].files[1] end, "second commit")
+    api.nvim_set_current_win(v.panel.win)
+    press("15Gzt")
+    local seen = vim.fn.winsaveview()
+    vim.fn.writefile({}, go)
+    wait(function() return not v.updating end, "all commits")
+    eq(60, #v.commits)
+    eq({ "c60", "c1" }, { v.commits[1].subject, v.commits[60].subject })
+    eq(v.commits[2].files[1], v.entry)
+    eq({ seen.lnum, seen.topline }, { vim.fn.line("."), vim.fn.line("w0") })
+    vim.cmd("DiffviewClose")
+
+    vim.fn.delete(go)
+    vim.fn.delete(go .. ".pid")
+    vim.cmd.edit(dir .. "/f.txt")
+    v = view("DiffviewFileHistory", function(v) return v.updating and v.opened end)
+    local pid = tonumber(vim.fn.readfile(go .. ".pid")[1])
+    vim.cmd("DiffviewClose")
+    wait(function() return not vim.uv.kill(pid, 0) end, "git stopped with the view")
+  end)
+  vim.env.PATH = path
+  vim.fn.writefile({}, go)
+  assert(ok, err)
+end)
+
 check("diffview tells autocommands, places the cursor and keeps a log", function()
   fresh()
   write("a.txt", lines(60))

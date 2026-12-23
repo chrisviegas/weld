@@ -45,17 +45,27 @@ function M.await(start)
   return coroutine.yield()
 end
 
---- Run a command; in a task it does not block. Returns {code, stdout, stderr}.
-function M.system(cmd, opts)
+--- Run a command; in a task it does not block. Returns {code, stdout, stderr}. In a task, stream.on_data
+--- gets the output as it comes, in place of `stdout`, and stream.proc is the process.
+function M.system(cmd, opts, stream)
   opts = vim.tbl_extend("keep", opts or {}, { text = false })
   local co = coroutine.running()
   if not (co and tasks[co]) then
     return vim.system(cmd, opts):wait()
   end
+  if stream then
+    opts.stdout = vim.schedule_wrap(function(_, data)
+      if data then
+        stream.on_data(data)
+      end
+    end)
+  end
   return M.await(function(resume)
-    local ok, err = pcall(vim.system, cmd, opts, vim.schedule_wrap(resume))
+    local ok, proc = pcall(vim.system, cmd, opts, vim.schedule_wrap(resume))
     if not ok then
-      resume({ code = -1, stdout = "", stderr = tostring(err) })
+      resume({ code = -1, stdout = "", stderr = tostring(proc) })
+    elseif stream then
+      stream.proc = proc
     end
   end)
 end
@@ -246,11 +256,11 @@ function Repo:lock(fn)
   return unpack(r, 2, table.maxn(r))
 end
 
---- Run git here. Returns stdout, an error message when it failed, and the exit code.
-function Repo:git(args, stdin)
+--- Run git here. Returns stdout, an error message when it failed, and the exit code. stream: see M.system.
+function Repo:git(args, stdin, stream)
   -- Without optional locks a read never writes the index, which would look like a change.
   local cmd = { "git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=false", "-C", self.toplevel }
-  local r = M.system(vim.list_extend(cmd, args), { stdin = stdin })
+  local r = M.system(vim.list_extend(cmd, args), { stdin = stdin }, stream)
   local err = r.code ~= 0 and (vim.trim(r.stderr) ~= "" and vim.trim(r.stderr) or "git " .. args[1] .. " failed") or nil
   return r.stdout, err, r.code
 end
