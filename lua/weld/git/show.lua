@@ -7,8 +7,10 @@ local api = vim.api
 local git = require("weld.neogit.git")
 local D = require("weld.picker.diff")
 local H = require("weld.picker.highlight")
+local look = require("weld.git.look")
 
 local ns = api.nvim_create_namespace("weld_git_show")
+local ns_bar = api.nvim_create_namespace("weld_git_show_bar")
 local PIECE = 400 -- lines of a hunk drawn at once
 -- shortcut: a longer diff ends there and says so; draw what is on screen only when that is not enough.
 local LIMIT = 6000
@@ -60,9 +62,12 @@ local function hunk_pieces(file, hunk)
     while shown > 0 and lines[shown]:match("^%s*$") do
       shown = shown - 1 -- as the formatter does
     end
+    if piece.context then -- the name in a faint line right over its lines
+      drawn = vim.list_extend({ drawn[1], { { "  " .. piece.context, "WeldFaint" } } }, drawn, 4)
+    end
     local rows, above = {}, #drawn - shown
     for row = 1, above do
-      rows[row] = { file = file, hunk = hunk, line = info.right.line }
+      rows[row] = { file = file, hunk = hunk, line = info.right.line, head = row > 1 }
     end
     for i, line in ipairs(lines) do
       local op = line:sub(1, signs)
@@ -127,7 +132,7 @@ end
 
 --- What makes two documents look the same.
 local function signature(doc)
-  local parts = { doc.id }
+  local parts = { doc.id, doc.title or "", doc.note or "" }
   for _, file in ipairs(doc.files or {}) do
     parts[#parts + 1] = file.diff.file
     for _, hunk in ipairs(file.diff.hunks) do
@@ -148,6 +153,41 @@ local function without_meta(line)
   end, line)
 end
 
+local panes = setmetatable({}, { __mode = "v" }) -- by buffer
+local marked ---@type table? the pane and hunk of the window being drawn
+
+-- A bar at the left of the hunk the cursor is in, while the diff has the focus.
+api.nvim_set_decoration_provider(ns_bar, {
+  on_win = function(_, win, buf)
+    local pane = panes[buf]
+    if not pane or pane.win ~= win or api.nvim_get_current_win() ~= win then
+      return false
+    end
+    local what = pane.map[api.nvim_win_get_cursor(win)[1]]
+    marked = what and what.hunk and { map = pane.map, hunk = what.hunk }
+    return marked ~= nil
+  end,
+  on_line = function(_, _, buf, row)
+    local what = marked.map[row + 1]
+    if what and what.hunk == marked.hunk and (what.n or what.head) then
+      local bar = { virt_text = { { "\u{258e}", "WeldAccent" } }, virt_text_win_col = 0, priority = 5000, ephemeral = true }
+      api.nvim_buf_set_extmark(buf, ns_bar, row, 0, bar)
+    end
+  end,
+})
+
+--- The path or subject of a document, what it is under it, and air.
+local function heading(doc, width)
+  if not doc.title or doc.title == "" then
+    return {}
+  end
+  local lines = { { { "  " .. look.fit(doc.title, width - 4), "WeldGitTitle" } } }
+  if doc.note then
+    lines[2] = { { "  " .. look.fit(doc.note, width - 4), "WeldFaint" } }
+  end
+  return lines
+end
+
 --- Draw a document in the pane. The cursor and the scroll stay when it is the one shown before.
 function M.show(pane, doc)
   local sign = signature(doc)
@@ -160,6 +200,7 @@ function M.show(pane, doc)
   local win = api.nvim_win_is_valid(pane.win) and pane.win
   local seen = same and win and api.nvim_win_call(win, vim.fn.winsaveview)
   pane.doc, pane.sign, pane.map = doc, sign, {}
+  panes[pane.buf] = pane
   local job, count, next_piece = {}, 0, coroutine.wrap(pieces)
   pane.job = job
 
@@ -168,21 +209,35 @@ function M.show(pane, doc)
   api.nvim_buf_set_lines(pane.buf, 0, -1, false, {})
   vim.bo[pane.buf].modifiable = false
 
+  local width = win and api.nvim_win_get_width(win) - 2 or 80
+  local head = heading(doc, width)
+  if #head > 0 then
+    H.render(pane.buf, ns, head, { append = true })
+    count = #head
+  end
+  local drawn = false
+
+  -- blank rows at the end: the keys stand over them
+  local function finish(lines)
+    H.render(pane.buf, ns, vim.list_extend(lines, { {}, {} }), { append = true })
+    return true
+  end
+
   local function draw(least)
     local start = vim.uv.hrtime()
     repeat
       local lines, rows = next_piece(doc, win and api.nvim_win_get_width(win) - 2 or 80)
       if not lines then
-        if count == 0 then
-          local lines = { {} }
+        local rest = {}
+        if not drawn then
+          rest = { {} }
           for _, line in ipairs(vim.split(doc.empty or "Nothing to show", "\n", { plain = true })) do
-            lines[#lines + 1] = { { "  " .. line, "WeldFaint" } }
+            rest[#rest + 1] = { { "  " .. line, "WeldFaint" } }
           end
-          H.render(pane.buf, ns, lines)
         end
-        return true
+        return finish(rest)
       end
-      if count == 0 and #lines[1] > 0 then -- some air under the title
+      if not drawn and #lines[1] > 0 then -- some air under the title
         lines = vim.list_extend({ {} }, lines)
         local moved = {}
         for row, what in pairs(rows) do
@@ -190,9 +245,9 @@ function M.show(pane, doc)
         end
         rows = moved
       end
+      drawn = true
       if count > LIMIT then
-        H.render(pane.buf, ns, { {}, { { "  There is more. The whole of it: d d", "WeldMuted" } } }, { append = true })
-        return true
+        return finish({ {}, { { "  There is more. The whole of it: d d", "WeldMuted" } } })
       end
       H.render(pane.buf, ns, vim.tbl_map(without_meta, lines), { append = true })
       for row, what in pairs(rows) do

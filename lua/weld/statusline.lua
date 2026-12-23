@@ -459,8 +459,9 @@ function M.render()
   local before = start(width + 4)
   local number = api.nvim_tabpage_get_number(0)
   local last = #api.nvim_list_tabpages()
-  local others, free = tabs(number - 1, 1, -1, before)
-  return PAGE .. (" "):rep(free) .. others .. island .. PAGE .. tabs(number + 1, last, 1, room - width - before)
+  -- the git page has its own names in the island: those of the other tabs would crowd it
+  local others, free = tabs(rooms and 0 or number - 1, 1, -1, before)
+  return PAGE .. (" "):rep(free) .. others .. island .. PAGE .. tabs(number + 1, rooms and number or last, 1, room - width - before)
 end
 
 -- Air ---------------------------------------------------------------------------------------------

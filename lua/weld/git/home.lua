@@ -15,6 +15,7 @@ local async = Repo.async
 local NARROW = 100 -- columns below which the list goes under the diff
 
 -- shortcut: one page at a time, as git.state follows one repository; keep a state per page if two are needed.
+local ns_foot = api.nvim_create_namespace("weld_git_home_foot")
 local page ---@type table?
 local saved = {} -- by worktree: the room and the rows of a page that was closed
 
@@ -129,13 +130,13 @@ local HINTS = {
   reading = { { "}", "next hunk" }, { "⏎", "open" }, { "tab", "back" } },
 }
 
---- Title of the pane at the left, and at the right the keys that matter now, as many as fit.
-function Page:title()
+--- The keys that matter now, as many as fit, in a quiet line at the bottom left of the page.
+function Page:hints()
   local win = self.pane.win
   if not valid(win) then
     return
   end
-  local doc, row = self.pane.doc or {}, self:current()
+  local row = self:current()
   local kind = row and row.kind
   local item = row and row.item
   if api.nvim_get_current_win() == win then
@@ -146,18 +147,8 @@ function Page:title()
   elseif kind == "head" then
     kind = ({ staged = "staged", changes = "file" })[row.head]
   end
-  local width = api.nvim_win_get_width(win) - 4
-  local title, dir = doc.title or "", ""
-  if item then
-    title, dir = vim.fs.basename((title:gsub("/$", ""))), vim.fs.dirname(title)
-    dir = dir ~= "." and "  " .. dir or ""
-  end
-  local mark = doc.note and "  " .. doc.note or ""
-  title = look.fit(title, width)
-  local room = width - look.width_of(title)
-  mark = look.width_of(mark) <= room and mark or ""
-  dir = look.fit(dir, math.max(0, room - look.width_of(mark)), true)
-  room = room - look.width_of(mark) - look.width_of(dir) - 3
+  local room = api.nvim_win_get_width(win) - 4
+  local text, spans = "  ", {}
   local hints = {}
   for _, hint in ipairs(vim.list_extend(vim.list_slice(HINTS[kind] or {}), { { "g?", "keys" } })) do
     local used = look.width_of(hint[1] .. hint[2]) + 4
@@ -165,18 +156,32 @@ function Page:title()
       if used > room then
         table.remove(hints)
       end
-      hints[#hints + 1] = ("%%#WeldMuted#%s %%#WeldFaint#%s"):format(hint[1], hint[2])
+      hints[#hints + 1] = hint
       room = room - used
     end
   end
-  local function escape(text)
-    return (text:gsub("%%", "%%%%"))
+  for _, hint in ipairs(hints) do
+    spans[#spans + 1] = { #text, #text + #hint[1], "WeldMuted" }
+    text = text .. hint[1] .. " "
+    spans[#spans + 1] = { #text, #text + #hint[2], "WeldFaint" }
+    text = text .. hint[2] .. "   "
   end
-  local bar = ("  %%#WeldGitTitle#%s%%#WeldFaint#%s%%#WeldMuted#%s%%*%%=%s  "):format(
-    escape(title), escape(dir), escape(mark), table.concat(hints, "   ")
-  )
-  if vim.wo[win].winbar ~= bar then
-    vim.wo[win][0].winbar = bar
+  local buf = valid(self.foot) and api.nvim_win_get_buf(self.foot) or api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { "", text })
+  for _, span in ipairs(spans) do
+    api.nvim_buf_set_extmark(buf, ns_foot, 1, span[1], { end_col = span[2], hl_group = span[3] })
+  end
+  local config = {
+    relative = "win", win = win, anchor = "SW", row = api.nvim_win_get_height(win), col = 0,
+    width = api.nvim_win_get_width(win), height = 2, focusable = false, zindex = 20,
+  }
+  if valid(self.foot) then
+    api.nvim_win_set_config(self.foot, config)
+  else
+    vim.bo[buf].bufhidden = "wipe"
+    self.foot = api.nvim_open_win(buf, false, vim.tbl_extend("error", config, { style = "minimal", noautocmd = true }))
+    api.nvim_set_option_value("winhighlight", "NormalFloat:Normal", { win = self.foot })
+    api.nvim_set_option_value("winbar", "", { win = self.foot, scope = "local" })
   end
 end
 
@@ -193,7 +198,7 @@ function Page:preview(at_once)
       rooms.preview(row, function(doc)
         if page == self and self.asked == asked and api.nvim_buf_is_valid(self.pane.buf) then
           show.show(self.pane, doc)
-          self:title()
+          self:hints()
         end
       end, self)
     end)
@@ -209,7 +214,7 @@ end
 function Page:paint()
   if #self.rows > 0 then
     look.draw(self.sheet, self.rows)
-    self:title()
+    self:hints()
   end
 end
 
@@ -1098,15 +1103,17 @@ local function build(o)
   self.tab, self.pane.win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
   for name, value in pairs({
     number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", statuscolumn = "", colorcolumn = "", wrap = false,
-    list = false, spell = false, cursorline = false, foldenable = false, statusline = " ", fillchars = "eob: ,stl: ,stlnc: ,vert: ",
-    winhighlight = "WinBar:Normal,WinBarNC:Normal,StatusLine:Normal,StatusLineNC:Normal", winbar = " ",
+    list = true, spell = false, cursorline = false, foldenable = false, statusline = " ", fillchars = "eob: ,stl: ,stlnc: ,vert: ",
+    winhighlight = "WinBar:Normal,WinBarNC:Normal,StatusLine:Normal,StatusLineNC:Normal,"
+      .. "SnacksDiffAdd:WeldGitDiffAdd,SnacksDiffDelete:WeldGitDiffDelete",
+    winbar = " ", listchars = "extends:\u{203a},precedes:\u{2039},tab:  ",
   }) do
     api.nvim_set_option_value(name, value, { win = self.pane.win, scope = "local" })
   end
   self.sheet = look.sheet(list, "right", function()
     self:paint()
   end)
-  self.sheet.side = nil
+  self.sheet.side, self.sheet.page = nil, true
   self:layout()
   list_maps(list)
   diff_maps(pane_buf)
@@ -1139,7 +1146,7 @@ local function build(o)
   end)
   on({ "WinEnter", "BufEnter" }, {}, vim.schedule_wrap(function()
     if page == self and visible() then
-      self:title()
+      self:hints()
       if self.resolving then
         self:resolved()
       elseif self.stale then
@@ -1147,6 +1154,12 @@ local function build(o)
       end
     end
   end))
+  -- the bar of the hunk follows the cursor
+  on({ "CursorMoved", "WinEnter", "WinLeave" }, { buffer = pane_buf }, function()
+    if valid(self.pane.win) then
+      api.nvim__redraw({ win = self.pane.win, valid = false })
+    end
+  end)
   on({ "BufWritePost", "ShellCmdPost", "VimResume", "FocusGained" }, {}, M.refresh)
   on("VimResized", {}, vim.schedule_wrap(function()
     if page == self and valid(self.pane.win) then
@@ -1195,6 +1208,7 @@ function M.close(stay)
       pcall(api.nvim_win_close, win, true)
     end
   end
+  drop(self.foot)
   if self.alone and not stay then
     vim.cmd("confirm qall")
     return

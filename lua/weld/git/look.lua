@@ -49,6 +49,10 @@ local function highlights()
   set("Title", { fg = tones.text, bold = true })
   set("Open", { fg = tones.accent, bold = true })
   set("Cursor", { blend = 100, nocombine = true })
+  -- tints behind the lines of a diff, not blocks
+  for name, from in pairs({ DiffAdd = "WeldGitAdded", DiffDelete = "WeldGitDeleted" }) do
+    set(name, { bg = round.mix(tones.bg, api.nvim_get_hl(0, { name = from }).fg, 0.16) })
+  end
   set("None", {})
 end
 
@@ -372,6 +376,18 @@ function M.draw(sheet, rows)
   end
   local left, right = margins(sheet)
   local room, before, text = M.room(sheet), (" "):rep(left + PAD), {}
+  -- The panel of a page: its first row is the top end, under a blank window bar, and it goes down the whole window.
+  if sheet.page and win then
+    while rows[#rows] and rows[#rows].filler do
+      rows[#rows] = nil
+    end
+    if not (rows[1] and rows[1].rim) then
+      table.insert(rows, 1, { plain = true, rim = true })
+    end
+    for i = #rows + 1, api.nvim_win_get_height(win) - 2 do
+      rows[i] = { plain = true, filler = true }
+    end
+  end
   sheet.rows, sheet.spans = rows, {}
   for i, row in ipairs(rows) do
     local segs, from, to = M.layout(row, room)
@@ -400,6 +416,9 @@ function M.draw(sheet, rows)
     local top = (" "):rep(left)
     for _, chunk in ipairs(frame.top) do
       top = top .. "%#" .. chunk[2] .. "#" .. chunk[1]
+    end
+    if sheet.page then
+      sheet.top, top = vim.list_extend({ { (" "):rep(left) } }, frame.top), " "
     end
     if vim.wo[win].winbar ~= top then
       vim.wo[win][0].winbar = top
@@ -449,7 +468,7 @@ api.nvim_set_decoration_provider(ns, {
     if not painted or painted.win ~= win or #painted.spans == 0 then
       return false
     end
-    painted.cursor = api.nvim_win_get_cursor(win)[1] - 1
+    painted.cursor, painted.toprow = api.nvim_win_get_cursor(win)[1] - 1, top
     local focus = api.nvim_get_current_win()
     painted.calm = focus ~= win and api.nvim_win_get_config(focus).relative == ""
     painted.first, painted.last = painted.cursor, painted.cursor
@@ -475,6 +494,9 @@ api.nvim_set_decoration_provider(ns, {
     local function mark(col, opts)
       opts.ephemeral = true
       api.nvim_buf_set_extmark(buf, ns, row, col, opts)
+    end
+    if sheet.page and row == sheet.toprow then
+      return mark(0, { virt_text = sheet.top, virt_text_pos = "overlay" })
     end
     if row == sheet.rim then
       return mark(0, { virt_text = sheet.bottom, virt_text_pos = "overlay" })
