@@ -207,6 +207,10 @@ function M:measure()
   elseif not full and margin > 1 then
     at.list.col, at.list.width = self.field.col, self.field.width
   end
+  -- a list with room for blank rows between items (`list.lua`) has one above the first too
+  if not self.split and at.list.height >= 12 then
+    at.list.row, at.list.height = at.list.row - 1, at.list.height + 1
+  end
   return at
 end
 

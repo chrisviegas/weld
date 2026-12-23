@@ -8,6 +8,7 @@ local WIDTH = 36 -- of its text at least, so that most files get the same island
 local AIR = 9 -- between file and branch; what comes and goes takes from it and moves nothing else
 local BRANCH, TAB = 24, 20 -- longest names
 local PAGE, PILL = "%#WeldIslandPage#", "%#WeldIsland#"
+M.AIR_BAR = "%#WinBar# " -- the blank row between the island and the text
 
 local MODES = { -- by first letter; the names are those of the lualine themes
   v = "visual",
@@ -53,8 +54,9 @@ local function define()
     line = c.faint
   end
   api.nvim_set_hl(0, "WinSeparator", { fg = line }) -- a line, not a bar
-  -- They would shine through around the island and behind the line between stacked splits.
-  for _, name in ipairs({ "TabLineFill", "StatusLine", "StatusLineNC", "StatusLineTerm", "StatusLineTermNC" }) do
+  -- They would shine through around the island, under it and behind the line between stacked splits.
+  local bars = { "TabLineFill", "StatusLine", "StatusLineNC", "StatusLineTerm", "StatusLineTermNC", "WinBar", "WinBarNC" }
+  for _, name in ipairs(bars) do
     api.nvim_set_hl(0, name, {})
   end
 end
@@ -426,6 +428,24 @@ function M.render()
   return PAGE .. (" "):rep(free) .. others .. island .. PAGE .. tabs(number + 1, last, 1, room - width - before)
 end
 
+-- Air ---------------------------------------------------------------------------------------------
+
+--- A blank window bar on the windows of text under the island, and on what has to stay level with them. Someone
+--- else's window bar is left alone.
+local function air()
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_config(win).relative == "" then
+      local wo, buftype = vim.wo[win], vim.bo[api.nvim_win_get_buf(win)].buftype
+      local text = buftype == "" or buftype == "help" or wo.diff or wo.scrollbind
+      local wants = text and vim.o.showtabline > 0 and api.nvim_win_get_position(win)[1] == 1
+      local from, to = wants and "" or M.AIR_BAR, wants and M.AIR_BAR or ""
+      if wo.winbar == from then
+        pcall(api.nvim_set_option_value, "winbar", to, { win = win, scope = "local" }) -- no room in a tiny one
+      end
+    end
+  end
+end
+
 function M.setup()
   local group = api.nvim_create_augroup("WeldStatusline", { clear = true })
   local function on(events, callback)
@@ -441,6 +461,10 @@ function M.setup()
     redraw()
   end)
   on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet", "WinResized" }, redraw)
+  local breathe = vim.schedule_wrap(air)
+  on({ "WinNew", "WinEnter", "WinClosed", "WinResized", "VimResized", "TabEnter", "BufWinEnter", "TermOpen" }, breathe)
+  api.nvim_create_autocmd("OptionSet", { group = group, pattern = { "showtabline", "diff", "scrollbind" }, callback = breathe })
+  breathe()
   on({ "CursorMoved", "CursorMovedI" }, function()
     vim.o.tabline = vim.o.tabline -- with the next redraw instead of one of its own
   end)

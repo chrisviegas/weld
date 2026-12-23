@@ -610,6 +610,82 @@ check("dashboard", function()
   assert(lua("return vim.wo.number"), "window options leak from the dashboard")
 end)
 
+-- Padding ------------------------------------------------------------------------------------------
+
+-- A fresh Neovim: the checks above leave splits and tabs behind.
+vim.fn.jobstop(job)
+start("-c", clipboard, file)
+
+check("a blank row under the island, only on the windows of text at the top", function()
+  local function bars()
+    return lua([[
+      local ret = {}
+      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.api.nvim_win_get_config(win).relative == "" then
+          ret[#ret + 1] = vim.wo[win].winbar == require("weld.statusline").AIR_BAR
+        end
+      end
+      return ret]])
+  end
+  local function expect(what, want)
+    wait(what, function()
+      return vim.deep_equal(bars(), want)
+    end)
+  end
+  wait("statusline", function()
+    return lua("return package.loaded['weld.statusline'] ~= nil")
+  end)
+  expect("one file", { true })
+  input(":vsplit<CR>")
+  expect("side by side", { true, true })
+  input(":only<CR>:belowright split<CR>")
+  expect("a split below has none", { true, false })
+  input(":only<CR>:set showtabline=0<CR>")
+  expect("no island", { false })
+  input(":set showtabline=2<CR>")
+  expect("the island is back", { true })
+end)
+
+check("half of the blank rows around the chosen item goes to its pill", function()
+  lua([[
+    require("weld.round").tall = function(width)
+      return { top = { { "T", "Normal" } }, bottom = { { "B", "Normal" } }, left = { "L", "Normal" }, right = { "R", "Normal" } }
+    end
+    vim.fn.mkdir("three", "p")
+    for _, name in ipairs({ "a", "b", "c" }) do vim.fn.writefile({}, "three/" .. name) end
+    require("weld.picker").files({ cwd = "three", layout = { hidden = { "preview" } } })]])
+  local function halves()
+    return lua([[
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        local buf = vim.api.nvim_win_get_buf(win)
+        if vim.bo[buf].filetype == "weld_picker_results" then
+          local ns = vim.api.nvim_get_namespaces()["weld.picker.list.pill"]
+          local ret = { vim.wo[win].winbar:find("T", 1, true) and "T" or "-" }
+          for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+            local below = mark[4].virt_lines
+            if below then
+              ret[#ret + 1] = below[1][1][1] == "" and "-" or below[1][1][1]
+            end
+          end
+          return table.concat(ret)
+        end
+      end]])
+  end
+  local function expect(want)
+    wait(want, function()
+      return halves() == want
+    end)
+  end
+  expect("TB--") -- the first item: the window bar and the row below it
+  input("<C-n>")
+  expect("-TB-")
+  input("<C-n>")
+  expect("--TB")
+  input("<C-p>")
+  expect("-TB-")
+  input("<Esc><Esc>")
+end)
+
 -- Everything else loads after the start screen, or before a file that opens first.
 vim.fn.jobstop(job)
 start()

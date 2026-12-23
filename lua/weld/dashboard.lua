@@ -169,9 +169,21 @@ local function attach(buf, win, on_close)
       opts.id = id
       api.nvim_buf_set_extmark(buf, PILL, last[1] - 1, last[2] + col, opts)
     end
-    pill(1, 0, { virt_text = { { round.LEFT, "WeldPillEdgeLoose" } }, virt_text_pos = "overlay" })
+    -- With a blank row on each side the pill takes half of them.
+    local around = api.nvim_buf_get_lines(buf, last[1] - 2, last[1] + 1, false)
+    local tall = around[1] == "" and around[3] == "" and round.tall(WIDTH, "WeldPanelPick")
+    local left = tall and tall.left or { round.LEFT, "WeldPillEdgeLoose" }
+    local right = tall and tall.right or { round.RIGHT, "WeldPillEdgeLoose" }
+    pill(1, 0, { virt_text = { left }, virt_text_pos = "overlay" })
     pill(2, 1, { end_col = last[2] + WIDTH - 1, hl_group = "WeldPanelPick", priority = 1 })
-    pill(3, WIDTH - 1, { virt_text = { { round.RIGHT, "WeldPillEdgeLoose" } }, virt_text_pos = "overlay" })
+    pill(3, WIDTH - 1, { virt_text = { right }, virt_text_pos = "overlay" })
+    for id, half in pairs({ [4] = { -2, "top" }, [5] = { 0, "bottom" } }) do
+      api.nvim_buf_del_extmark(buf, PILL, id)
+      if tall then
+        local opts = { id = id, virt_text = tall[half[2]], virt_text_win_col = last[2] }
+        api.nvim_buf_set_extmark(buf, PILL, last[1] + half[1], 0, opts)
+      end
+    end
   end
 
   local function update()
@@ -186,6 +198,16 @@ local function attach(buf, win, on_close)
     buffer = buf,
     callback = function()
       if api.nvim_get_current_win() == win then
+        snap()
+      end
+    end,
+  })
+  -- other tones, or the terminal is known by now
+  api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "WeldRound",
+    callback = function()
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
         snap()
       end
     end,

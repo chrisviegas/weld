@@ -126,13 +126,14 @@ function M:row2idx(row)
   return row + self.top - 1
 end
 
--- `height` counts items: on a page with room there is a blank row between two of them.
+-- `height` counts items: on a page with room there is a blank row between two of them, and one above the first, which
+-- is the window bar.
 function M:measure()
   local rows, layout = api.nvim_win_get_height(self.win.win), self.picker.layout
-  self.airy = rows >= 12 and not layout.panel and not layout.split
+  self.airy = rows >= 13 and not layout.panel and not layout.split
   self.wo = nil -- a layout update resets them
   self.state.rows = rows
-  self.state.height = self.airy and math.ceil(rows / 2) or rows
+  self.state.height = self.airy and math.floor((rows - 1) / 2) or rows
   self.state.scroll = math.max(math.floor(self.state.height / 2), 1)
 end
 
@@ -426,9 +427,6 @@ function M:_render(item, row)
   text, extmarks, name = M.arrange(text:gsub("[\r\n]", " "), extmarks, self.width)
   self.names[row] = name
   api.nvim_buf_set_lines(self.win.buf, row - 1, row, false, { text })
-  if self.airy then
-    api.nvim_buf_set_extmark(self.win.buf, ns, row - 1, 0, { virt_lines = { { { "" } } } })
-  end
   for _, extmark in ipairs(extmarks) do
     local col = extmark.col
     extmark.col = nil
@@ -439,27 +437,44 @@ function M:_render(item, row)
   end
 end
 
--- The pill of the chosen row: the cursor line between two round ends.
+-- The pill of the chosen row: the cursor line between two round ends. With blank rows around it, it takes half of
+-- each: the one above the first item is the window bar.
 function M:update_cursorline()
   if not self.win:win_valid() then
     return
   end
   local focused, panel = self.picker:is_focused(), self.picker.layout.panel
   local tone = self.picker.layout:tone("list")
+  local color = focused and "WeldPill" or panel and "Visual" or "WeldPanel"
+  local buf, row = self.win.buf, self:idx2row(self.cursor) - 1
+  local chosen = self:count() > 0 and row >= 0 and row < api.nvim_buf_line_count(buf)
+  local tall = self.airy and chosen and R.tall(self.width, color)
+  local bar = self.airy and " " or ""
+  if tall and row == 0 then
+    bar = ""
+    for _, chunk in ipairs(tall.top) do
+      bar = bar .. "%#" .. chunk[2] .. "#" .. chunk[1]
+    end
+  end
   local wo = {
     cursorline = self:count() > 0,
-    winhighlight = ("NormalFloat:%s,CursorLine:%s"):format(tone, focused and "WeldPill" or panel and "Visual" or "WeldPanel"),
+    winbar = bar,
+    winhighlight = ("NormalFloat:%s,CursorLine:%s,WinBar:Normal,WinBarNC:Normal"):format(tone, color),
   }
   if not vim.deep_equal(wo, self.wo) then
     self.wo = wo
     U.wo(self.win.win, wo)
   end
-  local buf, row = self.win.buf, self:idx2row(self.cursor) - 1
   api.nvim_buf_clear_namespace(buf, ns_pill, 0, -1)
-  if wo.cursorline and row >= 0 and row < api.nvim_buf_line_count(buf) then
+  for i = 0, (self.airy and #self.visible or 0) - 1 do
+    local below = tall and (i == row and tall.bottom or i == row - 1 and tall.top) or { { "" } }
+    api.nvim_buf_set_extmark(buf, ns_pill, i, 0, { virt_lines = { below }, strict = false })
+  end
+  if wo.cursorline and chosen then
     local edge = not focused and "WeldPanelEdge" or tone == "WeldPanel" and "WeldPillEdge" or "WeldPillEdgeLoose"
-    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.LEFT, edge } }, virt_text_pos = "overlay" })
-    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.RIGHT, edge } }, virt_text_win_col = self.width - 1 })
+    local left, right = tall and tall.left or { R.LEFT, edge }, tall and tall.right or { R.RIGHT, edge }
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { left }, virt_text_pos = "overlay" })
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { right }, virt_text_win_col = self.width - 1 })
     api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { end_col = self.names[row + 1] or 0, hl_group = "SnacksPickerBold", strict = false })
   end
 end

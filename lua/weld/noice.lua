@@ -321,6 +321,9 @@ local function mini_draw()
   local lines = {}
   for i = #mini, 1, -1 do
     local item = mini[i]
+    if #lines > 0 then
+      lines[#lines + 1] = {} -- air between two notices
+    end
     vim.list_extend(lines, item.progress and { progress_line(item.progress) } or item.message.lines)
   end
   if #lines == 0 then
@@ -328,16 +331,18 @@ local function mini_draw()
   end
   local width = width_of(lines) + 4
   for i, line in ipairs(lines) do -- each one a pill
-    local pad = (" "):rep(width - 4 - fn.strdisplaywidth(line_text(line)))
-    local pill = { { pad }, { round.LEFT, "WeldPanelEdge" }, { " ", "WeldPanel" } }
-    for _, chunk in ipairs(line) do
-      pill[#pill + 1] = { chunk[1], { "WeldPanel", chunk[2] } }
+    if #line > 0 then
+      local pad = (" "):rep(width - 4 - fn.strdisplaywidth(line_text(line)))
+      local pill = { { pad }, { round.LEFT, "WeldPanelEdge" }, { " ", "WeldPanel" } }
+      for _, chunk in ipairs(line) do
+        pill[#pill + 1] = { chunk[1], { "WeldPanel", chunk[2] } }
+      end
+      lines[i] = vim.list_extend(pill, { { " ", "WeldPanel" }, { round.RIGHT, "WeldPanelEdge" } })
     end
-    lines[i] = vim.list_extend(pill, { { " ", "WeldPanel" }, { round.RIGHT, "WeldPanelEdge" } })
   end
   local right = round.right()
   width = math.min(width, right)
-  local height = math.min(#lines, 10)
+  local height = math.min(#lines, 11)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
   show("mini", lines, {
     relative = "editor",
@@ -352,7 +357,8 @@ local function mini_draw()
   }, {
     wo = {
       eventignorewin = "all",
-      winhighlight = "Normal:Normal,IncSearch:,CurSearch:,Search:",
+      winblend = 1, -- so the code shows through everything that is not a pill
+      winhighlight = "Normal:WeldClear,IncSearch:,CurSearch:,Search:",
     },
   })
 end

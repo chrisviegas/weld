@@ -97,8 +97,9 @@ end
 function M.apply()
   local c = M.colors()
   for name, spec in pairs({
-    WeldPanel = { fg = c.text, bg = c.panel },
-    WeldPanelEdge = { fg = c.panel }, -- the ends of a pill of the panel's tone
+    WeldPanel = { fg = c.text, bg = c.panel, blend = 0 },
+    WeldPanelEdge = { fg = c.panel, blend = 0 }, -- the ends of a pill of the panel's tone
+    WeldClear = { bg = c.bg, blend = 100 }, -- what is behind a float with 'winblend' shows through
     WeldPill = { bg = c.pill },
     WeldPillEdge = { fg = c.pill, bg = c.panel }, -- on a panel
     WeldPillEdgeLoose = { fg = c.pill }, -- on the page
@@ -137,19 +138,21 @@ local function forget()
   images = {}
 end
 
---- RGBA pixels of the part of a rounded box that starts at a corner ("tl", "br"...) or a side ("l", "r").
-local function pixels(part, color, width, height, radius)
+--- RGBA pixels of the part of a rounded box that starts at a corner ("tl", "br"...) or a side ("l", "r"), "f"
+--- being straight. `inset` pixels stay transparent above and below the box.
+local function pixels(part, color, width, height, radius, inset)
   local r, g, b = channels(color)
-  local out = {}
+  local out, box = {}, height - 2 * inset
   for y = 0, height - 1 do
     for x = 0, width - 1 do
       local inside = 0
       for i = 0, SAMPLES * SAMPLES - 1 do
         local dx = x + (i % SAMPLES + 0.5) / SAMPLES
-        local dy = y + (math.floor(i / SAMPLES) + 0.5) / SAMPLES
-        dx = part:find("r") and width - dx or dx
-        dy = part:find("b") and height - dy or #part == 1 and math.min(dy, height - dy) or dy
-        if dx >= radius or dy >= radius or (radius - dx) ^ 2 + (radius - dy) ^ 2 <= radius * radius then
+        local dy = y + (math.floor(i / SAMPLES) + 0.5) / SAMPLES - inset
+        local within = dy >= 0 and dy <= box
+        dx = part == "f" and radius or part:find("r") and width - dx or dx
+        dy = part:find("b") and box - dy or #part == 1 and math.min(dy, box - dy) or dy
+        if within and (dx >= radius or dy >= radius or (radius - dx) ^ 2 + (radius - dy) ^ 2 <= radius * radius) then
           inside = inside + 1
         end
       end
@@ -161,19 +164,19 @@ end
 
 --- Cells of a corner or side: a list of rows, each a list of { text, group } chunks one cell wide.
 ---@return table[]? nil when the terminal has no graphics
-local function piece(part, cols, rows, radius)
+local function piece(part, cols, rows, radius, inset, color)
   if not terminal then
     return
   end
-  local key = ("%s:%d:%d:%g"):format(part, cols, rows, radius)
+  inset, color = inset or 0, color or api.nvim_get_hl(0, { name = "WeldPanel" }).bg
+  local key = ("%s:%d:%d:%g:%g:%d"):format(part, cols, rows, radius, inset, color)
   if images[key] then
     return images[key].cells
   end
   count = count % 0xff + 1
   local id = (uv.os_getpid() % 0xffff + 1) * 0x100 + count -- also the color of its cells
   local width, height = cols * terminal.width, rows * terminal.height
-  local color = api.nvim_get_hl(0, { name = "WeldPanel" }).bg
-  local data = vim.base64.encode(pixels(part, color, width, height, radius * terminal.height))
+  local data = vim.base64.encode(pixels(part, color, width, height, radius * terminal.height, inset * terminal.height))
   for from = 1, #data, 4096 do
     local head = from == 1
         and ("a=T,U=1,q=2,f=32,s=%d,v=%d,i=%d,c=%d,r=%d,"):format(width, height, id, cols, rows)
@@ -196,6 +199,26 @@ end
 --- Whether panels are filled; otherwise they are outlined and `WeldPanel` should not be painted.
 function M.filled()
   return terminal ~= nil
+end
+
+--- The pill of a chosen row with a blank one above and below: half a row of `group`'s color over each of them, `width`
+--- cells wide. `top` and `bottom` go on the blank rows, `left` and `right` are the ends on the row itself.
+---@return {top:table[], bottom:table[], left:table, right:table}? nil when the terminal has no graphics
+function M.tall(width, group)
+  if not terminal or width < 6 then
+    return
+  end
+  local color = api.nvim_get_hl(0, { name = group, link = false }).bg
+  local function part(name, cols)
+    return piece(name, cols, 3, 1, 0.5, color)
+  end
+  local left, right, fill = part("l", 3), part("r", 3), part("f", 1)
+  local function half(row)
+    local chunks = vim.list_extend({}, left[row])
+    chunks[#chunks + 1] = { fill[row][1][1]:rep(width - 6), fill[row][1][2] }
+    return vim.list_extend(chunks, right[row])
+  end
+  return { top = half(1), bottom = half(3), left = left[2][1], right = right[2][3] }
 end
 
 --- First and last row of a panel `width` cells wide, as chunks, and the chunk of its sides on the rows in between.

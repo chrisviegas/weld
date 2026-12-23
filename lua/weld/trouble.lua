@@ -799,7 +799,7 @@ local function open_float(buf, opts, parent)
     win = parent.win,
     width = width,
     height = height,
-    row = place(position[1], parent.height, height),
+    row = place(position[1], parent.height, height) + (parent.top or 0),
     col = place(position[2], parent.width, width),
     zindex = opts.zindex,
   }, border))
@@ -814,11 +814,8 @@ local function set_wo(win, options)
 end
 
 local function win_parent(win)
-  return {
-    win = win,
-    width = api.nvim_win_get_width(win),
-    height = api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0),
-  }
+  local top = vim.wo[win].winbar ~= "" and 1 or 0 -- a float over the window starts below its bar
+  return { win = win, top = top, width = api.nvim_win_get_width(win), height = api.nvim_win_get_height(win) - top }
 end
 
 local SPLITS = {
