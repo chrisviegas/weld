@@ -3,7 +3,7 @@
 -- detaches again, so Neovim's own command line is always one error away, never lost.
 local M = {}
 
-local round = require("weld.round")
+local round, island = require("weld.round"), require("weld.statusline")
 local api, fn, levels = vim.api, vim.fn, vim.log.levels
 local NS = api.nvim_create_namespace("weld_noice")
 
@@ -120,6 +120,7 @@ local function hide(name)
     return
   end
   views[name] = nil
+  island.leave(name)
   local function close()
     local ok = pcall(function()
       if view.win and api.nvim_win_is_valid(view.win) then
@@ -200,6 +201,13 @@ local function close_with_q(name, buf)
   end, { buffer = buf, nowait = true, desc = "Close" })
 end
 
+--- Window bar of a list: its name and how to leave it.
+local function header(title)
+  return ("  %%#WeldAccent#\u{25cf} %%#Bold#%s%%=%%#WeldMuted#q %%#WeldFaint#close  "):format(title)
+end
+
+local TITLES = { output = "Output", messages = "Messages", history = "Message history" }
+
 local function show_split(name, lines, enter)
   local old = not enter and view_win(name) and views[name].lines
   if old then -- another long message while the split is open goes below the first
@@ -208,27 +216,52 @@ local function show_split(name, lines, enter)
   local view = show(name, lines, {
     split = "below",
     win = -1,
-    height = math.max(1, math.floor(vim.o.lines * 0.2)),
+    height = math.max(1, math.floor(vim.o.lines * 0.2)) + 1,
   }, {
     enter = enter,
-    wo = { wrap = true, list = false, spell = false, winhighlight = "Normal:NoiceSplit,FloatBorder:NoiceSplitBorder" },
+    wo = {
+      wrap = true,
+      list = false,
+      spell = false,
+      number = false,
+      relativenumber = false,
+      signcolumn = "no",
+      statuscolumn = "    ",
+      winbar = header(TITLES[name]),
+      winhighlight = "WinBar:Normal,WinBarNC:Normal",
+    },
   })
   close_with_q(name, view.buf)
   api.nvim_win_set_cursor(view.win, { 1, 0 })
 end
 
+local function panel_highlight(tone)
+  return ("Normal:%s,FloatBorder:WeldOutline,WinBar:%s,WinBarNC:%s"):format(tone, tone, tone)
+end
+
 local function show_popup(lines)
-  local width, height = math.min(120, vim.o.columns - 2), math.min(20, vim.o.lines - 3)
   hide("popup")
-  local view = show("popup", lines, {
-    relative = "editor",
-    style = "minimal",
-    border = "rounded",
-    width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height - 2) / 2),
-    col = math.floor((vim.o.columns - width - 2) / 2),
-  }, { enter = true, wo = { winhighlight = "Normal:NoicePopup,FloatBorder:NoicePopupBorder" } })
+  local width = math.min(math.max(width_of(lines), 40), 112, vim.o.columns - 10)
+  local height = 2 -- the header and a blank row
+  for _, line in ipairs(lines) do
+    height = height + math.max(1, math.ceil(width_of({ line }) / width))
+  end
+  height = math.min(height, 22, vim.o.lines - 3)
+  local config, tone = island.panel(width + 6, height, math.floor((vim.o.lines - height - 2) / 2))
+  local view = show("popup", lines, config, {
+    enter = true,
+    wo = {
+      wrap = true,
+      statuscolumn = "    ",
+      winbar = header("Messages"),
+      winhighlight = panel_highlight(tone),
+    },
+  })
+  -- the blank row under the header
+  api.nvim_buf_set_extmark(view.buf, NS, 0, 0, { virt_lines = { {} }, virt_lines_above = true })
+  api.nvim_win_call(view.win, function()
+    fn.winrestview({ topline = 1, topfill = 1 })
+  end)
   close_with_q("popup", view.buf)
   api.nvim_create_autocmd("BufLeave", {
     buffer = view.buf,
@@ -316,7 +349,7 @@ local function mini_draw()
   }, {
     wo = {
       eventignorewin = "all",
-      winhighlight = "Normal:NoiceMini,IncSearch:,CurSearch:,Search:",
+      winhighlight = "Normal:Normal,IncSearch:,CurSearch:,Search:",
     },
   })
 end
@@ -353,33 +386,29 @@ end
 -- Command line ------------------------------------------------------------------------------------
 
 ---@class weld.CmdlineFormat
----@field name string
----@field patterns? string[]
----@field icon string
+---@field name string shown at the right
+---@field patterns string[]
 ---@field lang? string
 ---@field search? boolean at the bottom of the screen
+---@field rename? boolean at the cursor
 local FORMATS = {
-  { name = "Cmdline", patterns = { "^:" }, icon = "\u{f054}", lang = "vim" },
-  { name = "Search", patterns = { "^/" }, icon = "\u{f002} \u{f103}", lang = "regex", search = true },
-  { name = "Search", patterns = { "^%?" }, icon = "\u{f002} \u{f102}", lang = "regex", search = true },
-  { name = "Filter", patterns = { "^:%s*!" }, icon = "$", lang = "bash" },
-  { name = "Lua", patterns = { "^:%s*lua%s+", "^:%s*lua%s*=%s*", "^:%s*=%s*" }, icon = "\u{e620}", lang = "lua" },
-  { name = "Help", patterns = { "^:%s*he?l?p?%s+" }, icon = "\u{f128}" },
-  { name = "Calculator", patterns = { "^=" }, icon = "\u{f1ec}" },
-  { name = "IncRename", patterns = { "^:%s*IncRename%s+" }, icon = "\u{f044} " },
+  { name = "Command", patterns = { "^:" }, lang = "vim" },
+  { name = "Search", patterns = { "^/" }, lang = "regex", search = true },
+  { name = "Search back", patterns = { "^%?" }, lang = "regex", search = true },
+  { name = "Shell", patterns = { "^:%s*!" }, lang = "bash" },
+  { name = "Lua", patterns = { "^:%s*lua%s+", "^:%s*lua%s*=%s*", "^:%s*=%s*" }, lang = "lua" },
+  { name = "Help", patterns = { "^:%s*he?l?p?%s+" } },
+  { name = "Calculator", patterns = { "^=" } },
+  { name = "Rename", patterns = { "^:%s*IncRename%s+" }, rename = true },
 }
-local INPUT = { name = "Input", icon = "\u{f097b} " }
 
 local cmdlines = {} ---@type table<integer, {text: string, pos: integer, firstc: string, prompt: string}>
 local last_cmdline ---@type table? the one that produced the messages arriving now
 local position ---@type integer[]?
 local confirm ---@type weld.Message? a question whose choices arrive as a command line
 
---- The most specific format, and how many bytes of the text its icon stands for.
+--- The most specific format, and how many bytes of the text its name stands for.
 local function format_of(cmdline)
-  if cmdline.prompt ~= "" then
-    return INPUT, 0
-  end
   local best, offset = nil, 0
   for _, format in ipairs(FORMATS) do
     for _, pattern in ipairs(format.patterns) do
@@ -412,88 +441,61 @@ local function syntax(lang, text)
   return marks
 end
 
---- Icon, prompt and text as shown; also returns the byte column where the text starts.
-local function cmdline_lines(cmdline)
-  local format, hidden = format_of(cmdline)
-  local lines, title = { {} }, format and format.name or ""
-  local titled = #cmdline.prompt <= 60 and not cmdline.prompt:find("\n")
-  if format and (format ~= INPUT or titled) then
-    lines[1] = { { format.icon, "NoiceCmdlineIcon" .. format.name }, { " " } }
-  end
-  if cmdline.prompt ~= "" then
-    if titled then
-      title = cmdline.prompt:gsub("%s*:%s*$", "")
-    else
-      to_lines({ { 0, cmdline.prompt, api.nvim_get_hl_id_by_name("NoiceCmdlinePrompt") } }, lines)
-    end
-  elseif not format then
-    table.insert(lines[1], { cmdline.firstc })
-  end
-  local start = #line_text(lines[#lines])
-  vim.list_extend(lines[#lines], { { cmdline.text:sub(hidden + 1) }, { " " } }) -- a cell for the cursor
-  return lines, start, hidden, format, title
-end
-
 local function cmdline_draw()
   local cmdline = cmdlines[math.max(0, unpack(vim.tbl_keys(cmdlines)))]
   if not cmdline then
     cursor, position, vim.g.ui_cmdline_pos = nil, nil, nil
     return hide("cmdline")
   end
-  local lines, start, hidden, format, title = cmdline_lines(cmdline)
-  local bottom = format and format.search or false
-  local text = cmdline.text:sub(hidden + 1)
-  local config
-  if bottom then
-    config = {
-      row = vim.o.lines - 1,
-      col = 0,
-      width = vim.o.columns,
-      height = 1,
-      border = "none",
-    }
+  local format, hidden
+  local lines, name = { { { " \u{25cf} ", "WeldAccent" } } }, ""
+  if cmdline.prompt ~= "" then
+    hidden = 0
+    local prompt = cmdline.prompt
+    if #prompt <= 60 and not prompt:find("\n") then
+      prompt = prompt:gsub("%s*:%s*$", "") .. "  "
+    end
+    to_lines({ { 0, prompt, api.nvim_get_hl_id_by_name("WeldMuted") } }, lines)
+    for i = 2, #lines do
+      table.insert(lines[i], 1, { "   " })
+    end
   else
-    for _, line in ipairs(lines) do
-      table.insert(line, 1, { " " })
-    end
-    start = start + 1
-    local name = format and format.name or ""
-    local rename = name == "IncRename"
-    local width = math.min(math.max(rename and 20 or 60, width_of(lines) - 1) + 2, vim.o.columns - 2)
-    title = title ~= "" and " " .. title .. " " or ""
-    config = {
-      row = 2,
-      col = math.floor((vim.o.columns - width - 2) / 2),
-      width = width,
-      height = math.min(#lines, vim.o.lines - 4),
-      border = "rounded",
-      title = title ~= "" and { { title, "NoiceCmdlinePopupTitle" .. name } } or nil,
-      title_pos = title ~= "" and "center" or nil,
-    }
-    if rename then
-      config.relative, config.row, config.col = "cursor", -3, -2
-    end
+    format, hidden = format_of(cmdline)
+    name = format and format.name or cmdline.firstc
   end
-  config = vim.tbl_extend("keep", config, {
-    relative = "editor",
-    style = "minimal",
-    focusable = false,
-    zindex = 200,
-    _cmdline_offset = fn.strdisplaywidth(line_text(lines[#lines]):sub(1, start)) - hidden,
-  })
-  if views.cmdline and views.cmdline.bottom ~= bottom then
-    hide("cmdline")
+  local start = #line_text(lines[#lines])
+  local text = cmdline.text:sub(hidden + 1)
+  vim.list_extend(lines[#lines], { { text }, { " " } }) -- a cell for the cursor
+
+  local rename = format and format.rename
+  local width = math.max(rename and 24 or 56, width_of(lines) + 3 + #name)
+  local config, tone = nil, "WeldPanel"
+  if #lines > 1 then
+    config, tone = island.cover("cmdline", width + 2, math.min(#lines, vim.o.lines - 4))
+  elseif rename then
+    island.leave("cmdline")
+    config = vim.tbl_extend("force", island.pill(nil, 0), { relative = "cursor", row = -1, col = -4, width = width })
+  elseif format and format.search then
+    island.leave("cmdline")
+    config = vim.tbl_extend("force", island.pill(nil, width), { row = vim.o.lines - 1 })
+  else
+    config = island.pill("cmdline", width)
   end
+  config.focusable, config.zindex = false, 200
+  config._cmdline_offset = fn.strdisplaywidth(line_text(lines[#lines]):sub(1, start)) - hidden
+  local edge = #lines > 1 and "WeldOutline" or "WeldPanelEdge"
   local view = show("cmdline", lines, config, { wo = { eventignorewin = "all" } })
-  local winhighlight = bottom and "Normal:NoiceCmdline,IncSearch:,CurSearch:,Search:"
-    or ("Normal:NoiceCmdlinePopup,FloatBorder:NoiceCmdlinePopupBorder%s,IncSearch:,CurSearch:,Search:"):format(
-      format and format.name or ""
-    )
-  if view.winhighlight ~= winhighlight then
-    view.winhighlight = winhighlight
-    api.nvim_set_option_value("winhighlight", winhighlight, { scope = "local", win = view.win })
+  api.nvim_set_option_value(
+    "winhighlight",
+    ("Normal:%s,FloatBorder:%s,IncSearch:,CurSearch:,Search:"):format(tone, edge),
+    { scope = "local", win = view.win }
+  )
+  if name ~= "" and width_of(lines) + 2 + #name < config.width then
+    api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, 0, {
+      virt_text = { { name .. " ", "WeldMuted" } },
+      virt_text_pos = "right_align",
+    })
   end
-  view.bottom = bottom
   if format and format.lang then
     for _, mark in ipairs(syntax(format.lang, text)) do
       api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, start + mark[1], {
@@ -506,11 +508,30 @@ local function cmdline_draw()
   end
   local screen = fn.screenpos(view.win, #lines, start + 1)
   if screen.row > 0 then
-    position = { screen.row, screen.col - 2 - hidden }
+    position = { screen.row, screen.col - 2 - hidden, #lines > 1 and 1 or 0 }
     vim.g.ui_cmdline_pos = position
   end
   cursor = { win = view.win, row = #lines, col = start + math.max(0, cmdline.pos - hidden) }
   show_cursor()
+end
+
+--- "[Y]es", "(N)o": the key in the accent colour, the default one a pill.
+local function button(choice, edge)
+  local before, open, key, after = choice:match("^(.-)([%[%(])(.-)[%]%)](.*)$")
+  if not key then
+    return { { " " .. choice .. " " } }
+  end
+  local default = open == "["
+  local function group(name)
+    return default and { "WeldPill", name } or name
+  end
+  return {
+    { default and round.LEFT or " ", default and edge or nil },
+    { before, group("Bold") },
+    { key, { default and "WeldPill" or "Bold", "WeldAccent", "Bold" } },
+    { after, group("Bold") },
+    { default and round.RIGHT or " ", default and edge or nil },
+  }
 end
 
 local function confirm_draw(prompt)
@@ -522,57 +543,48 @@ local function confirm_draw(prompt)
   local choices = confirm.kind == "confirm" and line_text(lines[#lines]):match("(.*):")
   if choices then
     lines[#lines] = nil
-    if #trim_empty(lines) > 0 then
+  end
+  local texts = #trim_empty(lines)
+  for i, line in ipairs(lines) do
+    table.insert(line, 1, i == 1 and { "  \u{25cf} ", "WeldAccent" } or { "    " })
+  end
+  if choices then
+    if texts > 0 then
       lines[#lines + 1] = {}
     end
-    local buttons = {}
+    local buttons = { { "   " } }
     for _, choice in ipairs(vim.split(choices, ", ", { plain = true })) do
-      local hl = choice:find("[", 1, true) and "NoiceFormatConfirmDefault" or "NoiceFormatConfirm"
-      vim.list_extend(buttons, { { " " .. choice .. " ", hl }, { " " } })
+      vim.list_extend(buttons, button(choice, round.filled() and "WeldPillEdge" or "WeldPillEdgeLoose"))
+      buttons[#buttons + 1] = { " " }
     end
-    buttons[#buttons] = nil
-    local pad = math.floor((width_of(lines) - width_of({ buttons })) / 2)
-    lines[#lines + 1] = vim.list_extend({ { (" "):rep(math.max(0, pad)) } }, buttons)
+    lines[#lines + 1] = buttons
   end
-  for _, line in ipairs(lines) do
-    table.insert(line, 1, { " " })
-  end
-  local width = math.min(width_of(lines) + 1, vim.o.columns - 2)
+  local width = math.min(math.max(width_of(lines) + 2, 36), round.right() - 2)
   local height = 0
   for _, line in ipairs(lines) do
-    height = height + math.max(1, math.ceil(width_of({ line }) / width))
+    height = height + math.max(1, math.ceil((width_of({ line }) - 4) / math.max(width - 4, 1)))
   end
-  local view = show(
-    "confirm",
-    lines,
-    {
-      relative = "editor",
-      style = "minimal",
-      border = "rounded",
-      title = " Confirm ",
-      title_pos = "center",
-      focusable = false,
-      zindex = 210,
-      row = 2,
-      col = math.floor((vim.o.columns - width - 2) / 2),
-      width = width,
-      height = math.min(height, vim.o.lines - 4),
+  local config, tone = island.cover("confirm", width, math.min(height, vim.o.lines - 4))
+  config.focusable, config.zindex = false, 210
+  local view = show("confirm", lines, config, {
+    wo = {
+      eventignorewin = "all",
+      wrap = true,
+      linebreak = false,
+      breakindent = true,
+      winhighlight = panel_highlight(tone),
     },
-    {
-      wo = {
-        eventignorewin = "all",
-        wrap = true,
-        linebreak = false,
-        winhighlight = "Normal:NoiceConfirm,FloatBorder:NoiceConfirmBorder",
-      },
-    }
-  )
+  })
+  if texts > 0 then
+    api.nvim_buf_set_extmark(view.buf, NS, 0, 0, { end_col = #line_text(lines[1]), hl_group = "Bold" })
+  end
   cursor = { win = view.win, row = #lines, col = #line_text(lines[#lines]) - 1 }
   show_cursor()
 end
 
 --- Screen {row, col} of the command line's text for a completion menu, with the meaning of blink's
---- `vim.g.ui_cmdline_pos`: 1-based row, and the 0-based column left of the first character.
+--- `vim.g.ui_cmdline_pos`: 1-based row, and the 0-based column left of the first character. Third, the rows of the
+--- panel below that one.
 ---@return integer[]?
 function M.cmdline_pos()
   return position
@@ -597,7 +609,7 @@ local function show_count(message)
   count_mark = {
     buf = buf,
     id = api.nvim_buf_set_extmark(buf, NS, cursor[1] - 1, 0, {
-      virt_text = { { vim.trim(text_of(message.lines)), "NoiceVirtualText" } },
+      virt_text = { { vim.trim(text_of(message.lines)), "WeldMuted" } },
       virt_text_pos = "eol",
       hl_mode = "combine",
     }),
@@ -616,32 +628,33 @@ end
 -- Message history ---------------------------------------------------------------------------------
 
 local BADGES = {
-  [levels.TRACE] = { "Trace", "NoiceFormatLevelTrace" },
-  [levels.DEBUG] = { "Debug", "NoiceFormatLevelDebug" },
-  [levels.INFO] = { "\u{f449} Info", "NoiceFormatLevelInfo" },
-  [levels.WARN] = { "\u{ea6c} Warn", "NoiceFormatLevelWarn" },
-  [levels.ERROR] = { "\u{ea87} Error", "NoiceFormatLevelError" },
+  [levels.TRACE] = { "Trace", "WeldFaint" },
+  [levels.DEBUG] = { "Debug", "WeldFaint" },
+  [levels.INFO] = { "\u{f449} Info", "WeldAccent" },
+  [levels.WARN] = { "\u{ea6c} Warn", "DiagnosticWarn" },
+  [levels.ERROR] = { "\u{ea87} Error", "DiagnosticError" },
 }
 
 local function badge(message)
   local level = BADGES[message.level]
-  return level and { { " " .. level[1] .. " ", level[2] }, { " " } } or {}
+  return level and { { level[1], level[2] }, { "  " } } or {}
 end
 
 --- Level, time, origin and command in front of the message.
 local function details(message)
   local head = badge(message)
   vim.list_extend(head, {
-    { os.date("%X", message.time), "NoiceFormatDate" },
-    { " " },
-    { message.event .. (message.kind ~= "" and "." .. message.kind or ""), "NoiceFormatEvent" },
-    { " " },
+    { os.date("%X", message.time), "WeldMuted" },
+    { "  " },
+    { message.event .. (message.kind ~= "" and "." .. message.kind or ""), "WeldFaint" },
+    { "  " },
   })
   if message.title then
-    vim.list_extend(head, { { message.title, "NoiceFormatTitle" }, { " " } })
+    vim.list_extend(head, { { message.title, "Bold" }, { "  " } })
   end
   if message.cmdline then
-    vim.list_extend(head, cmdline_lines(message.cmdline)[1])
+    local cmdline = message.cmdline
+    vim.list_extend(head, { { cmdline.prompt .. cmdline.firstc .. cmdline.text, "WeldMuted" }, { "  " } })
   end
   local lines = vim.list_slice(message.lines)
   lines[1] = vim.list_extend(head, lines[1] or {})
@@ -1161,54 +1174,7 @@ end
 
 -- Setup -------------------------------------------------------------------------------------------
 
-local function set_highlights()
-  for name, link in pairs({
-    Cmdline = "MsgArea",
-    CmdlineIcon = "DiagnosticSignInfo",
-    CmdlineIconSearch = "DiagnosticSignWarn",
-    CmdlinePrompt = "Title",
-    CmdlinePopup = "Normal",
-    CmdlinePopupBorder = "DiagnosticSignInfo",
-    CmdlinePopupTitle = "DiagnosticSignInfo",
-    CmdlinePopupBorderSearch = "DiagnosticSignWarn",
-    Confirm = "Normal",
-    ConfirmBorder = "DiagnosticSignInfo",
-    Mini = "MsgArea",
-    Popup = "NormalFloat",
-    PopupBorder = "FloatBorder",
-    Split = "NormalFloat",
-    SplitBorder = "FloatBorder",
-    VirtualText = "DiagnosticVirtualTextInfo",
-    FormatProgressTodo = "CursorLine",
-    FormatEvent = "NonText",
-    FormatDate = "Special",
-    FormatConfirm = "CursorLine",
-    FormatConfirmDefault = "Visual",
-    FormatTitle = "Title",
-    FormatLevelDebug = "NonText",
-    FormatLevelTrace = "NonText",
-    FormatLevelInfo = "DiagnosticVirtualTextInfo",
-    FormatLevelWarn = "DiagnosticVirtualTextWarn",
-    FormatLevelError = "DiagnosticVirtualTextError",
-    LspProgressSpinner = "Constant",
-    LspProgressTitle = "NonText",
-    LspProgressClient = "Title",
-  }) do
-    api.nvim_set_hl(0, "Noice" .. name, { link = link, default = true })
-  end
-  -- a copy: views remap Search itself to nothing
-  local search = api.nvim_get_hl(0, { name = "Search", link = false })
-  search.default = true
-  api.nvim_set_hl(0, "NoiceFormatProgressDone", search)
-  for _, format in ipairs(vim.list_extend({ INPUT }, FORMATS)) do
-    api.nvim_set_hl(0, "NoiceCmdlineIcon" .. format.name, { link = "NoiceCmdlineIcon", default = true })
-    api.nvim_set_hl(0, "NoiceCmdlinePopupBorder" .. format.name, { link = "NoiceCmdlinePopupBorder", default = true })
-    api.nvim_set_hl(0, "NoiceCmdlinePopupTitle" .. format.name, { link = "NoiceCmdlinePopupBorder" .. format.name, default = true })
-  end
-end
-
 function M.setup()
-  set_highlights()
   vim.lsp.handlers["window/showMessage"] = on_lsp_message
   vim.notify = M.notify
 
@@ -1216,7 +1182,18 @@ function M.setup()
   local function autocmd(event, callback)
     api.nvim_create_autocmd(event, { group = group, callback = callback })
   end
-  autocmd("ColorScheme", set_highlights)
+  api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "WeldRound",
+    callback = function() -- other images for the corners
+      local win = view_win("popup")
+      if win then
+        local border, tone = round.border(api.nvim_win_get_width(win))
+        api.nvim_win_set_config(win, border)
+        api.nvim_set_option_value("winhighlight", panel_highlight(tone), { scope = "local", win = win })
+      end
+    end,
+  })
   autocmd("LspProgress", on_progress)
   autocmd("UIEnter", function() -- never without a UI; startup prompts stay native
     if textlocked() then

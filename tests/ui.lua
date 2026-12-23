@@ -251,16 +251,25 @@ local function gone(ft)
   end)
 end
 
-check("the command line is a popup, search stays at the bottom", function()
+check("the command line takes the place of the island, search stays at the bottom", function()
   input(":lua vim.g.answer = 42")
   wait("popup", function()
     return floats("weld_noice"):find("vim.g.answer = 42", 1, true) ~= nil
   end)
   local pos = lua("return require('weld.noice').cmdline_pos()")
-  assert(pos[1] > 1 and pos[1] < 10 and pos[2] > 10, vim.inspect(pos))
+  assert(pos[1] == 1 and pos[2] > 10 and pos[3] == 0, vim.inspect(pos))
+  local function away()
+    return not lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str"):find(
+      "a.txt",
+      1,
+      true
+    )
+  end
+  assert(away(), "the island shows beside the command line")
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.g.answer") == 42)
+  assert(not away(), "the island did not come back")
 
   input("/gamma")
   wait("search line", function()
@@ -381,7 +390,9 @@ check("the island keeps its place and says only what matters", function()
   assert(shows("● 100%.txt")(), island().text)
   local all = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
   assert(all:find("a.txt   a.txt   \u{e0b6}"), all)
-  lua([[vim.api.nvim_input_mouse("left", "press", "", 0, 0, (vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str:find("a.txt")))]])
+  lua(
+    [[vim.api.nvim_input_mouse("left", "press", "", 0, 0, (vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str:find("a.txt")))]]
+  )
   wait("a click on the first tab", function()
     return lua("return vim.fn.tabpagenr()") == 1
   end)
@@ -394,7 +405,9 @@ check("the island keeps its place and says only what matters", function()
   assert(shows("● help help")(), island().text)
   lua("vim.cmd.helpclose() vim.cmd.copen()")
   assert(shows("● Quickfix")(), island().text)
-  lua("vim.cmd.cclose() _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = 'editor', row = 5, col = 5, width = 5, height = 5 })")
+  lua(
+    "vim.cmd.cclose() _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = 'editor', row = 5, col = 5, width = 5, height = 5 })"
+  )
   assert(shows("● a.txt")(), "a small float took the island: " .. island().text)
   lua("vim.api.nvim_win_close(_G.float, true)")
 
@@ -442,6 +455,33 @@ check("an internal error gives the native command line back", function()
   wait("attached", function()
     return lua("return vim.o.cmdheight") == 0
   end)
+end)
+
+check("a short notice stands on the island, more of them hang below it", function()
+  local function rows()
+    return lua([[
+      local rows = {}
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        local buf = vim.api.nvim_win_get_buf(win)
+        if vim.bo[buf].filetype == "weld_notif" then
+          local text = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+          rows[text] = vim.api.nvim_win_get_config(win).row
+        end
+      end
+      return rows
+    ]])
+  end
+  lua([[require("weld.ui").hide() vim.notify("saved", vim.log.levels.INFO, { title = "stylua" })]])
+  wait("on the island", function()
+    return rows().saved == 0
+  end)
+  lua([[vim.notify("first line\nsecond line", vim.log.levels.ERROR, { title = "Theme" })]])
+  wait("newest first, below the island", function()
+    local now = rows()
+    return now["first line"] and now["first line"] > 0 and now.saved > now["first line"]
+  end)
+  lua([[require("weld.ui").hide()]])
+  assert(lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str"):find("a.txt", 1, true))
 end)
 
 -- notifications, input, select --------------------------------------------------------------------

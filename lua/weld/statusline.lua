@@ -143,7 +143,9 @@ local function window()
   local buf = api.nvim_win_get_buf(win)
   local aside = vim.bo[buf].filetype == "weld_explorer"
     or api.nvim_win_get_config(win).relative ~= "" and vim.bo[buf].buftype ~= "terminal" and name_of(win).tool
-  local here = shown and api.nvim_win_is_valid(shown) and api.nvim_win_get_tabpage(shown) == api.nvim_get_current_tabpage()
+  local here = shown
+    and api.nvim_win_is_valid(shown)
+    and api.nvim_win_get_tabpage(shown) == api.nvim_get_current_tabpage()
   if not aside then
     shown = win
   elseif not here or shown == win then
@@ -200,9 +202,12 @@ local function measure(chunks, gap)
 end
 
 local function markup(chunks, gap)
-  return table.concat(vim.tbl_map(function(chunk)
-    return "%#WeldIsland" .. chunk[2] .. "#" .. chunk[1]:gsub("%%", "%%%%")
-  end, chunks), PILL .. (" "):rep(gap))
+  return table.concat(
+    vim.tbl_map(function(chunk)
+      return "%#WeldIsland" .. chunk[2] .. "#" .. chunk[1]:gsub("%%", "%%%%")
+    end, chunks),
+    PILL .. (" "):rep(gap)
+  )
 end
 
 --- Names of the other tabs, from the island outwards, as many as fit.
@@ -229,6 +234,85 @@ local function tabs(from, to, step, room)
 end
 
 local SPACE = 3 -- between the things at the right
+
+-- What takes its place ----------------------------------------------------------------------------
+
+local latest = WIDTH + 4 -- of the whole island
+local guests = {} ---@type table<string, {width:integer, bottom:integer}>
+
+local function guest(name, value)
+  if not vim.deep_equal(guests[name], value) then
+    guests[name] = value
+    api.nvim__redraw({ tabline = true })
+  end
+end
+
+--- The island comes back when the last one leaves.
+function M.leave(name)
+  guest(name, nil)
+end
+
+--- First row free of the prompts and notices that stand on the island, and of the picker's field over the whole screen.
+function M.row(name)
+  local row = 0
+  for other, value in pairs(guests) do
+    row = math.max(row, other ~= name and value.bottom or 0)
+  end
+  for _, win in ipairs(row == 0 and api.nvim_tabpage_list_wins(0) or {}) do
+    local config = api.nvim_win_get_config(win)
+    if config.relative ~= "" and config.row == 0 and config.width == vim.o.columns then
+      if vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_picker_box" then
+        return 3
+      end
+    end
+  end
+  return row
+end
+
+--- A float of one row with round ends where the island is, as the keys of its config. It is as wide as the island at
+--- least, so that nothing jumps; the island stays away until `leave(name)`. Without a name it is only the shape.
+---@param width integer of the text; a cell of air at each side is not in it
+function M.pill(name, width)
+  local columns = vim.o.columns
+  width = math.min(math.max(width + 4, latest), columns)
+  local row = name and M.row(name) or 0
+  if name then
+    guest(name, row == 0 and { width = width, bottom = 1 } or nil)
+  end
+  return {
+    relative = "editor",
+    style = "minimal",
+    border = { "", "", "", round.RIGHT, "", "", "", round.LEFT },
+    row = row,
+    col = math.floor((columns - width) / 2),
+    width = width - 2,
+    height = 1,
+  }
+end
+
+--- A rounded panel at the top centre, left of the tree, as the keys of its config, and the group for its text.
+function M.panel(width, height, row)
+  local columns = round.right()
+  columns = columns < 50 and vim.o.columns or columns
+  width = math.max(math.min(width, columns - 2), 4)
+  local frame, tone = round.border(width)
+  return vim.tbl_extend("error", frame, {
+    relative = "editor",
+    style = "minimal",
+    row = row,
+    col = math.min(math.floor((vim.o.columns - width - 2) / 2), columns - width - 2),
+    width = width,
+    height = height,
+  }),
+    tone
+end
+
+--- The same over the island, which stays away until `leave(name)`.
+function M.cover(name, width, height)
+  local row = M.row(name)
+  guest(name, row == 0 and { width = vim.o.columns, bottom = height + 2 } or nil)
+  return M.panel(width, height, row)
+end
 
 function M.render()
   local mode = MODES[api.nvim_get_mode().mode:sub(1, 1)] or "normal"
@@ -284,6 +368,7 @@ function M.render()
   left[3][1] = short(name.text, room - measure(left, 0) + api.nvim_strwidth(name.text))
   local used = measure(left, 0) + measure(right, SPACE)
   local width = math.min(room, math.max(WIDTH, wanted, used + (right[1] and SPACE or 0)))
+  latest = width + 4
   local island = table.concat({
     "%#WeldPanelEdge#" .. round.LEFT .. PILL .. " ",
     markup(left, 0),
@@ -292,6 +377,13 @@ function M.render()
     PILL .. " %#WeldPanelEdge#" .. round.RIGHT,
   })
 
+  local away = 0
+  for _, value in pairs(guests) do
+    away = math.max(away, value.width)
+  end
+  if away > 0 then
+    width, island = away - 4, PAGE .. (" "):rep(away)
+  end
   local before = math.floor((room - width) / 2)
   local number = api.nvim_tabpage_get_number(0)
   local last = #api.nvim_list_tabpages()
