@@ -226,6 +226,30 @@ local ok, err = xpcall(function()
   eq(has_marks(1), true, "bullet mark stays on cursor line")
   api.nvim_win_close(hwin, true)
 
+  -- scrolling an LSP float never leaves empty rows below the last line (even with wrapped lines)
+  local long_sig = "(method) def search(" .. string.rep('param: str = "default", ', 30) .. ") -> dict"
+  local tall_lines = { "```python", long_sig, "```", "---", "Combined search method." }
+  local sbuf, swin = vim.lsp.util.open_floating_preview(tall_lines, "markdown", { focus_id = "weld_hover_scroll", max_height = 6 })
+  vim.wait(100)
+  local function visible_below(win, buf)
+    local view = api.nvim_win_call(win, vim.fn.winsaveview)
+    local sr, lr = view.topline - 1, api.nvim_buf_line_count(buf) - 1
+    while sr < lr and api.nvim_win_text_height(win, { start_row = sr, end_row = sr }).all == 0 do
+      sr = sr + 1
+    end
+    return api.nvim_win_text_height(win, { start_row = sr, start_vcol = view.skipcol }).all
+  end
+  require("weld.noice").scroll(50)
+  vim.wait(100)
+  eq(visible_below(swin, sbuf), api.nvim_win_get_height(swin), "noice.scroll stops with bottom line at bottom")
+  vim.lsp.util.open_floating_preview(tall_lines, "markdown", { focus_id = "weld_hover_scroll" })
+  api.nvim_win_call(swin, function()
+    vim.fn.winrestview({ topline = api.nvim_buf_line_count(sbuf), lnum = api.nvim_buf_line_count(sbuf), skipcol = 0 })
+  end)
+  api.nvim_exec_autocmds("CursorMoved", { buffer = sbuf })
+  eq(visible_below(swin, sbuf), api.nvim_win_get_height(swin), "focused float settles with no empty rows below")
+  api.nvim_win_close(swin, true)
+
   vim.fn.delete(tmp, "rf")
 end, debug.traceback)
 if not ok then

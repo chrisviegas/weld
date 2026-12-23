@@ -1062,13 +1062,12 @@ function M.scroll(delta)
     return
   end
   vim.wo[win].scrolloff = 0
-  local height = api.nvim_win_text_height(win, {}).all - api.nvim_win_get_height(win) + 1
   vim.schedule(function() -- may be called from an <expr> mapping
     if api.nvim_win_is_valid(win) then
       api.nvim_win_call(win, function()
-        local top = math.max(1, math.min(fn.line("w0") + delta, height))
-        fn.winrestview({ topline = top, lnum = top })
+        vim.cmd("normal! " .. math.abs(delta) .. (delta > 0 and "\5" or "\25"))
       end)
+      require("weld.lsp.look").settle(win)
     end
   end)
   return true

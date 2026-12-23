@@ -121,6 +121,7 @@ local function open_preview(contents, syntax, opts)
     vim.w[win].weld_look = true
     vim.wo[win].foldcolumn = "1"
     vim.wo[win].spell = false
+    vim.wo[win].scrolloff = 0
     vim.wo[win].concealcursor = "nvic"
   end
   if title then
@@ -151,6 +152,36 @@ M.float = {
   end,
 }
 
+local settling = false
+
+--- Keep the last line of an LSP float at the bottom, with no empty rows below it.
+function M.settle(win)
+  if settling or not (api.nvim_win_is_valid(win) and vim.w[win].weld_look) then
+    return
+  end
+  settling = true
+  pcall(api.nvim_win_call, win, function()
+    local view = fn.winsaveview()
+    if view.topline <= 1 and view.skipcol == 0 then
+      return
+    end
+    local height = api.nvim_win_get_height(win)
+    local start_row, last_row = view.topline - 1, api.nvim_buf_line_count(0) - 1
+    while
+      start_row < last_row
+      and api.nvim_win_text_height(win, { start_row = start_row, end_row = start_row }).all == 0
+    do
+      start_row = start_row + 1
+    end
+    local below = api.nvim_win_text_height(win, { start_row = start_row, start_vcol = view.skipcol }).all
+    if below < height then
+      vim.cmd("normal! " .. (height - below) .. "\25")
+      api.nvim__redraw({ win = win, valid = false })
+    end
+  end)
+  settling = false
+end
+
 function M.setup()
   tones()
   vim.lsp.util.open_floating_preview = open_preview
@@ -159,6 +190,20 @@ function M.setup()
     api.nvim_create_autocmd(event, { group = group, pattern = pattern, callback = callback })
   end
   on("ColorScheme", tones)
+  on("WinScrolled", function()
+    for key in pairs(vim.v.event) do
+      local win = tonumber(key)
+      if win and api.nvim_win_is_valid(win) and vim.w[win].weld_look then
+        M.settle(win)
+      end
+    end
+  end)
+  on("CursorMoved", function()
+    local win = api.nvim_get_current_win()
+    if vim.w[win].weld_look then
+      M.settle(win)
+    end
+  end)
   on("User", function()
     for _, win in ipairs(api.nvim_list_wins()) do
       if vim.w[win].weld_look then
