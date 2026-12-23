@@ -20,7 +20,7 @@ pcall(ffi.cdef, [[
   win_T *find_window_by_handle(int Window, Error *err);
 ]])
 
-local sign_cache = {} -- by window, for one redraw
+local windows = {} -- options and signs by window, for one redraw
 
 --- Signs {type, text, hl, priority} by line, of the lines from `top` to `bottom` (zero-based).
 local function find_signs(buf, top, bottom)
@@ -68,26 +68,42 @@ local function icon(sign)
   return sign.hl and ("%#" .. sign.hl .. "#" .. text .. "%*") or text
 end
 
+local CLICK = "%@v:lua.require'weld.statuscolumn'.click_fold@"
+
+--- The lines from `top` to `bottom` are the ones about to be drawn.
+local function inspect(win, buf, top, bottom)
+  local wo = vim.wo[win]
+  windows[win] = {
+    nu = wo.number,
+    rnu = wo.relativenumber,
+    show_signs = wo.signcolumn ~= "no",
+    show_folds = wo.foldcolumn ~= "0",
+    signs = find_signs(buf, top, bottom),
+  }
+  return windows[win]
+end
+
+--- Runs for every line on screen, on every cursor move.
 function M.render()
   local win = vim.g.statusline_winid
-  local wo, lnum, virtnum = vim.wo[win], vim.v.lnum, vim.v.virtnum
-  local nu, rnu = wo.number, wo.relativenumber
-  local show_signs = virtnum == 0 and wo.signcolumn ~= "no"
-  local show_folds = virtnum == 0 and wo.foldcolumn ~= "0"
-  if not (show_signs or nu or rnu) then
+  local w = windows[win] or inspect(win, api.nvim_win_get_buf(win), 0, -1)
+  local number = w.nu or w.rnu
+  if vim.v.virtnum ~= 0 then
+    return number and CLICK .. "%T" or ""
+  elseif not (w.show_signs or number) then
     return ""
   end
+  local lnum = vim.v.lnum
   local left, middle, right = "", "", ""
-  if (nu or rnu) and virtnum == 0 then
-    middle = "%=" .. ((rnu and not (nu and vim.v.relnum == 0)) and vim.v.relnum or lnum) .. " "
+  if number then
+    middle = "%=" .. ((w.rnu and not (w.nu and vim.v.relnum == 0)) and vim.v.relnum or lnum) .. " "
   end
-  if show_signs or show_folds then
-    sign_cache[win] = sign_cache[win] or find_signs(api.nvim_win_get_buf(win), 0, -1)
-    local signs = sign_cache[win][lnum] or {}
-    left = icon(signs.mark or (show_signs and signs.sign))
-    right = icon(closed_fold(win, lnum) or signs.git)
+  if w.show_signs or w.show_folds then
+    local signs = w.signs[lnum]
+    left = signs and icon(signs.mark or (w.show_signs and signs.sign)) or "  "
+    right = icon(closed_fold(win, lnum) or signs and signs.git)
   end
-  return "%@v:lua.require'weld.statuscolumn'.click_fold@" .. left .. middle .. right .. "%T"
+  return CLICK .. left .. middle .. right .. "%T"
 end
 
 function M.click_fold()
@@ -111,10 +127,10 @@ function M.setup()
   })
   api.nvim_set_decoration_provider(api.nvim_create_namespace("weld_statuscolumn"), {
     on_start = function()
-      sign_cache = {}
+      windows = {}
     end,
     on_win = function(_, win, buf, top, bottom)
-      sign_cache[win] = find_signs(buf, top, bottom + 1)
+      inspect(win, buf, top, bottom + 1)
       return false
     end,
   })
