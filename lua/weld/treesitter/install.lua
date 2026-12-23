@@ -5,8 +5,7 @@ local uv, fs = vim.uv, vim.fs
 local MAX_JOBS = 100
 local TIERS = { "stable", "unstable", "unmaintained", "unsupported" }
 
--- The site directory of the default profile, shared by every NVIM_APPNAME
-M.dir = fs.joinpath(fs.dirname(vim.fn.stdpath("data")), "nvim", "site")
+M.dir = fs.joinpath(vim.fn.stdpath("data"), "site")
 
 local messages = {}
 local levels = { trace = "DiagnosticHint", info = "MoreMsg", warn = "WarningMsg", error = "ErrorMsg" }
