@@ -135,7 +135,8 @@ local function window()
   local buf = api.nvim_win_get_buf(win)
   local aside = vim.bo[buf].filetype == "weld_explorer"
     or api.nvim_win_get_config(win).relative ~= "" and vim.bo[buf].buftype ~= "terminal" and name_of(win).tool
-  if not aside or not shown or not api.nvim_win_is_valid(shown) or api.nvim_win_get_tabpage(shown) ~= api.nvim_get_current_tabpage() then
+  local here = shown and api.nvim_win_is_valid(shown) and api.nvim_win_get_tabpage(shown) == api.nvim_get_current_tabpage()
+  if not aside or not here then
     shown = win
   end
   return shown
@@ -305,6 +306,7 @@ function M.setup()
     names = {}
     redraw()
   end)
+  on("WinEnter", window)
   on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet" }, redraw)
   on({ "CursorMoved", "CursorMovedI" }, function()
     vim.o.tabline = vim.o.tabline -- with the next redraw instead of one of its own

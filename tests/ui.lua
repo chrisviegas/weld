@@ -377,7 +377,7 @@ check("the island keeps its place and says only what matters", function()
   end)
 
   lua([[vim.fn.mkdir("x/deep", "p") vim.fn.mkdir("y/deep", "p")
-    vim.cmd.edit("x/deep/a.txt") vim.cmd.tabedit("y/deep/a.txt") vim.cmd.tabedit("100%.txt")]])
+    vim.cmd.edit("x/deep/a.txt") vim.cmd.tabedit("y/deep/a.txt") vim.cmd.tabedit("100\\%.txt")]])
   assert(shows("● 100%.txt")(), island().text)
   local all = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
   assert(all:find("a.txt   a.txt   \u{e0b6}"), all)
