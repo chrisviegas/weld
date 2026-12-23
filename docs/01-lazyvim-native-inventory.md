@@ -1,123 +1,123 @@
-# 01 — Inventário Completo: LazyVim Nativo + Customizações do Usuário
+# 01 — Full Inventory: LazyVim + the User's Customizations
 
-Este documento cataloga **tudo** o que o LazyVim (`v16.0.3`) e as configs em `~/.config/nvim` entregam hoje, para garantir **paridade fiel no uso diário** ao migrar para Neovim puro + `weld` (plugin único em Rust).
+This document lists **everything** that LazyVim (`v16.0.3`) and the configuration in `~/.config/nvim` provided before the switch, to guarantee **faithful parity in daily use** on plain Neovim + `weld` (one Rust plugin).
 
 ---
 
-## 1. Opções Nativas do Neovim (LazyVim + Overrides do Usuário)
+## 1. Neovim Options (LazyVim + User Overrides)
 
-Baseado em `lazyvim/config/options.lua`, `~/.config/nvim/lua/config/options.lua` e `~/.config/nvim/after/ftplugin/{go,python}.lua`:
+Based on `lazyvim/config/options.lua`, `~/.config/nvim/lua/config/options.lua` and `~/.config/nvim/after/ftplugin/{go,python}.lua`:
 
 - **Leaders:** `mapleader = " "`, `maplocalleader = "\\"`
-- **Edição & Indentação:**
+- **Editing & Indentation:**
   - Global: `expandtab = true`, `tabstop = 2`, `shiftwidth = 2`, `shiftround = true`, `smartindent = true`, `formatoptions = "jcroqlnt"`
   - Go (`ftplugin/go.lua`): `expandtab = false`, `tabstop = 4`, `shiftwidth = 4`, `softtabstop = 4`, `textwidth = 79`
   - Python (`ftplugin/python.lua`): `expandtab = true`, `tabstop = 4`, `shiftwidth = 4`, `softtabstop = 4`, `textwidth = 79`
   - Markdown: `vim.g.markdown_recommended_style = 0`
-- **Visual & Layout:**
+- **Look & Layout:**
   - `number = true`, `relativenumber = true`, `cursorline = true`, `signcolumn = "yes"`, `colorcolumn = "80"`
   - `laststatus = 3`, `showmode = false`, `ruler = false`, `termguicolors = true`
   - `scrolloff = 4`, `sidescrolloff = 8`, `smoothscroll = true`, `wrap = false`, `linebreak = true`, `list = true`
   - `splitbelow = true`, `splitright = true`, `splitkeep = "screen"`, `winminwidth = 5`
-  - `conceallevel = 2` (`0` em JSON/JSONC/JSON5)
+  - `conceallevel = 2` (`0` in JSON/JSONC/JSON5)
   - `fillchars`: `foldopen = ""`, `foldclose = ""`, `fold = " "`, `foldsep = " "`, `diff = "╱"`, `eob = " "`
-  - `foldlevel = 99`, `foldmethod = "indent"` (upgrade para LSP/TS `expr`), `foldtext = ""`
+  - `foldlevel = 99`, `foldmethod = "indent"` (upgraded to LSP/TS `expr`), `foldtext = ""`
   - `pumblend = 10`, `pumheight = 10`, `completeopt = "menu,menuone,noselect"`
-  - Transparência em highlight groups (`Normal`, `NormalFloat`, `FloatBorder`, `Pmenu`, `SignColumn`, `LineNr`, etc.)
-- **Busca, Undo, Sessão & Comportamento:**
+  - Transparent highlight groups (`Normal`, `NormalFloat`, `FloatBorder`, `Pmenu`, `SignColumn`, `LineNr`, etc.)
+- **Search, Undo, Session & Behavior:**
   - `ignorecase = true`, `smartcase = true`, `inccommand = "nosplit"`, `grepprg = "rg --vimgrep"`, `grepformat = "%f:%l:%c:%m"`
   - `undofile = true`, `undolevels = 10000`, `autowrite = true`, `confirm = true`
   - `updatetime = 200`, `timeoutlen = 300`, `virtualedit = "block"`, `wildmode = "longest:full,full"`, `jumpoptions = "view"`, `mouse = "a"`
   - `shortmess` += `W, I, c, C`
   - `sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "help", "globals", "skiprtp", "folds" }`
   - `spelllang = { "en" }`
-- **Clipboard Remoto (`remote_clipboard.lua`):**
-  - Sessões `tmux` / `SSH` / `herdr`: yank emite OSC 52 + `wl-copy --sensitive` (quando Wayland disponível); paste prefere `wl-paste --no-newline` ou query OSC 52.
+- **Remote Clipboard (`remote_clipboard.lua`):**
+  - `tmux` / `SSH` / `herdr` sessions: yank emits OSC 52 + `wl-copy --sensitive` (when Wayland is there); paste prefers `wl-paste --no-newline` or an OSC 52 query.
 
 ---
 
-## 2. Autocmds Nativos (LazyVim + Usuário)
+## 2. Autocmds (LazyVim + User)
 
-1. **Auto-reload (`checktime`):** `FocusGained`, `TermClose`, `TermLeave` (quando `buftype ~= "nofile"`).
-2. **Highlight on yank:** `TextYankPost` → `vim.hl.on_yank()` (`vim.hl.hl_op()` no 0.13+).
-3. **Auto-resize splits:** `VimResized` → `tabdo wincmd =` preservando tab atual.
-4. **Última posição do cursor:** `BufReadPost` → restaura marca `'"` (ignora `gitcommit`).
-5. **Fechar janelas auxiliares com `q`:** `FileType` (`help`, `qf`, `checkhealth`, `lspinfo`, `notify`, `startuptime`, `grug-far`, `dbout`, `gitsigns-blame`, etc.) → `buflisted = false` + `q` fecha/deleta.
+1. **Auto-reload (`checktime`):** `FocusGained`, `TermClose`, `TermLeave` (when `buftype ~= "nofile"`).
+2. **Highlight on yank:** `TextYankPost` → `vim.hl.on_yank()` (`vim.hl.hl_op()` on 0.13+).
+3. **Auto-resize splits:** `VimResized` → `tabdo wincmd =` keeping the current tab.
+4. **Last cursor position:** `BufReadPost` → restores the `'"` mark (skips `gitcommit`).
+5. **Close helper windows with `q`:** `FileType` (`help`, `qf`, `checkhealth`, `lspinfo`, `notify`, `startuptime`, `grug-far`, `dbout`, `gitsigns-blame`, etc.) → `buflisted = false` + `q` closes/deletes.
 6. **`man` unlisted:** `FileType man` → `buflisted = false`.
-7. **Wrap + Spell em prosa:** `FileType` (`text`, `plaintex`, `typst`, `gitcommit`, `markdown`) → `wrap = true`, `spell = true`.
-8. **JSON sem conceal:** `FileType` (`json`, `jsonc`, `json5`) → `conceallevel = 0`.
-9. **Auto-mkdir ao salvar:** `BufWritePre` → cria diretórios pais ausentes (ignora URIs `scheme://`).
-10. **Autoformat ao salvar:** `BufWritePre` → roda formatter ativo se `autoformat` global/buffer estiver habilitado.
-11. **ColorColumn visível:** `ColorScheme` → ajusta `ColorColumn` (`#d6d0ca` light / `#3b3432` dark).
-12. **Desabilitar `documentHighlight` no LSP:** `LspAttach` → `client.server_capabilities.documentHighlightProvider = false`.
-13. **Hot-reload de tema Omarchy:** observa mudanças de tema e reaplica paleta + transparência + `ColorColumn` sem reload hacky de módulos Lua.
+7. **Wrap + spell in prose:** `FileType` (`text`, `plaintex`, `typst`, `gitcommit`, `markdown`) → `wrap = true`, `spell = true`.
+8. **JSON without conceal:** `FileType` (`json`, `jsonc`, `json5`) → `conceallevel = 0`.
+9. **Auto-mkdir on save:** `BufWritePre` → creates missing parent directories (skips `scheme://` URIs).
+10. **Autoformat on save:** `BufWritePre` → runs the active formatter if global/buffer `autoformat` is on.
+11. **Visible ColorColumn:** `ColorScheme` → adjusts `ColorColumn` (`#d6d0ca` light / `#3b3432` dark).
+12. **Turn off the LSP's `documentHighlight`:** `LspAttach` → `client.server_capabilities.documentHighlightProvider = false`.
+13. **Omarchy theme hot reload:** watches for theme changes and applies the palette + transparency + `ColorColumn` again, without hacky reloads of Lua modules.
 
 ---
 
-## 3. Root Detection & Formatação
+## 3. Root Detection & Formatting
 
-- **Detecção de root (`root_spec`):** prioridade `lsp` (ignorando `copilot`) → busca ascendente `{ ".git", "lua" }` → `cwd`, com cache por buffer invalidado em `LspAttach`/`BufWritePost`/`DirChanged`/`BufEnter`.
+- **Root detection (`root_spec`):** `lsp` first (ignoring `copilot`) → upward search for `{ ".git", "lua" }` → `cwd`, with a per-buffer cache invalidated on `LspAttach`/`BufWritePost`/`DirChanged`/`BufEnter`.
 - **Autoformat (`vim.g.autoformat = true`):**
-  - Primário: formatters externos configurados por filetype; fallback: LSP (`timeout_ms = 3000`).
-  - Toggles `<leader>uf` (global) e `<leader>uF` (buffer), manual `<leader>cf` e injetados `<leader>cF`.
+  - Primary: external formatters set per filetype; fallback: LSP (`timeout_ms = 3000`).
+  - Toggles `<leader>uf` (global) and `<leader>uF` (buffer), manual `<leader>cf` and injected `<leader>cF`.
 
 ---
 
-## 4. Mapa Completo de Keymaps (Memória Muscular)
+## 4. Full Keymap List (Muscle Memory)
 
-### Navegação, Janelas & Edição (LazyVim + Usuário)
-| Tecla | Modo | Ação | Origem |
+### Navigation, Windows & Editing (LazyVim + User)
+| Key | Mode | Action | From |
 |---|---|---|---|
-| `j` / `k` / `<Down>` / `<Up>` | `n, x` | `gj`/`gk` quando `v:count == 0` | LazyVim |
-| `H` / `L` | `n, v, o` | Início (`^`) / fim (`$`) da linha | Usuário |
-| `jj` | `i` | `<Esc>` sem delay no `j` | Usuário (`better-escape`) |
-| `<leader>p` | `x` | Colar sem sobrescrever registro (`"_dp`) | Usuário |
-| `<C-d>` / `<C-u>` | `n` | Meia página + centralizar (`zz`) | Usuário |
-| `<C-h/j/k/l>` | `n` | Navegar splits → fallback `herdr` → fallback `tmux` | Usuário |
-| `<C-S-h/j/k/l>` | `n` | Mover janela (`<C-w>H/J/K/L`) | Usuário |
-| `<C-Up/Down/Left/Right>` | `n` | Redimensionar janela (`±2`) | LazyVim |
-| `<A-j>` / `<A-k>` | `n, i, v` | Mover linha(s) abaixo/acima + reindentar | LazyVim |
-| `<S-h>` / `<S-l>` / `[b` / `]b` | `n` | Buffer anterior / próximo (obs: `H`/`L` do usuário sobrescrevem `<S-h>`/`<S-l>`) | LazyVim |
-| `<leader>bb` / `` <leader>` `` | `n` | Alternar último buffer (`#`) | LazyVim |
-| `<leader>bd` / `bo` / `bi` / `bD` | `n` | Fechar buffer (mantendo janela) / outros / invisíveis / +janela | LazyVim |
-| `<Esc>` | `i, n, s` | Limpar `hlsearch` + parar snippet | LazyVim |
+| `j` / `k` / `<Down>` / `<Up>` | `n, x` | `gj`/`gk` when `v:count == 0` | LazyVim |
+| `H` / `L` | `n, v, o` | Start (`^`) / end (`$`) of the line | User |
+| `jj` | `i` | `<Esc>` without a delay on `j` | User (`better-escape`) |
+| `<leader>p` | `x` | Paste without overwriting the register (`"_dp`) | User |
+| `<C-d>` / `<C-u>` | `n` | Half page + center (`zz`) | User |
+| `<C-h/j/k/l>` | `n` | Move between splits → fallback `herdr` → fallback `tmux` | User |
+| `<C-S-h/j/k/l>` | `n` | Move the window (`<C-w>H/J/K/L`) | User |
+| `<C-Up/Down/Left/Right>` | `n` | Resize the window (`±2`) | LazyVim |
+| `<A-j>` / `<A-k>` | `n, i, v` | Move line(s) down/up + reindent | LazyVim |
+| `<S-h>` / `<S-l>` / `[b` / `]b` | `n` | Previous / next buffer (the user's `H`/`L` override `<S-h>`/`<S-l>`) | LazyVim |
+| `<leader>bb` / `` <leader>` `` | `n` | Switch to the last buffer (`#`) | LazyVim |
+| `<leader>bd` / `bo` / `bi` / `bD` | `n` | Close the buffer (keeping the window) / others / hidden / +window | LazyVim |
+| `<Esc>` | `i, n, s` | Clear `hlsearch` + stop the snippet | LazyVim |
 | `<leader>ur` | `n` | `nohlsearch` + `diffupdate` + redraw | LazyVim |
-| `n` / `N` | `n, x, o` | Direção consistente + `zv` | LazyVim |
+| `n` / `N` | `n, x, o` | Consistent direction + `zv` | LazyVim |
 | `,` / `.` / `;` | `i` | Undo breakpoints (`<C-g>u`) | LazyVim |
-| `<C-s>` | `i, x, n, s` | Salvar arquivo | LazyVim |
-| `<` / `>` | `x` | Indentar mantendo seleção (`<gv`/`>gv`) | LazyVim |
-| `gco` / `gcO` | `n` | Inserir comentário abaixo / acima | LazyVim |
-| `<leader>-` / `<leader>\|` / `<leader>wd` | `n` | Split horizontal / vertical / fechar janela | LazyVim |
+| `<C-s>` | `i, x, n, s` | Save the file | LazyVim |
+| `<` / `>` | `x` | Indent and keep the selection (`<gv`/`>gv`) | LazyVim |
+| `gco` / `gcO` | `n` | Add a comment below / above | LazyVim |
+| `<leader>-` / `<leader>\|` / `<leader>wd` | `n` | Horizontal / vertical split / close the window | LazyVim |
 | `<leader><tab>*` | `n` | Tabs (`<tab>`, `]`, `[`, `d`, `o`, `f`, `l`) | LazyVim |
-| `<leader>qq` / `<leader>fn` | `n` | Sair de tudo / Novo arquivo | LazyVim |
+| `<leader>qq` / `<leader>fn` | `n` | Quit all / new file | LazyVim |
 
-### LSP, Diagnósticos, Quickfix & Code
-- `gd` (def), `gr` (refs), `gI` (impl), `gy` (type def), `gD` (decl), `K` (hover), `gK` / `<C-k>`(i) (signature), `<leader>ca` / `<leader>cA` (code/source action), `<leader>co` (organize imports), `<leader>cr` (rename incremental), `<leader>cR` (rename file), `<leader>cf` / `<leader>cF` (format), `<leader>cl` (LSP info), `<leader>i` (toggle inlay hints — usuário)
+### LSP, Diagnostics, Quickfix & Code
+- `gd` (def), `gr` (refs), `gI` (impl), `gy` (type def), `gD` (decl), `K` (hover), `gK` / `<C-k>`(i) (signature), `<leader>ca` / `<leader>cA` (code/source action), `<leader>co` (organize imports), `<leader>cr` (rename incremental), `<leader>cR` (rename file), `<leader>cf` / `<leader>cF` (format), `<leader>cl` (LSP info), `<leader>i` (toggle inlay hints — user)
 - TS (`vtsls`): `<leader>cM` (add missing imports), `<leader>cD` (fix all)
-- Diagnósticos: `<leader>cd`, `]d`/`[d`, `]e`/`[e`, `]w`/`[w`, `<leader>xx`/`xX`/`cs`/`cS`/`xL`/`xQ`/`xt`/`xT`, `<leader>xl`/`xq`, `[q`/`]q`
+- Diagnostics: `<leader>cd`, `]d`/`[d`, `]e`/`[e`, `]w`/`[w`, `<leader>xx`/`xX`/`cs`/`cS`/`xL`/`xQ`/`xt`/`xT`, `<leader>xl`/`xq`, `[q`/`]q`
 - Treesitter move & textobjects: `]f`/`[f`/`]F`/`[F`, `]c`/`[c`/`]C`/`[C`, `]a`/`[a`/`]A`/`[A`; `mini.ai` (`o`, `f`, `c`, `t`, `d`, `e`, `g`, `u`, `U`)
 
-### Busca, Picker, Explorer, Flash, Harpoon & Toggles
+### Search, Picker, Explorer, Flash, Harpoon & Toggles
 - Picker: `<leader><space>` / `<leader>ff`/`fF`/`fg`/`fr`/`fR`/`fb`/`fB`/`fc`, `<leader>,`, `<leader>/`, `<leader>:`, `<leader>sr` (search & replace), `<leader>ss`/`sS`, `<leader>sd`/`sD`, `<leader>sh`/`sk`/`sm`/`sj`/`su`/`st`/`sT`/`sR`/`sH`/`sc`/`sC`/`sa`/`si`, `<leader>n`/`un`
 - Explorer: `<leader>e` (root), `<leader>E` (cwd)
 - Flash: `s`, `S`, `r`(o), `R`(o/x), `<C-s>`(c), `<C-space>` (TS incremental selection)
-- Harpoon: `<leader>H` (marcar), `<leader>h` (menu), `<leader>1..5` (pular)
+- Harpoon: `<leader>H` (mark), `<leader>h` (menu), `<leader>1..5` (jump)
 - Git: `<leader>gg`/`gG` (lazygit), `<leader>gn`/`gN` (git UI), `<leader>gl`/`gL`/`gb`/`gf`/`gB`/`gY`, hunks `]h`/`[h`/`]H`/`[H`, `<leader>ghs`/`ghr`/`ghS`/`ghu`/`ghR`/`ghp`/`ghb`/`ghB`/`ghd`/`ghD`, `ih`
-- Terminal flutuante: `<C-/>`, `<leader>ft`, `<leader>fT`
+- Floating terminal: `<C-/>`, `<leader>ft`, `<leader>fT`
 - Toggles `<leader>u*`: `uf`/`uF`, `us`, `uw`, `uL`, `ul`, `ud`, `uc`, `uA`, `uT`, `ub`, `uD`, `ug`, `uh`, `uG`, `wm`/`uZ`, `uz`, `ui`/`uI`
-- Extras do usuário: `<leader>ac` (Copilot toggle, OFF por padrão, debounce 75ms, `<Tab>` accept, `<C-Right>` accept word, `<M-]>`/`<M-[>` next/prev, `<C-]>` dismiss), `<leader>cp` (Markdown preview), `<leader>cv` (Python venv), `<leader>D` (DBUI), `<leader>ls`/`lx`/`lt` (Live server)
+- User extras: `<leader>ac` (Copilot toggle, OFF by default, debounce 75ms, `<Tab>` accept, `<C-Right>` accept word, `<M-]>`/`<M-[>` next/prev, `<C-]>` dismiss), `<leader>cp` (Markdown preview), `<leader>cv` (Python venv), `<leader>D` (DBUI), `<leader>ls`/`lx`/`lt` (Live server)
 
 ---
 
-## 5. Stack de Linguagens, LSPs, Formatters & Linters (19 Extras + Mason)
+## 5. Languages, LSPs, Formatters & Linters (19 Extras + Mason)
 
-| Linguagem / Domínio | LSP(s) | Formatter(s) | Linter(s) | Notas |
+| Language / Domain | LSP(s) | Formatter(s) | Linter(s) | Notes |
 |---|---|---|---|---|
-| **Go** | `gopls` | `goimports`, `gofumpt` | `golangci-lint` (`--allow-parallel-runners`) | `inlay_hints` desabilitado por padrão |
-| **Python** | `basedpyright` | `ruff_fix`, `ruff_format` | `ruff` (via LSP/CLI) | `venv-selector`, `inlay_hints` off |
+| **Go** | `gopls` | `goimports`, `gofumpt` | `golangci-lint` (`--allow-parallel-runners`) | `inlay_hints` off by default |
+| **Python** | `basedpyright` | `ruff_fix`, `ruff_format` | `ruff` (through LSP/CLI) | `venv-selector`, `inlay_hints` off |
 | **TS / JS / JSX / TSX** | `vtsls`, `eslint` | `prettier` | `eslint` | `inlay_hints` off; `nvim-ts-autotag` |
-| **HTML / CSS / Tailwind** | `html`, `cssls`, `emmet_language_server`, `tailwindcss` | `prettier` | — | `mini.hipatterns` pra cores/Tailwind |
-| **JSON / YAML / TOML** | `jsonls`, `yamlls`, `taplo` | `prettier` | — | Schemas do SchemaStore |
+| **HTML / CSS / Tailwind** | `html`, `cssls`, `emmet_language_server`, `tailwindcss` | `prettier` | — | `mini.hipatterns` for colors/Tailwind |
+| **JSON / YAML / TOML** | `jsonls`, `yamlls`, `taplo` | `prettier` | — | SchemaStore schemas |
 | **Docker** | `dockerls`, `docker_compose_language_service` | — | `hadolint` | — |
 | **Markdown** | `marksman` | `prettier`, `markdownlint-cli2`, `markdown-toc` | `markdownlint-cli2` | `render-markdown` + preview |
 | **SQL** | — | `sqlfluff` | `sqlfluff` | `vim-dadbod` + UI + completion |
@@ -125,17 +125,17 @@ Baseado em `lazyvim/config/options.lua`, `~/.config/nvim/lua/config/options.lua`
 
 ---
 
-## 6. Inventário dos 65 Plugins → Destino no `weld`
+## 6. The 65 Plugins → Where They Went in `weld`
 
-- **Eliminados diretamente (nativos do Neovim 0.12.6 ou redundantes):**
-  - `LazyVim`, `lazy.nvim`, `plenary.nvim`, `nui.nvim`, `lazydev.nvim`, `mason-lspconfig.nvim`, `nvim-lspconfig` (→ `vim.lsp.config`), `ts-comments.nvim` (→ `gc` nativo + override TS), `vim-be-good`, `18 plugins de tema` (→ loader de paleta Omarchy em Rust).
-- **Reescritos em Rust dentro do `weld`:**
+- **Dropped (native in Neovim 0.12.6, or redundant):**
+  - `LazyVim`, `lazy.nvim`, `plenary.nvim`, `nui.nvim`, `lazydev.nvim`, `mason-lspconfig.nvim`, `nvim-lspconfig` (→ `vim.lsp.config`), `ts-comments.nvim` (→ native `gc` + TS override), `vim-be-good`, `18 theme plugins` (→ Omarchy palette loader in Rust).
+- **Rewritten inside `weld`:**
   - Picker + Grep + Search/Replace (`snacks.nvim`, `grug-far.nvim`)
   - File Explorer (`neo-tree.nvim`)
   - Completion + Snippets + Frecency (`blink.cmp`, `friendly-snippets`)
-  - Git Signs + Hunks + Blame + Status (`gitsigns.nvim`; fluxo pesado de git via `lazygit` em float ou fase posterior pro `neogit`/`diffview`)
-  - Format + Lint Runner paralelo (`conform.nvim`, `nvim-lint`)
+  - Git Signs + Hunks + Blame + Status (`gitsigns.nvim`; heavy git work through `lazygit` in a float, or a later phase for `neogit`/`diffview`)
+  - Parallel format + lint runner (`conform.nvim`, `nvim-lint`)
   - Harpoon + Sessions + Trouble/Todos (`harpoon`, `persistence.nvim`, `trouble.nvim`, `todo-comments.nvim`)
-  - Ambiente Omarchy + Clipboard + Pane Nav + Live-Server + Copilot (`omarchy-theme-hotreload`, `remote_clipboard`, `vim-tmux-navigator`, `live-server.nvim`, `copilot.lua`)
-  - Micro-UX unificada (`flash.nvim`, `which-key.nvim`, `lualine.nvim`, `noice.nvim` leve, `ultimate-autopair.nvim`, `better-escape.nvim`, `inc-rename.nvim`, `mini.ai`, `mini.icons`, `mini.hipatterns`, `render-markdown.nvim`, `nvim-ts-autotag`, `venv-selector.nvim`, `SchemaStore` cache)
-- **Fase 2 / Avaliar delegar vs embutir:** `neogit` + `diffview.nvim`, `vim-dadbod*`, `markdown-preview.nvim`, `mason.nvim` (ferramentas já instaladas em `~/.local/share/nvim/mason/bin` ou gerenciáveis via `mise`).
+  - Omarchy environment + Clipboard + Pane Nav + Live-Server + Copilot (`omarchy-theme-hotreload`, `remote_clipboard`, `vim-tmux-navigator`, `live-server.nvim`, `copilot.lua`)
+  - Unified micro-UX (`flash.nvim`, `which-key.nvim`, `lualine.nvim`, a light `noice.nvim`, `ultimate-autopair.nvim`, `better-escape.nvim`, `inc-rename.nvim`, `mini.ai`, `mini.icons`, `mini.hipatterns`, `render-markdown.nvim`, `nvim-ts-autotag`, `venv-selector.nvim`, `SchemaStore` cache)
+- **Phase 2 / Delegate or build in:** `neogit` + `diffview.nvim`, `vim-dadbod*`, `markdown-preview.nvim`, `mason.nvim` (tools already in `~/.local/share/nvim/mason/bin`, or managed with `mise`).

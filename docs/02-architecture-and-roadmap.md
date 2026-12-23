@@ -1,71 +1,71 @@
-# 02 — Arquitetura Técnica: Neovim 0.12.6 Nativo + Plugin Único em Rust
+# 02 — Technical Architecture: Native Neovim 0.12.6 + One Rust Plugin
 
-Resultado consolidado da auditoria local do runtime do Neovim `0.12.6` (LuaJIT `2.1.1795877850`, libuv `1.53.0`), do bridge `mlua` do `blink.cmp` e do smoke-test de `eventfd` + `vim.uv.new_poll`.
-
----
-
-## 1. Princípio Arquitetural
-
-- **Neovim puro** é dono de: buffers, undo, janelas/splits, renderização, protocolo LSP base, Tree-sitter base, `vim.diagnostic`, `vim.snippet`, `gc`/`gcc`, OSC 52.
-- **Um único `cdylib` Rust (`mlua` `luajit`)** é dono de: busca/indexação, fuzzy ranking, grep/replace paralelo, scan/watch de arquivos, git engine, persistência (bookmarks/sessões), runners paralelos e serviços opcionais (live-server).
-- **Casca fina em Lua (`lua/weld/`)** é dona de: keymaps (paridade LazyVim + customizações do usuário), autocmds, UI de floats/statusline e tradução entre estado do editor e jobs Rust.
+Findings from a local audit of the Neovim `0.12.6` runtime (LuaJIT `2.1.1795877850`, libuv `1.53.0`), of `blink.cmp`'s `mlua` bridge, and of a smoke test of `eventfd` + `vim.uv.new_poll`.
 
 ---
 
-## 2. Matriz: Neovim 0.12.6 Nativo vs. Implementação Própria
+## 1. Architectural Principle
 
-| Área | Reaproveitar no Neovim 0.12.6 | O que o plugin Rust/Lua constrói |
+- **Plain Neovim** owns: buffers, undo, windows/splits, rendering, the base LSP protocol, base Tree-sitter, `vim.diagnostic`, `vim.snippet`, `gc`/`gcc`, OSC 52.
+- **One Rust `cdylib` (`mlua` `luajit`)** owns: search/indexing, fuzzy ranking, parallel grep/replace, file scanning/watching, the git engine, persistence (bookmarks/sessions), parallel runners and optional services (live server).
+- **A thin Lua shell (`lua/weld/`)** owns: keymaps (LazyVim parity + the user's customizations), autocmds, the UI of floats/statusline, and the translation between editor state and Rust jobs.
+
+---
+
+## 2. Matrix: Native Neovim 0.12.6 vs. Our Own
+
+| Area | Reused from Neovim 0.12.6 | What the Rust/Lua plugin builds |
 |---|---|---|
-| **LSP & Inlay Hints** | `vim.lsp.config`, `vim.lsp.enable`, `LspAttach`, `client:supports_method`, `vim.lsp.inlay_hint.enable`, `vim.lsp.buf.*` | Presets enxutos em `lsp/*.lua` só pros ~14 servidores usados (cmd, root markers, settings). Desabilita `documentHighlight` no `LspAttach` conforme config do usuário. |
-| **Diagnósticos** | `vim.diagnostic.config/get/set/jump/open_float/setqflist`, `DiagnosticChanged` | Linters externos publicam em namespaces dedicados; painel de problemas (Trouble-like) lê direto de `vim.diagnostic.get`. |
-| **Tree-sitter** | `vim.treesitter.start`, `language.add/register`, `foldexpr`, `select()`, `query.get` | Reaproveita parsers `.so` e queries `.scm` fixados juntos; textobjects (`af`/`if`, `ac`/`ic`, `ao`/`io`, etc.) e `]f`/`[f`, `]c`/`[c`, `]a`/`[a` sobre `query.get`. |
-| **Comentários & Snippets** | `gc`/`gcc`/`'commentstring'` nativos; `vim.snippet.expand/jump/active/stop` | Carregamento/descoberta rápida de catálogos de snippets em Rust; expansão e tabstops ficam 100% no `vim.snippet` nativo. |
-| **Completion** | `vim.lsp.completion.enable/get`, `complete()`, hooks `cmp`/`convert` | Fase inicial sobre completion nativo + ranking/frecency/indexação (buffer/path/snippets) em Rust; se evoluir pra menu unificado custom, cobrir `itemDefaults`, `resolve`, `additionalTextEdits`, UTF-16 offsets e snippets antes da troca. |
-| **Copilot (Inline AI)** | **`vim.lsp.inline_completion.enable/get/select`** (nativo no 0.12.6!) | Configurar `copilot-language-server --stdio`, fluxo de sign-in e toggle `<leader>ac` (OFF por padrão) coordenando `<Tab>` com popup de completion e snippets. |
-| **Picker, Grep & Replace** | `nvim_open_win`, quickfix, `vim.ui.select/input` | Streaming de arquivos (`ignore`), ranking (`nucleo-matcher`) e grep (`grep-searcher`/`grep-regex`) em threads Rust; replace com preview por byte-range, validação de `changedtick`/conteúdo e escrita atômica (`tempfile`). |
-| **File Explorer** | `vim.fs.dir/root`, `vim.ui.open` | Listagem cancelável + watcher/invalidação em Rust; árvore, preview e mutações em Lua (enviando `workspace/willRenameFiles`/`didRenameFiles` pro LSP). |
-| **Git Signs & Hunks** | `vim.text.diff(..., { result_type = 'indices' })`, `nvim_buf_attach`, extmarks | Plumbing/index Git (ou `gix`) mantendo baselines staged/unstaged separados, diff contra buffer vivo (incluindo edições não salvas) e validação de contexto antes de stage hunk. Fluxo pesado Git: `lazygit` em terminal float/pane. |
-| **Format & Lint** | `vim.lsp.buf.format`, `vim.system`, `vim.diagnostic.set` | Roteamento por filetype/root (1 dono por buffer), format-on-save com snapshot + timeout curto; lint assíncrono (`golangci-lint --allow-parallel-runners`, `hadolint`, `shellcheck`, `sqlfluff`, `markdownlint-cli2`) descartando resultados stale. |
-| **Micro-UX de Edição** | `vim.keymap.set` (`expr`), `nvim_buf_set_text`, extmarks, jumplist | Autopairs contextuais via TS, `mini.ai` textobjects, Flash labels via extmarks, Better Escape (`jj`) com timeout local. Testar undo, macros e `.` repeat. |
-| **Statusline / UI / Notifs** | `'statusline'`, `'statuscolumn'`, `vim.notify`, `vim.ui.input` | Statusline/statuscolumn leves em Lua lendo estado em cache; evitar acoplar em `vim.ui_attach` experimental por padrão (manter cmdline flutuante opcional atrás de flag). |
-| **Harpoon / Sessões / Trouble / TODOs** | `:mksession`, ShaDa, `vim.diagnostic.get`, `documentSymbol` | Bookmarks ordenados por projeto e metadados persistidos em Rust; TODOs alimentados pela mesma engine de grep. |
-| **Tema Omarchy & Transparência** | `:colorscheme`, `ColorScheme`, `nvim_set_hl`, `vim.uv.new_fs_event` | Watch no diretório pai do tema (para atomic swaps) com debounce + reaplicação automática de transparência e `ColorColumn` no `ColorScheme`. |
-| **OSC 52 & Navegação Panes** | `vim.ui.clipboard.osc52`, `wincmd`, `vim.system` | Tenta `wincmd` primeiro; na borda chama `herdr pane focus --current --direction <dir>` (verificado no `herdr 0.9.5`) ou `tmux select-pane`. |
-| **Live Server** | `vim.ui.open` | Feature flag opcional em Rust (`tokio` + `axum` + SSE em loopback + `notify` recursivo, corrigindo o bug do Linux no `live-server.nvim`). |
+| **LSP & Inlay Hints** | `vim.lsp.config`, `vim.lsp.enable`, `LspAttach`, `client:supports_method`, `vim.lsp.inlay_hint.enable`, `vim.lsp.buf.*` | Lean presets in `lsp/*.lua`, only for the ~14 servers in use (cmd, root markers, settings). Turns `documentHighlight` off on `LspAttach`, as the user's config does. |
+| **Diagnostics** | `vim.diagnostic.config/get/set/jump/open_float/setqflist`, `DiagnosticChanged` | External linters publish in their own namespaces; the problems panel (Trouble-like) reads straight from `vim.diagnostic.get`. |
+| **Tree-sitter** | `vim.treesitter.start`, `language.add/register`, `foldexpr`, `select()`, `query.get` | Reuses `.so` parsers and `.scm` queries pinned together; textobjects (`af`/`if`, `ac`/`ic`, `ao`/`io`, etc.) and `]f`/`[f`, `]c`/`[c`, `]a`/`[a` on top of `query.get`. |
+| **Comments & Snippets** | Native `gc`/`gcc`/`'commentstring'`; `vim.snippet.expand/jump/active/stop` | Fast loading/discovery of snippet catalogs in Rust; expansion and tabstops stay 100% in the native `vim.snippet`. |
+| **Completion** | `vim.lsp.completion.enable/get`, `complete()`, `cmp`/`convert` hooks | First on top of native completion, with ranking/frecency/indexing (buffer/path/snippets) in Rust; before a custom unified menu, cover `itemDefaults`, `resolve`, `additionalTextEdits`, UTF-16 offsets and snippets. |
+| **Copilot (Inline AI)** | **`vim.lsp.inline_completion.enable/get/select`** (native in 0.12.6!) | Set up `copilot-language-server --stdio`, the sign-in flow and the `<leader>ac` toggle (OFF by default), coordinating `<Tab>` with the completion popup and snippets. |
+| **Picker, Grep & Replace** | `nvim_open_win`, quickfix, `vim.ui.select/input` | File streaming (`ignore`), ranking (`nucleo-matcher`) and grep (`grep-searcher`/`grep-regex`) on Rust threads; replace with a byte-range preview, `changedtick`/content validation and atomic writes (`tempfile`). |
+| **File Explorer** | `vim.fs.dir/root`, `vim.ui.open` | Cancelable listing + watcher/invalidation in Rust; tree, preview and mutations in Lua (sending `workspace/willRenameFiles`/`didRenameFiles` to the LSP). |
+| **Git Signs & Hunks** | `vim.text.diff(..., { result_type = 'indices' })`, `nvim_buf_attach`, extmarks | Git plumbing/index (or `gix`) with separate staged/unstaged baselines, a diff against the live buffer (unsaved edits included) and context validation before staging a hunk. Heavy Git work: `lazygit` in a terminal float/pane. |
+| **Format & Lint** | `vim.lsp.buf.format`, `vim.system`, `vim.diagnostic.set` | Routing by filetype/root (one owner per buffer), format on save with a snapshot + short timeout; asynchronous lint (`golangci-lint --allow-parallel-runners`, `hadolint`, `shellcheck`, `sqlfluff`, `markdownlint-cli2`) that drops stale results. |
+| **Editing Micro-UX** | `vim.keymap.set` (`expr`), `nvim_buf_set_text`, extmarks, jumplist | Contextual autopairs through TS, `mini.ai` textobjects, Flash labels with extmarks, Better Escape (`jj`) with a local timeout. Test undo, macros and `.` repeat. |
+| **Statusline / UI / Notifications** | `'statusline'`, `'statuscolumn'`, `vim.notify`, `vim.ui.input` | Light statusline/statuscolumn in Lua reading cached state; avoid depending on the experimental `vim.ui_attach` by default (the floating cmdline stays optional, behind a flag). |
+| **Harpoon / Sessions / Trouble / TODOs** | `:mksession`, ShaDa, `vim.diagnostic.get`, `documentSymbol` | Ordered bookmarks per project and metadata persisted in Rust; TODOs fed by the same grep engine. |
+| **Omarchy Theme & Transparency** | `:colorscheme`, `ColorScheme`, `nvim_set_hl`, `vim.uv.new_fs_event` | A watch on the theme's parent directory (for atomic swaps) with a debounce + transparency and `ColorColumn` applied again on `ColorScheme`. |
+| **OSC 52 & Pane Navigation** | `vim.ui.clipboard.osc52`, `wincmd`, `vim.system` | Tries `wincmd` first; at the edge calls `herdr pane focus --current --direction <dir>` (checked on `herdr 0.9.5`) or `tmux select-pane`. |
+| **Live Server** | `vim.ui.open` | Optional feature flag in Rust (`tokio` + `axum` + SSE on loopback + recursive `notify`, fixing the Linux bug of `live-server.nvim`). |
 
 ---
 
-## 3. Ponte Assíncrona Rust ↔ Neovim (`mlua` + `eventfd`)
+## 3. Asynchronous Bridge Rust ↔ Neovim (`mlua` + `eventfd`)
 
-Escolhido o padrão **fila limitada em Rust + Linux `eventfd` observado por `vim.uv.new_poll`**:
-- **Zero wakeups periódicos** em idle (diferente de timer polling).
-- **Zero acoplamento à ABI interna do Neovim** (linka só contra LuaJIT 2.1 estável via `mlua = { version = "=0.11.6", features = ["module", "luajit"] }`, carregado via `package.loadlib(abs_path, "luaopen_weld_nvim")`).
-- **Fluxo seguro de threads:**
-  1. Lua chama `submit`/`cancel`/`drain`/`shutdown` passando snapshots/IDs owned. Workers Rust **nunca** tocam no estado Lua.
-  2. Ao publicar um lote na fila (`crossbeam-channel` bounded), o worker sinaliza o `eventfd` (`EFD_NONBLOCK | EFD_CLOEXEC` via `rustix`).
-  3. O callback rápido de `vim.uv.new_poll` pausa o watcher e chama `vim.schedule`.
-  4. Na main loop do Neovim, o callback lê/limpa o `eventfd` **antes** de drenar um lote limitado por tempo; se restar item, agenda outro drain; quando esvaziar, rearma o poll.
-  5. Antes de aplicar qualquer efeito no buffer, valida `generation` do request, `nvim_buf_is_valid` e `changedtick`.
-- **Contenção de falhas e shutdown limpo:**
-  - `panic = "unwind"` + `std::panic::catch_unwind` em **todo** export Lua, init de módulo, callback e job worker → erros viram erro Lua/job estruturado, nunca derrubam o Neovim.
-  - No `VimLeavePre`: invalida callbacks, cancela jobs, fecha poll handle, libera FD sem dar `join()` bloqueante na thread do editor.
+The pattern chosen is a **bounded queue in Rust + a Linux `eventfd` watched by `vim.uv.new_poll`**:
+- **No periodic wakeups** when idle (unlike timer polling).
+- **No coupling to Neovim's internal ABI** (it links only against the stable LuaJIT 2.1 through `mlua = { version = "=0.11.6", features = ["module", "luajit"] }`, loaded with `package.loadlib(abs_path, "luaopen_weld_nvim")`).
+- **Safe flow between threads:**
+  1. Lua calls `submit`/`cancel`/`drain`/`shutdown` with owned snapshots/IDs. Rust workers **never** touch Lua state.
+  2. After publishing a batch in the queue (bounded `crossbeam-channel`), the worker signals the `eventfd` (`EFD_NONBLOCK | EFD_CLOEXEC` through `rustix`).
+  3. The fast `vim.uv.new_poll` callback pauses the watcher and calls `vim.schedule`.
+  4. On Neovim's main loop, the callback reads/clears the `eventfd` **before** draining a time-limited batch; if items remain, it schedules another drain; once empty, it arms the poll again.
+  5. Before any effect on a buffer, it checks the request's `generation`, `nvim_buf_is_valid` and `changedtick`.
+- **Failure containment and clean shutdown:**
+  - `panic = "unwind"` + `std::panic::catch_unwind` in **every** Lua export, module init, callback and job worker → failures become a structured Lua/job error and never take Neovim down.
+  - On `VimLeavePre`: invalidates callbacks, cancels jobs, closes the poll handle and frees the FD without a blocking `join()` on the editor's thread.
 
 ---
 
-## 4. Estrutura do Workspace Cargo & Crates
+## 4. Cargo Workspace & Crates
 
 ```text
 weld/
 ├── Cargo.toml                  # workspace (resolver = "2", panic = "unwind")
-├── Cargo.lock                  # commitado (builds com --locked)
+├── Cargo.lock                  # committed (builds use --locked)
 ├── mise.toml                   # rust = "stable"
 ├── crates/
-│   ├── weld-core/            # Rust puro (zero deps Neovim, 100% testável com cargo test)
+│   ├── weld-core/              # pure Rust (no Neovim dependency, 100% testable with cargo test)
 │   │   └── deps: nucleo-matcher, ignore, grep-searcher, grep-regex, serde, serde_json, toml, tempfile
-│   │       (opcionais por feature: frizbee, gix, notify, tokio+axum+tower-http para live-server)
-│   └── weld-nvim/            # cdylib (mlua =0.11.6 luajit, rustix eventfd, crossbeam-channel, thread pool)
-├── lua/weld/                 # casca fina: shim loader, async drain, keymaps, autocmds, UI floats
-├── nvim-config/                # config standalone para testar com `NVIM_APPNAME=weld nvim`
+│   │       (optional by feature: frizbee, gix, notify, tokio+axum+tower-http for the live server)
+│   └── weld-nvim/              # cdylib (mlua =0.11.6 luajit, rustix eventfd, crossbeam-channel, thread pool)
+├── lua/weld/                   # thin shell: shim loader, async drain, keymaps, autocmds, UI floats
+├── nvim-config/                # standalone config, also for `NVIM_APPNAME=weld nvim`
 └── docs/
     ├── 01-lazyvim-native-inventory.md
     └── 02-architecture-and-roadmap.md
@@ -73,10 +73,10 @@ weld/
 
 ---
 
-## 5. Migração Strangler Fig (Sem Quebrar Seu Setup Atual)
+## 5. Strangler Fig Migration (Without Breaking the Existing Setup)
 
-1. **Perfil isolado em paralelo:** testar tudo via `NVIM_APPNAME=weld nvim` (config/data/state/cache isolados do LazyVim).
-2. **Fase 1 — Base nativa + ponte Rust validada:** options/keymaps/autocmds do LazyVim + LSP (`vim.lsp.config`) + diagnósticos + Tree-sitter + comentários/snippets + OSC 52 + `herdr`/tmux + Copilot nativo (`vim.lsp.inline_completion`) + tema transparente/Omarchy + `.so` Rust carregando com `eventfd` + `vim.uv.new_poll`.
-3. **Fase 2 — Módulos read-only em Rust:** file picker (`nucleo` + `ignore`), live grep (`grep-searcher`), file explorer, TODOs e painel de diagnósticos/símbolos.
-4. **Fase 3 — Escritas & Completion:** search & replace atômico, file ops no explorer (com rename LSP), git signs/hunks, format-on-save/lint runner e ranking/completion unificado em Rust.
-5. **Fase 4 — Micro-UX final & Corte do LazyVim:** harpoon, sessões, flash, autopair, which-key, statusline, `mini.ai`, `render-markdown`, live-server opcional → trocar `~/.config/nvim` pro perfil puro e remover `lazy.nvim`/`LazyVim`.
+1. **Isolated profile side by side:** test everything with `NVIM_APPNAME=weld nvim` (config/data/state/cache apart from LazyVim).
+2. **Phase 1 — Native base + a proven Rust bridge:** LazyVim's options/keymaps/autocmds + LSP (`vim.lsp.config`) + diagnostics + Tree-sitter + comments/snippets + OSC 52 + `herdr`/tmux + native Copilot (`vim.lsp.inline_completion`) + transparent/Omarchy theme + the Rust `.so` loading with `eventfd` + `vim.uv.new_poll`.
+3. **Phase 2 — Read-only modules in Rust:** file picker (`nucleo` + `ignore`), live grep (`grep-searcher`), file explorer, TODOs and the diagnostics/symbols panel.
+4. **Phase 3 — Writes & Completion:** atomic search & replace, file operations in the explorer (with LSP rename), git signs/hunks, format-on-save/lint runner and unified ranking/completion in Rust.
+5. **Phase 4 — Final micro-UX & cutting LazyVim:** harpoon, sessions, flash, autopair, which-key, statusline, `mini.ai`, `render-markdown`, optional live server → switch `~/.config/nvim` to the plain profile and remove `lazy.nvim`/`LazyVim`.
