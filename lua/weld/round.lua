@@ -216,6 +216,23 @@ function M.frame(width)
   }
 end
 
+--- What makes a float `width` cells wide a rounded panel, as keys of its config, and the group for its text. A corner
+--- is two cells and a border one: the others are in the title and the footer. `outlined` as in terminals without images.
+function M.border(width, outlined)
+  if outlined or not terminal then
+    return { border = "rounded" }, "Normal"
+  end
+  local frame = M.frame(width + 2)
+  local first, last = table.remove(frame.top, 1), table.remove(frame.top)
+  local start, stop = table.remove(frame.bottom, 1), table.remove(frame.bottom)
+  local side = frame.side
+  return {
+    border = { first, side, last, side, stop, side, start, side },
+    title = frame.top,
+    footer = frame.bottom,
+  }, "WeldPanel"
+end
+
 --- The three rows of a field with round ends, as chunks; the middle one leaves `width - 8` cells for text.
 function M.field(width)
   local left = piece("l", 4, 3, 1.5)
