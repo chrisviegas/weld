@@ -274,6 +274,13 @@ function M.pill(buf, row, width, open)
   end
   local edge = round.filled() and "WeldPillEdge" or "WeldPillEdgeLoose"
   api.nvim_buf_set_extmark(buf, ns, row, 0, { end_row = row + 1, hl_group = "WeldGitPill", hl_eol = true, strict = false })
+  -- A closed fold is not filled past its text by `hl_eol`.
+  local used = width_of(api.nvim_buf_get_lines(buf, row, row + 1, false)[1])
+  if open and used < width - 1 then
+    api.nvim_buf_set_extmark(buf, ns, row, 0, {
+      virt_text = { { (" "):rep(width - 1 - used), "WeldGitPill" } }, virt_text_win_col = used, hl_mode = "replace",
+    })
+  end
   for col, glyph in pairs({ [0] = not open and round.LEFT or nil, [width - 1] = round.RIGHT }) do
     api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = { { glyph, edge } }, virt_text_win_col = col, hl_mode = "replace" })
   end

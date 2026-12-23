@@ -877,7 +877,9 @@ end
 
 -- The diff keeps the colors of the colorscheme; a theme may give it others.
 local function links()
-  for _, name in ipairs({ "DiffAdd", "DiffDelete", "DiffChange", "DiffText" }) do
+  -- in these windows it only paints the rows that the other side has and this one lacks
+  api.nvim_set_hl(0, "DiffviewDiffDelete", { link = "WeldFaint" })
+  for _, name in ipairs({ "DiffAdd", "DiffChange", "DiffText" }) do
     api.nvim_set_hl(0, "Diffview" .. name, { link = name, default = true })
   end
 end

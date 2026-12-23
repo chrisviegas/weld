@@ -84,16 +84,28 @@ local function open_preview(contents, syntax, opts)
   opts.max_width = math.max(1, math.min(opts.max_width or 120, right - 4))
 
   local buf, win = open(contents, syntax, opts)
-  for row, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
-    if line:find("^─") and not line:find("[^─]") then -- Neovim's rule between parts: air is enough
-      vim.bo[buf].modifiable = true
-      api.nvim_buf_set_lines(buf, row - 1, row, false, { "" })
-      vim.bo[buf].modifiable = false
+  local lines, removed = api.nvim_buf_get_lines(buf, 0, -1, false), 0
+  vim.bo[buf].modifiable = true
+  for row = #lines, 1, -1 do
+    if lines[row]:find("^─") and not lines[row]:find("[^─]") then -- Neovim's rule between parts: air is enough
+      local fence = (lines[row - 1] or ""):find("^%s*```") -- an empty row already
+      api.nvim_buf_set_lines(buf, row - 1, row, false, fence and {} or { "" })
+      removed = removed + (fence and 1 or 0)
+    end
+  end
+  vim.bo[buf].modifiable = false
+  if vim.bo[buf].filetype == "markdown" then -- the panel has its own air at the top and the bottom
+    local last = api.nvim_buf_line_count(buf)
+    for _, row in ipairs({ 1, last > 1 and last or nil }) do
+      if api.nvim_buf_get_lines(buf, row - 1, row, false)[1]:find("^%s*```") then
+        api.nvim_buf_set_extmark(buf, api.nvim_create_namespace("weld_lsp_look"), row - 1, 0, { conceal_lines = "" })
+        removed = removed + 1
+      end
     end
   end
   local config = api.nvim_win_get_config(win)
   if opts._update_win then
-    dress(win, config.width)
+    dress(win, config.width, { height = math.max(1, config.height - removed) })
   elseif vim.w[win].weld_look then
     return buf, win -- it was already open and now has the focus
   else
@@ -107,7 +119,7 @@ local function open_preview(contents, syntax, opts)
         col = math.max(0, math.min(at.col - 3, right - width - 2)), -- the text starts at the cursor
       }
     end
-    extra.height = config.height + (title and 1 or 0)
+    extra.height = math.max(1, config.height - removed) + (title and 1 or 0)
     dress(win, width, extra)
     vim.w[win].weld_look = true
     vim.wo[win].foldcolumn = "1"
