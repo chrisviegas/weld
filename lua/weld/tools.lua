@@ -116,20 +116,6 @@ function tools.trouble()
       end
     end, { desc = spec[3] .. " Trouble/Quickfix Item" })
   end
-
-  -- The symbols in the statusline need a server that has them.
-  api.nvim_create_autocmd("LspAttach", {
-    callback = function(ev)
-      local client = vim.lsp.get_client_by_id(ev.data.client_id)
-      if client and client:supports_method("textDocument/documentSymbol") then
-        vim.schedule(function()
-          require("weld.trouble")
-          vim.cmd.redrawstatus()
-        end)
-        return true
-      end
-    end,
-  })
 end
 
 function tools.todo()

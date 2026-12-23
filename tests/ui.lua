@@ -344,21 +344,60 @@ check("messages become notifications, long ones a split", function()
   end)
 end)
 
-check("showcmd and recording reach the statusline", function()
-  local function statusline()
-    return lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = 100 }).str")
+check("the island keeps its place and says only what matters", function()
+  local function island()
+    return lua([[
+      local text = vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str
+      local from, to = text:find("\u{e0b6}.*\u{e0b4}")
+      return { text = text:sub(from, to), at = vim.api.nvim_strwidth(text:sub(1, from - 1)), width = vim.api.nvim_strwidth(text:sub(from, to)) }
+    ]])
   end
-  assert(statusline():find("NORMAL", 1, true) and statusline():find("a.txt", 1, true), statusline())
+  local function shows(text)
+    return function()
+      return island().text:find(text, 1, true) ~= nil
+    end
+  end
+  assert(lua("return vim.o.laststatus") == 0 and lua("return vim.o.showtabline") == 2)
+  local before = island()
+  assert(before.width == 40 and before.at == 30, vim.inspect(before))
+  assert(before.text:find("● a.txt", 1, true) and before.text:find("1:1", 1, true), before.text)
   input("qz")
-  wait("recording", function()
-    return statusline():find("recording @z", 1, true) ~= nil
-  end)
+  wait("recording", shows("recording @z"))
   input("q")
   wait("stopped", function()
-    return not statusline():find("recording", 1, true)
+    return not shows("recording")()
   end)
-  lua([[vim.b.gitsigns_status_dict = { added = 3, changed = 0, removed = 12 }]])
-  assert(statusline():find("3", 1, true) and statusline():find("12", 1, true), statusline())
+  input("2d")
+  wait("pending keys", shows("2d"))
+  local pending = island()
+  assert(pending.at == before.at and pending.width == before.width, vim.inspect(pending))
+  input("<Esc>")
+  wait("keys gone", function()
+    return island().text == before.text
+  end)
+
+  lua([[vim.fn.mkdir("x/deep", "p") vim.fn.mkdir("y/deep", "p")
+    vim.cmd.edit("x/deep/a.txt") vim.cmd.tabedit("y/deep/a.txt") vim.cmd.tabedit("100%.txt")]])
+  assert(shows("● 100%.txt")(), island().text)
+  local all = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
+  assert(all:find("a.txt   a.txt   \u{e0b6}"), all)
+  lua("vim.cmd.tabprevious()")
+  assert(shows("● y/…/a.txt")(), island().text)
+  lua([[vim.cmd("silent! %bwipeout! | tabonly") vim.cmd.edit(...)]], file)
+  assert(shows("● a.txt")(), island().text)
+
+  lua("vim.cmd.help()")
+  assert(shows("● help help")(), island().text)
+  lua("vim.cmd.helpclose() vim.cmd.copen()")
+  assert(shows("● Quickfix")(), island().text)
+  lua("vim.cmd.cclose() _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = 'editor', row = 5, col = 5, width = 5, height = 5 })")
+  assert(shows("● a.txt")(), "a small float took the island: " .. island().text)
+  lua("vim.api.nvim_win_close(_G.float, true)")
+
+  lua([[vim.o.columns = 40 vim.cmd.edit(("long"):rep(20) .. ".txt")]])
+  local narrow = island()
+  assert(narrow.width <= 40 and narrow.text:find("…", 1, true), vim.inspect(narrow))
+  lua([[vim.cmd("bwipeout!") vim.o.columns = 100 vim.cmd.edit(...)]], file)
 end)
 
 check("LSP progress ends and disappears", function()

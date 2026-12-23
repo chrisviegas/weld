@@ -1,138 +1,154 @@
--- LazyVim's lualine: same sections, icons, separators and per-mode colours, from the same lualine theme.
+-- The island: one pill centred in the top row (the tabline) instead of a statusline. A dot in the mode's color, the
+-- file, the branch and the position; anything else is there only while it has something to say.
 local M = {}
 local api, fn = vim.api, vim.fn
+local round = require("weld.round")
 
-local MODES = {
-  n = { "NORMAL", "normal" },
-  no = { "O-PENDING", "normal" },
-  v = { "VISUAL", "visual" },
-  V = { "V-LINE", "visual" },
-  ["\22"] = { "V-BLOCK", "visual" },
-  s = { "SELECT", "visual" },
-  S = { "S-LINE", "visual" },
-  ["\19"] = { "S-BLOCK", "visual" },
-  i = { "INSERT", "insert" },
-  R = { "REPLACE", "replace" },
-  Rv = { "V-REPLACE", "replace" },
-  c = { "COMMAND", "command" },
-  cv = { "EX", "command" },
-  r = { "REPLACE", "replace" },
-  rm = { "MORE", "command" },
-  ["r?"] = { "CONFIRM", "command" },
-  ["!"] = { "SHELL", "normal" },
-  t = { "TERMINAL", "terminal" },
+local WIDTH = 36 -- of its text at least, so that most files get the same island
+local AIR = 9 -- between file and branch; what comes and goes takes from it and moves nothing else
+local BRANCH, TAB = 24, 20 -- longest names
+local PAGE, PILL = "%#WeldIslandPage#", "%#WeldIsland#"
+
+local MODES = { -- by first letter; the names are those of the lualine themes
+  v = "visual",
+  V = "visual",
+  ["\22"] = "visual",
+  s = "visual",
+  S = "visual",
+  ["\19"] = "visual",
+  i = "insert",
+  R = "replace",
+  r = "command",
+  c = "command",
+  t = "terminal",
 }
-
-local LEFT, RIGHT = "\u{e0b0}", "\u{e0b2}"
-local THIN_LEFT, THIN_RIGHT = "\u{e0b1}", "\u{e0b3}"
-
-local DIAGNOSTICS = {
-  { "Error", "\u{f057} " },
-  { "Warn", "\u{f071} " },
-  { "Info", "\u{f05a} " },
-  { "Hint", "\u{f0eb} " },
-}
-local DIFF =
-  { { "Add", "\u{f0fe} ", "added" }, { "Change", "\u{f14b} ", "changed" }, { "Delete", "\u{f146} ", "removed" } }
-
-local function escape(text)
-  return (text:gsub("%%", "%%%%"))
-end
 
 -- Highlights --------------------------------------------------------------------------------------
 
--- The first group with a color, as lualine picks them, or the fallback.
-local SOURCES = {
-  Error = { "DiagnosticError", "DiffDelete", fallback = 0xe32636 },
-  Warn = { "DiagnosticWarn", "DiffText", fallback = 0xffa500 },
-  Info = { "DiagnosticInfo", "Normal", fallback = 0xffffff },
-  Hint = { "DiagnosticHint", "DiffChange", fallback = 0x273faf },
-  Add = { "GitSignsAdd", "diffAdded", "DiffAdd", fallback = 0x90ee90 },
-  Change = { "GitSignsChange", "diffChanged", "DiffChange", fallback = 0xf0e130 },
-  Delete = { "GitSignsDelete", "diffRemoved", "DiffDelete", fallback = 0xff0038 },
-  Root = { "Special" },
-  Command = { "Statement" },
-  Recording = { "Constant" },
-  Modified = { "MatchParen", style = true },
-  Filename = { "Bold", style = true },
+local defined = false
+
+local function define()
+  defined = true
+  local c = round.colors()
+  local theme = require("weld.theme.lualine")()
+  local groups = {
+    Page = { fg = c.faint },
+    [""] = { fg = c.text, bg = c.panel },
+    Name = { fg = c.text, bg = c.panel, bold = true },
+    Muted = { fg = c.muted, bg = c.panel },
+    Error = { fg = c.error, bg = c.panel },
+    Warn = { fg = c.warn, bg = c.panel },
+  }
+  for _, mode in ipairs({ "normal", "visual", "insert", "replace", "command", "terminal" }) do
+    local a = (theme[mode] or theme.normal).a
+    local color = type(a) == "table" and a.bg or -1
+    color = type(color) == "string" and api.nvim_get_color_by_name(color) or color
+    if color < 0 or round.contrast(color, c.panel) < 1.5 then
+      color = c.accent
+    end
+    groups[mode] = { fg = color, bg = c.panel }
+  end
+  for name, spec in pairs(groups) do
+    api.nvim_set_hl(0, "WeldIsland" .. name, spec)
+  end
+  api.nvim_set_hl(0, "TabLineFill", {}) -- it would shine through around the island
+end
+
+-- What a window is called -------------------------------------------------------------------------
+
+local LABELS = {
+  gitcommit = "Commit message",
+  gitrebase = "Rebase",
+  ["grug-far"] = "Search and replace",
+  weld_explorer = "Files",
+  weld_noice = "Messages",
 }
 
--- Sections past the middle take the colors of their mirror image.
-local MIRROR = { x = "c", y = "b", z = "a" }
-
-local theme ---@type table? the lualine theme
-local defined = {} ---@type table<string, true>
-local mode = "normal"
-
-local function number(color)
-  local value = type(color) == "string" and api.nvim_get_color_by_name(color) or color
-  return value ~= -1 and value or nil
-end
-
---- Colors of a section in the current mode.
-local function colors(section)
-  theme = theme or require("weld.theme.lualine")()
-  local active, normal, mirror = theme[mode] or {}, theme.normal, MIRROR[section]
-  local spec = active[section] or active[mirror] or normal[section] or normal[mirror] or {}
-  if type(spec) == "string" then
-    return api.nvim_get_hl(0, { name = spec, link = false })
+--- Name of a window that is not a file: a list, a panel, a terminal.
+local function label(win, buf)
+  local bo, name = vim.bo[buf], api.nvim_buf_get_name(buf)
+  if bo.buftype == "terminal" then
+    return vim.fs.basename(name:match("//%d+:(%S+)") or "Terminal")
+  elseif bo.buftype == "quickfix" then
+    return fn.win_gettype(win) == "loclist" and "Location list" or "Quickfix"
+  elseif fn.win_gettype(win) == "command" then
+    return "Command line"
+  elseif LABELS[bo.filetype] then
+    return LABELS[bo.filetype]
+  elseif vim.startswith(name, fn.stdpath("data") .. "/scratch/") then
+    return "Scratch"
+  elseif bo.buftype == "" or bo.buftype == "help" or name:find("^gitsigns://") or name:find("^neogit://") then
+    return
   end
-  return { fg = number(spec.fg), bg = number(spec.bg), bold = (spec.gui or ""):find("bold") ~= nil }
+  -- NeogitStatus, weld_trouble, gitsigns-blame
+  local text = bo.filetype:gsub("^weld_", ""):gsub("^gitsigns%-", ""):gsub("(%l)(%u)", "%1 %2"):gsub("[_%-]", " ")
+  return text == "" and "Scratch" or text:sub(1, 1):upper() .. text:sub(2):lower()
 end
 
---- Statusline markup that starts a highlight: the section's own, or one of SOURCES (or a group) on its background.
-local function hl(section, name)
-  local group = "WeldStatus" .. section .. mode .. (name or "")
-  if not defined[group] then
-    defined[group] = true
-    local spec = colors(section)
-    if name then
-      local source = SOURCES[name] or { name }
-      spec.fg, spec.bold = source.fallback or spec.fg, nil
-      for _, from in ipairs(source) do
-        local found = api.nvim_get_hl(0, { name = from, link = false })
-        local fg = found[found.reverse and "bg" or "fg"] or found.sp
-        if source.style then
-          spec.bold, spec.italic = found.bold, found.italic
-        end
-        if fg then
-          spec.fg = fg
-          break
-        end
+--- The folder that tells a file from the loaded ones with the same name.
+local function folder(buf, path)
+  local parts, same = vim.split(path, "/", { plain = true }), 0
+  for _, other in ipairs(api.nvim_list_bufs()) do
+    if other ~= buf and api.nvim_buf_is_loaded(other) and vim.bo[other].buflisted then
+      local theirs, count = vim.split(api.nvim_buf_get_name(other), "/", { plain = true }), 0
+      while parts[#parts - count] and parts[#parts - count] == theirs[#theirs - count] do
+        count = count + 1
       end
+      same = math.max(same, count)
     end
-    api.nvim_set_hl(0, group, spec)
   end
-  return "%#" .. group .. "#"
+  return same > 0 and parts[#parts - same] and parts[#parts - same] .. (same > 1 and "/\u{2026}/" or "/") or ""
 end
 
---- A section separator, drawn in the colors of the sections it joins; nothing when their backgrounds are the same.
-local function edge(from, to, char)
-  local group = "WeldStatus" .. from .. mode .. "To" .. to
-  local fg, bg = colors(from).bg, colors(to).bg
-  if fg == bg then
-    return ""
+local names = {} ---@type table<integer, {tool:boolean, dir:string, text:string}>
+
+local function name_of(win)
+  local buf = api.nvim_win_get_buf(win)
+  if names[buf] then
+    return names[buf]
   end
-  if not defined[group] then
-    defined[group] = true
-    api.nvim_set_hl(0, group, { fg = fg, bg = bg })
+  local tool, dir, text = label(win, buf), "", nil
+  if not tool then
+    local path = api.nvim_buf_get_name(buf)
+    local rev, file = path:match("^gitsigns://.-//(:?[^:]+):(.+)$")
+    if not rev then
+      rev, file = path:match("^neogit://([^/]+)/(.+)$")
+    end
+    text = vim.fs.basename(file or path)
+    if rev then
+      dir = (rev == ":0" and "index" or #rev == 40 and rev:sub(1, 7) or rev) .. " "
+    elseif vim.bo[buf].buftype == "help" then
+      dir, text = "help ", text:gsub("%.txt$", "")
+    elseif text ~= "" then
+      dir = folder(buf, path)
+    end
   end
-  return "%#" .. group .. "#" .. char
+  names[buf] = { tool = tool ~= nil, dir = dir, text = tool or text ~= "" and text or "Untitled" }
+  return names[buf]
 end
 
--- Sections ----------------------------------------------------------------------------------------
+local shown ---@type integer?
 
----@class weld.StatusComponent
----@field text string statusline markup, without padding
----@field hl? string starts in this highlight
----@field sep? false no separator after it
+--- The window the island is about: the tree and small floats do not take it from the file they were opened on.
+local function window()
+  local win = api.nvim_get_current_win()
+  local buf = api.nvim_win_get_buf(win)
+  local aside = vim.bo[buf].filetype == "weld_explorer"
+    or api.nvim_win_get_config(win).relative ~= "" and vim.bo[buf].buftype ~= "terminal" and name_of(win).tool
+  if not aside or not shown or not api.nvim_win_is_valid(shown) or api.nvim_win_get_tabpage(shown) ~= api.nvim_get_current_tabpage() then
+    shown = win
+  end
+  return shown
+end
+
+-- Parts -------------------------------------------------------------------------------------------
 
 local branches = {} ---@type table<string, string|false> cleared by the timer
 
-local function branch()
-  local name = api.nvim_buf_get_name(0)
+local function branch(buf)
+  local name = api.nvim_buf_get_name(buf)
   if name:find("^term://") then
-    name = vim.fn.expand(name:match("^term://(.-)//") or "")
+    name = fn.expand(name:match("^term://(.-)//") or "")
   elseif name:find("^[%w-]+://") then
     return false
   end
@@ -144,159 +160,134 @@ local function branch()
   return branches[path]
 end
 
---- Name of the project, only when it is not the current directory.
-local function root_dir()
-  local root, cwd = require("weld.root").get(), vim.fs.normalize(vim.uv.cwd() or ".")
-  if root ~= cwd then
-    return { text = "\u{f126d}  " .. escape(vim.fs.basename(root)), hl = "Root" }
-  end
-end
+local counts = {} ---@type table<integer, table> diagnostics do not change the island while inserting
 
-local counts = {} ---@type table<integer, table> diagnostics do not change the bar while inserting
-
-local function diagnostics()
-  local buf = api.nvim_get_current_buf()
-  if api.nvim_get_mode().mode:sub(1, 1) ~= "i" then
+local function diagnostics(buf, mode)
+  if mode ~= "insert" then
     counts[buf] = vim.diagnostic.count(buf)
   end
-  local parts = {}
-  for severity, spec in ipairs(DIAGNOSTICS) do
-    local count = counts[buf] and counts[buf][severity] or 0
-    if count > 0 then
-      parts[#parts + 1] = hl("c", spec[1]) .. spec[2] .. count
+  return counts[buf] or {}
+end
+
+local function noice(name)
+  local loaded = package.loaded["weld.noice"]
+  return loaded and loaded.status[name]()
+end
+
+local function short(text, width)
+  return api.nvim_strwidth(text) > width and fn.strcharpart(text, 0, math.max(width, 1) - 1) .. "\u{2026}" or text
+end
+
+---@param chunks string[][] text and the end of a group's name
+local function measure(chunks, gap)
+  local width = math.max(#chunks - 1, 0) * gap
+  for _, chunk in ipairs(chunks) do
+    width = width + api.nvim_strwidth(chunk[1])
+  end
+  return width
+end
+
+local function markup(chunks, gap)
+  return table.concat(vim.tbl_map(function(chunk)
+    return "%#WeldIsland" .. chunk[2] .. "#" .. chunk[1]:gsub("%%", "%%%%")
+  end, chunks), PILL .. (" "):rep(gap))
+end
+
+--- Names of the other tabs, from the island outwards, as many as fit.
+local function tabs(from, to, step, room)
+  local ret, all = {}, api.nvim_list_tabpages()
+  for i = from, to, step do
+    local text = short(name_of(api.nvim_tabpage_get_win(all[i])).text, TAB)
+    local width = api.nvim_strwidth(text) + 3
+    local fits = width <= (i == to and room or room - 4)
+    if not fits then
+      text, width = "\u{2026}", 4
     end
-  end
-  return #parts > 0 and { text = table.concat(parts, " ") } or nil
-end
-
-local function file_icon()
-  if vim.bo.filetype == "" then
-    return
-  end
-  local icon, group, is_default = require("weld.icons").file(api.nvim_buf_get_name(0), vim.bo.filetype)
-  if is_default then
-    return { text = "\u{e612} ", sep = false }
-  end
-  return { text = icon .. " ", hl = group, sep = false }
-end
-
-local function pretty_path()
-  local path = fn.expand("%:p")
-  if path == "" then
-    return
-  end
-  path = vim.fs.normalize(path)
-  for _, base in ipairs({ vim.uv.cwd() or ".", require("weld.root").get() }) do
-    base = vim.fs.normalize(base)
-    if path:find(base, 1, true) == 1 then
-      path = path:sub(#base + 2)
+    if width > room then
+      break
+    end
+    room = room - width
+    text = ("%%%dT%s%%T"):format(api.nvim_tabpage_get_number(all[i]), text:gsub("%%", "%%%%"))
+    table.insert(ret, step > 0 and #ret + 1 or 1, step > 0 and "   " .. text or text .. "   ")
+    if not fits then
       break
     end
   end
-  local parts = vim.split(path, "/", { plain = true })
-  if #parts > 3 then
-    parts = { parts[1], "\u{2026}", parts[#parts - 1], parts[#parts] }
-  end
-  local text = escape(table.concat(parts, "/", 1, #parts - 1))
-  text = text .. (#parts > 1 and "/" or "")
-  local name = escape(parts[#parts])
-  text = text .. (vim.bo.modified and hl("c", "Modified") or hl("c", "Filename")) .. name .. hl("c")
-  if vim.bo.readonly then
-    text = text .. hl("c", "Modified") .. " \u{f033e} " .. hl("c")
-  end
-  return { text = text }
+  return table.concat(ret), room
 end
 
-local function symbols()
-  if vim.g.trouble_lualine == false or vim.b.trouble_lualine == false then
-    return
-  end
-  local current = mode
-  mode = "normal" -- the only background LazyVim gives them
-  hl("c")
-  mode = current
-  local trouble = package.loaded["weld.trouble"]
-  local ok, text = pcall(trouble and trouble.statusline or function() end, "WeldStatuscnormal")
-  return ok and text and text ~= "" and { text = text } or nil
-end
-
-local copilot_status = {} ---@type table<integer, string> client -> highlight
-
-local function copilot()
-  local client = vim.lsp.get_clients({ name = "copilot", bufnr = 0 })[1]
-  return client and { text = "\u{f4b8} ", hl = copilot_status[client.id] or "Root" } or nil
-end
-
-local function profiler()
-  local running = package.loaded["weld.profiler"] and package.loaded["weld.profiler"].is_enabled()
-  return running and { text = "\u{f0238} profiler", hl = "Error" } or nil
-end
-
-local function noice(name, group)
-  local loaded = package.loaded["weld.noice"]
-  local text = loaded and loaded.status[name]()
-  return text and { text = escape(text), hl = group } or nil
-end
-
-local function diff()
-  local parts, status = {}, vim.b.gitsigns_status_dict or {}
-  for _, spec in ipairs(DIFF) do
-    if (status[spec[3]] or 0) > 0 then
-      parts[#parts + 1] = hl("x", spec[1]) .. spec[2] .. status[spec[3]]
-    end
-  end
-  return #parts > 0 and { text = table.concat(parts, " ") } or nil
-end
-
----@param name string
----@param components table<integer, weld.StatusComponent> may have holes
-local function section(name, components, count, separator)
-  local out, last = {}, nil
-  for i = 1, count do
-    local component = components[i]
-    if component then
-      if last and last.sep ~= false then
-        out[#out + 1] = hl(name) .. separator
-      end
-      out[#out + 1] = hl(name, component.hl) .. " " .. component.text .. (component.sep == false and "" or " ")
-      last = component
-    end
-  end
-  return table.concat(out)
-end
+local SPACE = 3 -- between the things at the right
 
 function M.render()
-  local code = api.nvim_get_mode().mode
-  local label
-  label, mode = unpack(MODES[code] or MODES[code:sub(1, 2)] or MODES[code:sub(1, 1)] or MODES.n)
-  if vim.bo.filetype == "weld_explorer" then
-    local cwd = escape(fn.fnamemodify(fn.getcwd(), ":~"))
-    return hl("a") .. " " .. cwd .. " " .. edge("a", "c", LEFT) .. hl("c")
+  if not defined then
+    define()
+  end
+  local mode = MODES[api.nvim_get_mode().mode:sub(1, 1)] or "normal"
+  local win = window()
+  local buf = api.nvim_win_get_buf(win)
+  local bo, name = vim.bo[buf], name_of(win)
+
+  local left = { { "\u{25cf} ", mode }, { name.dir, "Muted" }, { name.text, "Name" } }
+  local right = {}
+  local head = branch(buf)
+  if head then
+    right[1] = { "\u{f418} " .. short(head, BRANCH), "Muted" }
+  end
+  local wanted = measure(left, 0) + AIR + measure(right, SPACE)
+  if not name.tool then
+    local digits = math.max(3, #tostring(api.nvim_buf_line_count(buf)))
+    local position = ("%%%dd:%%-2d"):format(digits):format(fn.line(".", win), fn.charcol(".", win))
+    wanted = wanted + SPACE + digits + 3
+    right[#right + 1] = { position, "Muted" }
   end
 
-  local head = branch()
-  local left = head and edge("a", "b", LEFT) .. hl("b") .. " \u{e0a0} " .. escape(head) .. " " .. edge("b", "c", LEFT)
-    or edge("a", "c", LEFT)
-  local line, last = fn.line("."), fn.line("$")
-  local progress = line == 1 and "Top" or line == last and "Bot" or ("%2d%%%%"):format(line / last * 100)
+  local function add(text, group)
+    left[#left + 1] = { " " .. text, group }
+  end
+  if bo.modified and not name.tool then
+    add("\u{2022}", "Warn")
+  end
+  if bo.readonly and bo.buftype == "" and not name.tool then
+    add("\u{f033e}", "Muted")
+  end
+  local count = diagnostics(buf, mode)
+  for severity, spec in ipairs({ { " \u{f057} ", "Error" }, { " \u{f071} ", "Warn" } }) do
+    if (count[severity] or 0) > 0 then
+      add(spec[1] .. count[severity], spec[2])
+    end
+  end
+  local recording = noice("mode")
+  if recording then
+    add(" " .. recording, "Error")
+  end
+  if package.loaded["weld.profiler"] and package.loaded["weld.profiler"].is_enabled() then
+    add(" profiler", "Error")
+  end
+  local keys = noice("command")
+  if keys then
+    table.insert(right, 1, { keys, "" })
+  end
 
-  return table.concat({
-    hl("a") .. " " .. label .. " ",
-    left .. "%<",
-    section("c", { root_dir(), diagnostics(), file_icon(), pretty_path(), symbols() }, 5, THIN_LEFT),
-    hl("c") .. "%=",
-    section("x", {
-      profiler(),
-      copilot(),
-      noice("command", "Command"),
-      noice("mode", "Recording"),
-      diff(),
-    }, 5, THIN_RIGHT),
-    edge("y", "x", RIGHT) .. hl("y"),
-    (" %s %3d:%-2d "):format(progress, line, fn.charcol(".")),
-    edge("z", "y", RIGHT) .. hl("z"),
-    os.date(" \u{f43a} %H:%M "),
+  local room = vim.o.columns - 4
+  while right[1] and measure(left, 0) + SPACE + measure(right, SPACE) > room do
+    table.remove(right, 1)
+  end
+  left[3][1] = short(name.text, room - measure(left, 0) + api.nvim_strwidth(name.text))
+  local used = measure(left, 0) + measure(right, SPACE)
+  local width = math.min(room, math.max(WIDTH, wanted, used + (right[1] and SPACE or 0)))
+  local island = table.concat({
+    "%#WeldPanelEdge#" .. round.LEFT .. PILL .. " ",
+    markup(left, 0),
+    PILL .. (" "):rep(width - used),
+    markup(right, SPACE),
+    PILL .. " %#WeldPanelEdge#" .. round.RIGHT,
   })
+
+  local before = math.floor((room - width) / 2)
+  local number = api.nvim_tabpage_get_number(0)
+  local last = #api.nvim_list_tabpages()
+  local others, free = tabs(number - 1, 1, -1, before)
+  return PAGE .. (" "):rep(free) .. others .. island .. PAGE .. tabs(number + 1, last, 1, room - width - before)
 end
 
 function M.setup()
@@ -304,42 +295,39 @@ function M.setup()
   local function on(events, callback)
     api.nvim_create_autocmd(events, { group = group, callback = callback })
   end
+  local redraw = vim.schedule_wrap(function()
+    vim.cmd.redrawtabline()
+  end)
   on("ColorScheme", function()
-    theme, defined = nil, {}
+    defined = false
   end)
-  on({ "ModeChanged", "LspAttach", "LspDetach", "DiagnosticChanged", "DirChanged", "FileType" }, function()
-    vim.schedule(vim.cmd.redrawstatus)
+  on({ "BufEnter", "BufFilePost", "BufReadPost", "BufUnload", "FileType", "TermOpen" }, function()
+    names = {}
+    redraw()
   end)
-  on("User", function(ev)
-    if ev.match:find("^GitSigns") then
-      vim.schedule(vim.cmd.redrawstatus)
-    end
+  on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet" }, redraw)
+  on({ "CursorMoved", "CursorMovedI" }, function()
+    vim.o.tabline = vim.o.tabline -- with the next redraw instead of one of its own
   end)
   on("BufWipeout", function(ev)
     counts[ev.buf] = nil
   end)
-  vim.lsp.handlers["didChangeStatus"] = function(_, result, ctx)
-    copilot_status[ctx.client_id] = result.kind ~= "Normal" and "Error" or result.busy and "Warn" or "Root"
-    vim.cmd.redrawstatus()
-  end
   api.nvim_create_autocmd("UIEnter", {
     group = group,
     once = true,
     callback = function()
-      -- the clock, and branches switched outside
-      vim.uv.new_timer():start(
-        1000,
-        1000,
-        vim.schedule_wrap(function()
-          branches = {}
-          vim.cmd.redrawstatus()
-        end)
-      )
+      -- branches switched outside
+      vim.uv.new_timer():start(1000, 1000, function()
+        branches = {}
+        redraw()
+      end)
     end,
   })
   vim.g.qf_disable_statusline = true
-  vim.o.laststatus = 3
-  vim.o.statusline = "%!v:lua.require('weld.statusline').render()"
+  vim.o.laststatus = 0
+  vim.o.statusline = "%#WinSeparator#%{repeat('─',winwidth(0))}" -- only between stacked splits
+  vim.o.showtabline = 2
+  vim.o.tabline = "%!v:lua.require('weld.statusline').render()"
 end
 
 return M

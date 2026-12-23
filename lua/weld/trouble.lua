@@ -2195,14 +2195,7 @@ local LINKS = {
   IconVariable = "@variable",
 }
 
-local status_groups = {}
-local breadcrumbs
-
 local function setup_highlights()
-  status_groups = {}
-  if breadcrumbs then
-    breadcrumbs.stale = true
-  end
   local specs = {}
   for name, link in pairs(LINKS) do
     specs[name] = { link = link }
@@ -2332,50 +2325,6 @@ function M.open_items(items)
     })
   end, items)
   return M.open(has_text and "picker" or "picker_files")
-end
-
---- Symbols around the cursor of the main window, as statusline text on `hl_group`'s background.
-function M.statusline(hl_group)
-  if not breadcrumbs then
-    init()
-    local opts = resolve("symbols", { groups = {}, title = false, filter = { range = true }, format = "{kind_icon}{symbol.name:Normal}" })
-    breadcrumbs = { text = "" }
-    breadcrumbs.section = new_section(opts, nil, function()
-      breadcrumbs.stale = true
-      vim.cmd.redrawstatus()
-    end)
-    breadcrumbs.section:listen()
-    vim.schedule(function()
-      breadcrumbs.section:refresh()
-    end)
-  end
-  if vim.b.trouble_lualine == false then
-    return ""
-  end
-  if breadcrumbs.stale or breadcrumbs.hl ~= hl_group then
-    breadcrumbs.stale, breadcrumbs.hl = false, hl_group
-    local parts = {}
-    local function walk(node)
-      if node.item then
-        local out = {}
-        for _, segment in ipairs(format(breadcrumbs.section.format, { item = node.item, node = node })) do
-          local group = segment[2] or "Normal"
-          if not status_groups[group] then
-            local hl = api.nvim_get_hl(0, { name = group, link = false })
-            hl.bg = api.nvim_get_hl(0, { name = hl_group or "StatusLine", link = false }).bg
-            status_groups[group] = "TroubleStatusline" .. vim.tbl_count(status_groups)
-            api.nvim_set_hl(0, status_groups[group], hl)
-          end
-          out[#out + 1] = ("%%#%s#%s%%*"):format(status_groups[group], (segment[1]:gsub("%%", "%%%%")))
-        end
-        parts[#parts + 1] = table.concat(out)
-      end
-      vim.tbl_map(walk, node.children)
-    end
-    walk(breadcrumbs.section.node)
-    breadcrumbs.text = table.concat(parts, " ")
-  end
-  return breadcrumbs.text
 end
 
 ---------------------------------------------------------------------------------------------------

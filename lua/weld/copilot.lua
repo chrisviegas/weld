@@ -257,7 +257,6 @@ function M.enable()
   vim.g.copilot_on = true
   vim.lsp.enable("copilot", true)
   vim.lsp.inline_completion.enable(true)
-  vim.cmd.redrawstatus()
   return true
 end
 
@@ -279,7 +278,6 @@ function M.disable()
   for _, client in ipairs(clients) do
     if not client.is_stopped or not client:is_stopped() then client:stop() end
   end
-  vim.cmd.redrawstatus()
   return true
 end
 

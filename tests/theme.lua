@@ -66,7 +66,7 @@ eq(nil, color("Normal", "bg"), "transparent")
 eq("#111111", color("Normal"), "foreground kept")
 eq("Pmenu", api.nvim_get_hl(0, { name = "BlinkCmpMenu" }).link, "default link")
 require("weld.statusline").render()
-eq("#bbbbbb", color("WeldStatusanormal", "bg"), "the plugin's lualine theme")
+eq("#bbbbbb", color("WeldIslandnormal"), "the plugin's lualine theme")
 
 -- Live, same plugin with other options: loaded again, and a light theme sets the background itself.
 set_theme('{ { "me/fake.nvim", opts = { string = "#ff0000", light = true } }, ' .. lazyvim("fake") .. " }")

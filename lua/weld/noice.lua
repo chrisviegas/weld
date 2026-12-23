@@ -189,7 +189,7 @@ local function show_cursor()
 end
 
 local function redraw()
-  api.nvim__redraw({ flush = true, statusline = true })
+  api.nvim__redraw({ flush = true, tabline = true })
   show_cursor()
 end
 
@@ -816,11 +816,8 @@ function events.msg_history_show(entries)
   end))
 end
 
-local function set_status(name, content, keep)
+local function set_status(name, content)
   local text = text_of(to_lines(content))
-  if text == "" and keep then
-    return
-  end
   status[name] = text ~= "" and text or nil
   schedule_update()
 end
@@ -830,7 +827,7 @@ function events.msg_showmode(content)
 end
 
 function events.msg_showcmd(content)
-  set_status("command", content, true)
+  set_status("command", content)
 end
 
 function events.cmdline_show(content, pos, firstc, prompt, _, level)
@@ -962,7 +959,7 @@ end
 
 -- Public API --------------------------------------------------------------------------------------
 
---- Partial command (showcmd) and mode message ("recording @q") for the statusline.
+--- Partial command (showcmd) and mode message ("recording @q") for the island.
 M.status = {
   command = function()
     return status.command
