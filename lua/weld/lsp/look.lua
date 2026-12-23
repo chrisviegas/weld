@@ -37,6 +37,7 @@ local function tones()
     local tint = round.mix(c.panel, color, 0.18)
     groups["DiagnosticVirtualText" .. state] = { fg = round.mix(color, c.bg, 0.45) }
     groups["DiagnosticVirtualLines" .. state] = { fg = color }
+    groups["DiagnosticSign" .. state] = { fg = color }
     groups["DiagnosticFloating" .. state] = { fg = color }
     groups["WeldState" .. state] = { fg = color, bg = tint }
     groups["WeldStateEdge" .. state] = { fg = tint }
@@ -56,8 +57,7 @@ local function dress(win, width, config)
   local groups = {
     ("NormalFloat:%s,Normal:%s,FoldColumn:%s,WinBar:%s,WinBarNC:%s"):format(tone, tone, tone, tone, tone),
     "FloatBorder:WeldOutline,RenderMarkdownCode:,RenderMarkdownCodeInline:",
-    -- a rule is only air on a panel
-    "RenderMarkdownDash:" .. (round.filled() and "WeldPanelEdge" or "WeldFaint"),
+    "RenderMarkdownDash:WeldFaint",
   }
   for level = 1, 6 do
     groups[#groups + 1] = ("RenderMarkdownH%dBg:"):format(level)
@@ -83,6 +83,13 @@ local function open_preview(contents, syntax, opts)
   opts.max_width = math.max(1, math.min(opts.max_width or 120, right - 4))
 
   local buf, win = open(contents, syntax, opts)
+  for row, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    if line:find("^─") and not line:find("[^─]") then -- Neovim's rule between parts: air is enough
+      vim.bo[buf].modifiable = true
+      api.nvim_buf_set_lines(buf, row - 1, row, false, { "" })
+      vim.bo[buf].modifiable = false
+    end
+  end
   local config = api.nvim_win_get_config(win)
   if opts._update_win then
     dress(win, config.width)
@@ -103,6 +110,7 @@ local function open_preview(contents, syntax, opts)
     dress(win, width, extra)
     vim.w[win].weld_look = true
     vim.wo[win].foldcolumn = "1"
+    vim.wo[win].spell = false
   end
   if title then
     title = type(title) == "table" and vim.iter(title):map(function(chunk) return chunk[1] end):join("") or title
