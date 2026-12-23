@@ -724,7 +724,7 @@ local function show()
   end
   cols[#cols + 1] = { key = "desc", width = 1 }
 
-  -- LazyVim's helix placement: one column at the bottom right, 60 cells wide at most with its border
+  -- One column at the bottom left, 60 cells wide at most with its border.
   local columns, screen = round.right(), vim.o.lines - vim.o.cmdheight
   columns = columns < 50 and vim.o.columns or columns
   local rows = layout(items, cols, math.min(columns, 60) - 6)
@@ -770,14 +770,8 @@ local function show()
     width = width,
     height = height,
     row = math.max(0, screen - height - 3),
-    col = math.max(0, columns - width - 3),
+    col = math.min(1, math.max(0, columns - width - 2)),
   })
-  local crow, ccol = vim.fn.screenrow() - 1, vim.fn.screencol() - 1
-  if crow >= config.row and ccol >= config.col and ccol < config.col + width + 2 then
-    config.row = crow + 1 -- as in LazyVim: whatever is left below the cursor
-    config.height = math.max(screen - config.row - 2, 4)
-    bar = hints(config.height)
-  end
 
   if visible() then
     api.nvim_win_set_config(view.win, config)

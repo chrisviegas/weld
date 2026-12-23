@@ -128,12 +128,11 @@ check("popup appears for <leader> and <Esc> closes it", function()
     for _, win in ipairs(vim.api.nvim_list_wins()) do
       if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_whichkey" then
         local config = vim.api.nvim_win_get_config(win)
-        return { vim.o.columns - config.col - config.width - 2,
-          vim.o.lines - vim.o.cmdheight - config.row - config.height - 2, config.width }
+        return { config.col, vim.o.lines - vim.o.cmdheight - config.row - config.height - 2, config.width }
       end
     end
   ]])
-  assert(gap[1] == 1 and gap[2] == 1 and gap[3] <= 58, "not at the bottom right: " .. vim.inspect(gap))
+  assert(gap[1] == 1 and gap[2] == 1 and gap[3] <= 58, "not at the bottom left: " .. vim.inspect(gap))
   input("<Esc>")
   wait("closed", function()
     return floats("weld_whichkey") == ""
