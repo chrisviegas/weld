@@ -69,6 +69,29 @@ local ok, err = pcall(function()
   api.nvim_win_close(win, true)
   vim.wait(50)
   assert(#api.nvim_list_wins() == 1, "the covers go with the panel")
+
+  -- Right boundary avoids a right-side explorer unconditionally without a row, or only when its panel reaches the row.
+  vim.cmd("botright 40vnew")
+  local tree = api.nvim_get_current_win()
+  local tbuf = api.nvim_get_current_buf()
+  vim.bo[tbuf].filetype = "weld_explorer"
+  vim.wo[tree].winbar = "TOP"
+  api.nvim_buf_set_lines(tbuf, 0, -1, false, { "a", "b", "c", "d", "e" })
+  vim.cmd.redraw()
+  local tpos = api.nvim_win_get_position(tree)
+  local left_of_tree = tpos[2] - 1
+  assert(R.right() == left_of_tree, "without row, right() avoids the tree")
+  -- 1 winbar + 5 lines + 1 bottom frame = 7 rows; tpos[1] + 7 is adjacent (no air), tpos[1] + 8 has a row of air.
+  assert(R.right(tpos[1] + 7) == left_of_tree, "adjacent row avoids the tree")
+  assert(R.right(tpos[1] + 8) == vim.o.columns, "row below a short tree uses full width")
+  local many = {}
+  for i = 1, vim.o.lines + 10 do
+    many[i] = "item " .. i
+  end
+  api.nvim_buf_set_lines(tbuf, 0, -1, false, many)
+  vim.cmd.redraw()
+  assert(R.right(vim.o.lines - 1) == left_of_tree, "tall tree reaching the bottom avoids the tree")
+  api.nvim_win_close(tree, true)
 end)
 if not ok then
   io.stderr:write(tostring(err) .. "\n")

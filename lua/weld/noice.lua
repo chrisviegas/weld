@@ -317,6 +317,13 @@ local function progress_line(progress)
   return line
 end
 
+local mini_edge ---@type integer? right column used by the visible mini window
+
+local function mini_right(row)
+  local right = round.right(row)
+  return right == vim.o.columns and math.max(1, right - 1) or right
+end
+
 local function mini_draw()
   local notices = {} -- each one's lines, newest first
   for i = #mini, 1, -1 do
@@ -324,6 +331,7 @@ local function mini_draw()
     notices[#notices + 1] = item.progress and { progress_line(item.progress) } or item.message.lines
   end
   if #notices == 0 then
+    mini_edge = nil
     return hide("mini")
   end
   local width = 0
@@ -357,10 +365,12 @@ local function mini_draw()
     end
     vim.list_extend(lines, bubbles)
   end
-  local right = round.right()
-  width = math.min(width, right)
   local height = math.min(#lines, 12)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
+  local row = bottom - height
+  local right = mini_right(row)
+  width = math.min(width, right)
+  mini_edge = right
   show("mini", lines, {
     relative = "editor",
     style = "minimal",
@@ -369,7 +379,7 @@ local function mini_draw()
     zindex = 60,
     width = width,
     height = height,
-    row = bottom - height,
+    row = row,
     col = right - width,
   }, {
     wo = {
@@ -396,6 +406,12 @@ local function mini_tick()
   end
   if #mini == 0 then
     mini_timer:stop()
+  elseif not changed and views.mini and views.mini.config then
+    local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
+    local row = bottom - views.mini.config.height
+    if row ~= views.mini.config.row or mini_right(row) ~= mini_edge then
+      changed = true
+    end
   end
   if changed then
     pcall(mini_draw) -- textlock or the command-line window: the next tick draws it

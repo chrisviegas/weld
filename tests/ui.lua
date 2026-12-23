@@ -481,6 +481,51 @@ check("LSP progress ends and disappears", function()
   gone("weld_noice")
 end)
 
+check("mini notices stay right-aligned under a short tree and shift left when it grows", function()
+  local function mini_box()
+    return lua([[
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        local cfg = vim.api.nvim_win_get_config(win)
+        if cfg.relative ~= "" and vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_noice" then
+          return { row = cfg.row, col = cfg.col, width = cfg.width, right = cfg.col + cfg.width }
+        end
+      end
+    ]])
+  end
+  lua([[
+    vim.cmd("botright 40vnew")
+    _G.tree_win = vim.api.nvim_get_current_win()
+    _G.tree_buf = vim.api.nvim_get_current_buf()
+    vim.bo[tree_buf].filetype = "weld_explorer"
+    vim.wo[tree_win].winbar = "TOP"
+    vim.api.nvim_buf_set_lines(tree_buf, 0, -1, false, { "root", "a.lua", "b.lua" })
+    vim.cmd("wincmd h")
+    progress({ kind = "begin", title = "Checking", percentage = 25 })
+  ]])
+  wait("aligned with the tree right edge", function()
+    local box = mini_box()
+    return type(box) == "table" and box.right == 99
+  end)
+  lua([[
+    local lines = {}
+    for i = 1, 40 do lines[i] = "file_" .. i .. ".lua" end
+    vim.api.nvim_buf_set_lines(tree_buf, 0, -1, false, lines)
+  ]])
+  wait("shifted left of the tall tree", function()
+    local box = mini_box()
+    return type(box) == "table" and box.right == 59
+  end)
+  lua([[
+    progress({ kind = "end" })
+    vim.api.nvim_win_close(tree_win, true)
+  ]])
+  wait("back to the right edge when tree closes", function()
+    local box = mini_box()
+    return type(box) == "table" and box.right == 99
+  end)
+  gone("weld_noice")
+end)
+
 check("an internal error gives the native command line back", function()
   lua([[require("weld.noice")._guard(function() error("broken on purpose") end)()]])
   wait("reported", function()
