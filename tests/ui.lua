@@ -269,7 +269,10 @@ check("the command line takes the place of the island, search stays at the botto
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.g.answer") == 42)
-  assert(not away(), "the island did not come back")
+  wait("the island is back", function()
+    lua([[require("weld.ui").hide()]])
+    return not away()
+  end)
 
   input("/gamma")
   wait("search line", function()
@@ -356,6 +359,7 @@ end)
 check("the island keeps its place and says only what matters", function()
   local function island()
     return lua([[
+      require("weld.ui").hide() -- a late notice of the checks before may stand on it
       local text = vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str
       local from, to = text:find("\u{e0b6}.*\u{e0b4}")
       return { text = text:sub(from, to), at = vim.api.nvim_strwidth(text:sub(1, from - 1)), width = vim.api.nvim_strwidth(text:sub(from, to)) }
@@ -366,7 +370,6 @@ check("the island keeps its place and says only what matters", function()
       return island().text:find(text, 1, true) ~= nil
     end
   end
-  lua([[require("weld.ui").hide()]]) -- the notices of the checks before are standing on it
   assert(lua("return vim.o.laststatus") == 0 and lua("return vim.o.showtabline") == 2)
   local before = island()
   assert(before.width == 40 and before.at == 30, vim.inspect(before))

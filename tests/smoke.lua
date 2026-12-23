@@ -95,6 +95,9 @@ check("treesitter", function()
   }) do
     assert(vim.treesitter.query.get(lang, "textobjects") ~= nil, "missing textobjects query: " .. lang)
   end
+  for _, lang in ipairs({ "vim", "lua", "vimdoc", "query", "markdown", "markdown_inline" }) do
+    assert(vim.treesitter.query.get(lang, "highlights"), lang .. ": the queries do not fit the parser")
+  end
 end)
 
 -- 5. Native Copilot (OFF on boot)

@@ -210,6 +210,12 @@ function M.setup()
     table.insert(rtp, 2, site)
     vim.opt.rtp = rtp
   end
+  -- Neovim's own parsers fit our queries; LazyVim, which shares the site directory, swaps the ones there on its own
+  local add = ts.language.add
+  ts.language.add = function(lang, opts)
+    local own = vim.env.VIMRUNTIME .. "/parser/" .. lang .. ".so"
+    return add(lang, not (opts and opts.path) and vim.uv.fs_stat(own) and vim.tbl_extend("force", opts or {}, { path = own }) or opts)
+  end
 
   for lang, ft in pairs(FILETYPES) do
     ts.language.register(lang, ft)
