@@ -111,6 +111,7 @@ function M.setup()
   opt.formatoptions = "jcroqlnt"
   opt.grepformat = "%f:%l:%c:%m"
   opt.grepprg = "rg --vimgrep"
+  opt.guicursor:append("c:ver25") -- the command line is a field to type in, like the others
   opt.ignorecase = true
   opt.inccommand = "nosplit"
   opt.jumpoptions = "view"

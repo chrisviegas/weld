@@ -463,24 +463,26 @@ function M.input(opts, on_confirm)
     return api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
   end
   local function config()
-    local width = math.max(56, columns(prompt) + vim.fn.strdisplaywidth(text()) + 5)
-    return vim.tbl_extend("force", island.pill("input", width), {
-      zindex = math.max((api.nvim_win_get_config(parent).zindex or 50) + 1, 50),
-    })
+    local width = columns(island.FIELD .. prompt) + 2 + vim.fn.strdisplaywidth(text()) + 1 + island.AIR
+    local ret, tone = island.field("input", math.max(60, width))
+    ret.zindex = math.max((api.nvim_win_get_config(parent).zindex or 50) + 1, 50)
+    return ret, tone
   end
 
   api.nvim_buf_set_lines(buf, 0, -1, false, { ((opts.default or ""):gsub("\n", " ")) })
   api.nvim_buf_set_extmark(buf, LOOK, 0, 0, {
-    virt_text = { { " \u{25cf} ", "WeldAccent" }, { prompt .. (prompt ~= "" and "  " or ""), "WeldMuted" } },
+    virt_text = { { island.FIELD, "WeldAccent" }, { prompt .. (prompt ~= "" and "  " or ""), "WeldMuted" } },
     virt_text_pos = "inline",
     right_gravity = false,
   })
-  local win = api.nvim_open_win(buf, true, config())
+  local place, tone = config()
+  local win = api.nvim_open_win(buf, true, place)
+  island.hold(buf, LOOK, place.width)
   set_options(win, {
-    winhighlight = "Normal:WeldPanel,FloatBorder:WeldPanelEdge",
+    winhighlight = ("Normal:%s,FloatBorder:WeldOutline"):format(tone),
     cursorline = false,
     wrap = false,
-    sidescrolloff = 1,
+    sidescrolloff = island.SCROLL,
   })
 
   local done = false
@@ -593,7 +595,9 @@ function M.input(opts, on_confirm)
       if api.nvim_win_is_valid(win) then
         highlight()
         vim.bo[buf].modified = false
-        api.nvim_win_set_config(win, config())
+        place = config()
+        api.nvim_win_set_config(win, place)
+        island.hold(buf, LOOK, place.width)
         vim.fn.winrestview({ leftcol = 0 })
       end
     end,

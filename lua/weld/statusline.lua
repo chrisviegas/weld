@@ -305,15 +305,13 @@ function M.row(name)
 end
 
 --- A float of one row with round ends where the island is, as the keys of its config. It is as wide as the island at
---- least, so that nothing jumps; the island stays away until `leave(name)`. Without a name it is only the shape.
+--- least, so that nothing jumps; the island stays away until `leave(name)`.
 ---@param width integer of the text; a cell of air at each side is not in it
 function M.pill(name, width)
   local columns = vim.o.columns
   width = math.min(math.max(width + 4, latest), columns)
-  local row = name and M.row(name) or 0
-  if name then
-    guest(name, row == 0 and { width = width, bottom = 1 } or nil)
-  end
+  local row = M.row(name)
+  guest(name, row == 0 and { width = width, bottom = 1 } or nil)
   return {
     relative = "editor",
     style = "minimal",
@@ -347,6 +345,33 @@ function M.cover(name, width, height)
   local row = M.row(name)
   guest(name, row == 0 and { width = vim.o.columns, bottom = height + 2 } or nil)
   return M.panel(width, height, row)
+end
+
+M.FIELD = "   \u{25cf} " -- what a field starts with
+M.AIR = 3 -- cells between the text of a field and its end
+M.SCROLL = fn.strdisplaywidth(M.FIELD) -- never the cursor under what stays in place
+
+--- A field to type in, like the one of the picker, over the island; without a name it is only the shape.
+function M.field(name, width)
+  local config, tone
+  if name then
+    config, tone = M.cover(name, width, 1)
+  else
+    config, tone = M.panel(width, 1, 0)
+  end
+  return vim.tbl_extend("force", config, round.ends(config.width)), tone
+end
+
+--- Keep the dot and the air of a field in place while a text longer than it scrolls. 'sidescrolloff' has to be `M.SCROLL`.
+function M.hold(buf, ns, width)
+  for id, mark in ipairs({ { 0, M.FIELD, "WeldAccent" }, { width - M.AIR, (" "):rep(M.AIR) } }) do
+    api.nvim_buf_set_extmark(buf, ns, 0, 0, {
+      id = 1000 + id,
+      virt_text = { { mark[2], mark[3] } },
+      virt_text_win_col = mark[1],
+      right_gravity = false,
+    })
+  end
 end
 
 function M.render()
