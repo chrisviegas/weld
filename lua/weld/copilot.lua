@@ -20,13 +20,18 @@ end
 -- helpers give it copilot.lua's behaviour where the two differ.
 local DEBOUNCE = 75
 
+local function notify(message, level)
+  vim.notify(message, level or vim.log.levels.INFO, { title = "weld" })
+end
+
 local function completion_open()
   local completion = package.loaded["weld.completion"]
   return vim.fn.pumvisible() == 1 or (completion and completion.is_open()) or false
 end
 
 local function completor()
-  return require("vim.lsp._capability").all.inline_completion.active[vim.api.nvim_get_current_buf()]
+  local ok, capability = pcall(require, "vim.lsp._capability") -- private: `<Tab>` must work without it
+  return ok and vim.tbl_get(capability, "all", "inline_completion", "active", vim.api.nvim_get_current_buf()) or nil
 end
 
 --- Fit the current suggestion to what was typed since it arrived, dropping it when it no longer
@@ -104,7 +109,7 @@ local function patch_engine()
       return
     end
     self.cycle = nil
-    if completion_open() then return self:abort() end
+    if completion_open() or vim.b[self.bufnr].copilot_suggestion_auto_trigger == false then return self:abort() end
     if sync(self) then self:show() end
     self:reset_timer()
     self.timer = vim.defer_fn(function()
@@ -168,7 +173,7 @@ end
 
 --- Accept the visible suggestion. Returns false when there is none.
 function M.accept()
-  local self = vim.g.copilot_on and completor()
+  local self = completor()
   if not self or not sync(self) then return false end
   self.skip_move = true
   return vim.lsp.inline_completion.get({
@@ -179,16 +184,17 @@ function M.accept()
   })
 end
 
-function M.accept_word()
-  local self = vim.g.copilot_on and completor()
+--- Accept the suggestion up to where `finish(rest)` says its first part ends, or all of it.
+local function accept_part(finish)
+  local self = completor()
   if not self or not sync(self) then return false end
   local item = self.current
   if type(item.insert_text) ~= "string" or not item.range then return M.accept() end
   local _, scol = item.range:to_extmark()
   local row, col = unpack(vim.api.nvim_win_get_cursor(0))
   local rest = item.insert_text:sub(col - scol + 1)
-  local _, last = rest:find("%s*%p*[^%s%p]*%s*")
-  if last >= #rest then return M.accept() end
+  local last = finish(rest)
+  if not last or last >= #rest then return M.accept() end
   vim.schedule(function()
     if self.current ~= item or vim.api.nvim_get_current_buf() ~= self.bufnr then return end
     vim.cmd("let &undolevels = &undolevels")
@@ -212,25 +218,41 @@ function M.accept_word()
   return true
 end
 
+function M.accept_word()
+  return accept_part(function(rest) return select(2, rest:find("%s*%p*[^%s%p]*%s*")) end)
+end
+
+function M.accept_line()
+  return accept_part(function(rest)
+    return select(2, rest:find(vim.startswith(rest, "\n") and "\n%s*[^\n]*\n%s*" or "\n%s*"))
+  end)
+end
+
+--- Whether suggestions show up by themselves in this buffer.
+function M.toggle_auto_trigger()
+  local on = vim.b.copilot_suggestion_auto_trigger == false
+  vim.b.copilot_suggestion_auto_trigger = on
+  local self = completor()
+  if not self then return end
+  if on then self:automatic_request() else self:abort() end
+end
+
 function M.dismiss()
-  local self = vim.g.copilot_on and completor()
+  local self = completor()
   if not self or not self.current then return false end
   self:abort()
   return true
 end
 
-function M.enable()
+function M.installed()
   local bin = M.binary()
-  if vim.fn.executable(bin) ~= 1 then
-    vim.notify(
-      "Copilot binary not found (`"
-        .. bin
-        .. "`). Install with `npm i -g @github/copilot-language-server`.",
-      vim.log.levels.WARN,
-      { title = "weld" }
-    )
-    return false
-  end
+  if vim.fn.executable(bin) == 1 then return true end
+  notify("Copilot binary not found (`" .. bin .. "`). Install with `npm i -g @github/copilot-language-server`.", vim.log.levels.WARN)
+  return false
+end
+
+function M.enable()
+  if not M.installed() then return false end
 
   vim.g.copilot_on = true
   vim.lsp.enable("copilot", true)
@@ -261,13 +283,6 @@ function M.disable()
   return true
 end
 
-function M.toggle()
-  if M.is_enabled() then
-    return M.disable()
-  end
-  return M.enable()
-end
-
 local KEYS = {
   { "<C-Right>", M.accept_word, "accept suggestion (word)" },
   { "<C-]>", M.dismiss, "dismiss suggestion" },
@@ -275,18 +290,167 @@ local KEYS = {
   { "<M-[>", function() M.cycle(-1) return true end, "prev suggestion" },
 }
 
+-- Buffers ------------------------------------------------------------------------------------
+-- b:copilot_buffer is what `:Copilot attach` and `detach` asked for: "forced", "detached" or nothing.
+
+--- The client of this buffer, or else any.
+local function client()
+  return vim.lsp.get_clients({ name = "copilot", bufnr = 0 })[1] or vim.lsp.get_clients({ name = "copilot" })[1]
+end
+
+local function is_attached()
+  return #vim.lsp.get_clients({ name = "copilot", bufnr = 0 }) > 0
+end
+
+--- Attach this buffer. With `:Copilot!` also while Copilot is off, and to buffers that are not files.
+function M.attach(opts)
+  if is_attached() then return end
+  local file = vim.bo.buflisted and vim.bo.buftype == ""
+  if not opts.bang and not (M.is_enabled() and file) then
+    return notify("should_attach config\nto force attach, run ':Copilot! attach'")
+  end
+  if not M.installed() then return end
+  vim.b.copilot_buffer = opts.bang and "forced" or nil
+  if not M.is_enabled() then vim.lsp.inline_completion.enable(true, { bufnr = 0 }) end
+  local config = vim.deepcopy(vim.lsp.config["copilot"])
+  config.root_dir = vim.fs.root(0, config.root_markers)
+  vim.lsp.start(config, { bufnr = 0 })
+end
+
+function M.detach()
+  for _, c in ipairs(vim.lsp.get_clients({ name = "copilot", bufnr = 0 })) do
+    vim.lsp.buf_detach_client(0, c.id)
+    vim.b.copilot_buffer = "detached"
+  end
+end
+
+-- Commands -----------------------------------------------------------------------------------
+
 local function status()
-  vim.notify(
-    string.format(
-      "Copilot: %s | clients=%d | bin=%s (executable=%d)",
-      M.is_enabled() and "ON" or "OFF",
-      #vim.lsp.get_clients({ name = "copilot" }),
-      M.binary(),
-      vim.fn.executable(M.binary())
-    ),
-    vim.log.levels.INFO,
-    { title = "weld" }
-  )
+  local c = client()
+  if not c then return notify("Status:\n" .. (M.is_enabled() and "Not Started" or "Offline")) end
+  local asked = vim.b.copilot_buffer
+  local buffer = is_attached() and (asked == "forced" and "force attached" or "attached")
+    or asked == "detached" and "manually detached"
+    or "not attached based on should_attach config"
+  c:request("checkStatus", vim.empty_dict(), function(err, result)
+    notify("Status:\nOnline\n" .. (err and err.message
+      or not result.user and "Not authenticated. Run ':Copilot auth'"
+      or result.status == "NoTelemetryConsent" and "Telemetry terms not accepted"
+      or result.status == "NotAuthorized" and "Not authorized"
+      or "Buffer status: " .. buffer))
+  end)
+end
+
+local function auth_info()
+  local c = client()
+  if not c then return notify("Copilot is not running", vim.log.levels.WARN) end
+  c:request("checkStatus", vim.empty_dict(), function(err, result)
+    if err then
+      notify("failed to retrieve authentication status: " .. err.message, vim.log.levels.ERROR)
+    elseif result.user then
+      notify(("Authenticated as GitHub user: %s (status: %s)"):format(result.user, result.status))
+    else
+      notify(("not authenticated (status: %s), make sure to sign in first"):format(result.status), vim.log.levels.ERROR)
+    end
+  end)
+end
+
+local function version()
+  local bin, root = M.binary(), vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))))
+  local function output(cmd)
+    local ok, proc = pcall(vim.system, cmd, { text = true })
+    local result = ok and proc:wait(5000)
+    return result and result.code == 0 and vim.trim(result.stdout) or "unknown"
+  end
+  notify(("Neovim %s\ncopilot language server %s\nweld %s\n%s%s"):format(
+    vim.fn.execute("version"):match("NVIM v(%S+)"), output({ bin, "--version" }), output({ "git", "-C", root, "rev-parse", "HEAD" }),
+    bin, client() and "" or " not running"
+  ))
+end
+
+-- The model asked for with `:Copilot model`, until Neovim exits.
+local model
+
+local function model_name(m, id)
+  local notes = {}
+  if m.default then notes[#notes + 1] = "default" end
+  if m.preview then notes[#notes + 1] = "preview" end
+  return m.modelName .. (id and " [" .. m.id .. "]" or "") .. (#notes > 0 and " (" .. table.concat(notes, ", ") .. ")" or "")
+end
+
+local function set_model(id, name)
+  model = id
+  local settings = { github = { copilot = { selectedCompletionModel = id } } }
+  vim.lsp.config("copilot", { settings = settings }) -- for the next start
+  for _, c in ipairs(vim.lsp.get_clients({ name = "copilot" })) do
+    c.settings = vim.tbl_deep_extend("force", c.settings, settings)
+    c:notify("workspace/didChangeConfiguration", { settings = c.settings })
+  end
+  notify("Copilot model set to: " .. (name or id))
+end
+
+--- Call fn with the models that complete code.
+local function with_models(fn)
+  local c = client()
+  if not c then return notify("Copilot client not running") end
+  c:request("copilot/models", vim.empty_dict(), function(err, models)
+    if err then return notify("Failed to get models: " .. err.message) end
+    models = vim.tbl_filter(function(m) return vim.tbl_contains(m.scopes or {}, "completion") end, models or {})
+    if #models == 0 then return notify("No completion models available") end
+    fn(models)
+  end)
+end
+
+local function select_model()
+  with_models(function(models)
+    if #models == 1 then
+      local name = model_name(models[1])
+      notify("Only one completion model available: " .. name)
+      if models[1].id == model then return notify("Copilot model is already set to: " .. name) end
+      return set_model(models[1].id, name)
+    end
+    table.sort(models, function(a, b)
+      if (a.default or false) ~= (b.default or false) then return a.default or false end
+      return a.modelName < b.modelName
+    end)
+    vim.ui.select(models, {
+      prompt = "Select Copilot completion model:",
+      format_item = function(m) return model_name(m) .. (m.id == model and " [current]" or "") end,
+    }, function(m)
+      if m then set_model(m.id, model_name(m)) end
+    end)
+  end)
+end
+
+local function list_models()
+  with_models(function(models)
+    local lines = { "Available completion models:" }
+    for _, m in ipairs(models) do
+      lines[#lines + 1] = "  " .. model_name(m, true) .. (m.id == model and " <- current" or "")
+    end
+    notify(table.concat(lines, "\n"))
+  end)
+end
+
+local function add_workspace(opts)
+  if opts.rest == "" then return notify("folder is required to add a workspace_folder", vim.log.levels.ERROR) end
+  local path = vim.fn.fnamemodify(opts.rest, ":p")
+  if vim.fn.isdirectory(path) ~= 1 then return notify("invalid workspace folder: " .. path, vim.log.levels.ERROR) end
+  local c = client()
+  if not c then return notify("Copilot client not running") end
+  local folder = { uri = vim.uri_from_fname(path), name = path }
+  c.workspace_folders = c.workspace_folders or {}
+  for _, known in ipairs(c.workspace_folders) do
+    if known.uri == folder.uri then return end
+  end
+  table.insert(c.workspace_folders, folder)
+  c:notify("workspace/didChangeWorkspaceFolders", { event = { added = { folder }, removed = {} } })
+  notify("added workspace folder: " .. path)
+end
+
+local function panel(name)
+  return function() return require("weld.copilot.panel")[name]() end
 end
 
 --- Runs a command of the language server, which only buffers it is attached to have.
@@ -299,24 +463,60 @@ local function server_command(name)
   end
 end
 
--- `:Copilot <name> [<name>]` of copilot.lua. A group without a second name runs its default.
+-- `:Copilot[!] <name> [<name>] [<argument>]` of copilot.lua. A group without a second name runs its default.
 local COMMANDS = {
   enable = M.enable,
   disable = M.disable,
-  toggle = M.toggle,
+  attach = M.attach,
+  detach = M.detach,
+  toggle = function(opts) if is_attached() then M.detach() else M.attach(opts) end end,
   status = status,
+  version = version,
   auth = {
     default = "signin",
     signin = server_command("LspCopilotSignIn"),
     signout = server_command("LspCopilotSignOut"),
+    info = auth_info,
   },
-  panel = { default = "open", open = function() require("weld.copilot.panel").open() end },
+  model = {
+    default = "get",
+    select = select_model,
+    list = list_models,
+    get = function() notify(model and "Current model: " .. model or "No model configured (using server default)") end,
+    set = function(opts)
+      if opts.rest == "" then return notify("Usage: :Copilot model set <model-id>") end
+      set_model(opts.rest)
+    end,
+  },
+  panel = {
+    default = "open",
+    open = panel("open"),
+    close = panel("close"),
+    toggle = panel("toggle"),
+    accept = panel("accept"),
+    refresh = panel("refresh"),
+    jump_next = panel("jump_next"),
+    jump_prev = panel("jump_prev"),
+    is_open = function() print(panel("is_open")()) end,
+  },
+  workspace = { add = add_workspace },
   suggestion = {
+    default = "toggle_auto_trigger",
+    toggle_auto_trigger = M.toggle_auto_trigger,
     accept = M.accept,
     accept_word = M.accept_word,
+    accept_line = M.accept_line,
     dismiss = M.dismiss,
     next = function() M.cycle(1) end,
     prev = function() M.cycle(-1) end,
+    clear_preview = function()
+      local self = completor()
+      if self then self:hide() end
+    end,
+    update_preview = function()
+      local self = completor()
+      if self then self:show() end
+    end,
   },
 }
 
@@ -331,8 +531,9 @@ function M.setup()
     callback = function(args)
       local client = vim.lsp.get_client_by_id(args.data.client_id)
       if not client or client.name ~= "copilot" then return end
-      if not vim.g.copilot_on then return client:stop() end
-      if not vim.bo[args.buf].buflisted then
+      local asked = vim.b[args.buf].copilot_buffer
+      if not vim.g.copilot_on and asked ~= "forced" then return client:stop() end
+      if asked == "detached" or asked ~= "forced" and not vim.bo[args.buf].buflisted then
         return vim.schedule(function()
           if vim.api.nvim_buf_is_valid(args.buf) then vim.lsp.buf_detach_client(args.buf, client.id) end
         end)
@@ -375,9 +576,10 @@ function M.setup()
     if type(action) ~= "function" then
       return vim.notify("Copilot: no such command: " .. args.args, vim.log.levels.ERROR, { title = "weld" })
     end
-    action()
+    action({ bang = args.bang, rest = table.concat(args.fargs, " ", 3) })
   end, {
     nargs = "*",
+    bang = true,
     desc = "GitHub Copilot",
     complete = function(_, line)
       local typed = line:match("Copilot!?%s+(.*)$") or ""

@@ -482,7 +482,7 @@ show_list = function(now, found)
   end
   list.index = nil
   menu.draw(now, list.items, forced or now.mode == "default" or fn.getcmdtype() == ":")
-  if vim.g.copilot_on and menu.is_open() then require("weld.copilot").dismiss() end
+  if menu.is_open() then require("weld.copilot").dismiss() end
 
   local ready = on_show
   on_show = nil

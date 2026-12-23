@@ -85,6 +85,22 @@ local function jump(dir)
   if row then api.nvim_win_set_cursor(win, { row, 0 }) end
 end
 
+function M.is_open()
+  return win ~= nil and api.nvim_win_is_valid(win)
+end
+
+function M.close()
+  if M.is_open() then api.nvim_win_close(win, true) end
+end
+
+function M.jump_next()
+  if M.is_open() then jump(1) end
+end
+
+function M.jump_prev()
+  if M.is_open() then jump(-1) end
+end
+
 local function refresh()
   local client = copilot(source)
   if not client or not win or not api.nvim_win_is_valid(win) or not api.nvim_buf_is_valid(source) then return end
@@ -135,7 +151,7 @@ local function refresh()
 end
 
 local function accept()
-  local solution = entry(0)
+  local solution = M.is_open() and entry(0)
   if not solution then return end
   local target = vim.fn.bufwinid(source)
   if not api.nvim_buf_is_loaded(source) or target == -1 then return report("Buffer was closed") end
@@ -154,6 +170,8 @@ local function accept()
   vim.cmd(inserting and "startinsert!" or "normal! $")
   api.nvim_win_close(win, true)
 end
+
+M.refresh, M.accept = refresh, accept
 
 local function ensure_buffer(name, filetype)
   if not buf or not api.nvim_buf_is_valid(buf) then
@@ -203,6 +221,10 @@ function M.open()
   end
   refresh()
   api.nvim_set_current_win(win)
+end
+
+function M.toggle()
+  if M.is_open() then M.close() else M.open() end
 end
 
 return M
