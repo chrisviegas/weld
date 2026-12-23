@@ -403,7 +403,7 @@ function M.arrange(text, extmarks, width)
       if col < part[2] or part == parts[#parts] then
         local side, delta = part[3], part[4] - part[1]
         local from, to = col + delta, extmark.end_col and math.min(extmark.end_col, part[2]) + delta
-        if side == 1 and from < kept then
+        if side == 1 and (from < kept or extmark.virt_text and from == kept) then
           extmark.col, extmark.end_col = from, to and (to > kept and #left or to)
           ret[#ret + 1] = extmark
         elseif side == 2 and needed > 0 and (to or from) > cut then

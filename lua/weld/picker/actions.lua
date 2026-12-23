@@ -191,7 +191,17 @@ M.layout_left = { action = "layout", layout = "left" }
 M.layout_right = { action = "layout", layout = "right" }
 
 function M.toggle_maximize(picker)
-  picker.layout:maximize()
+  if picker.docked then
+    picker:set_layout(picker.docked)
+    picker.docked = nil
+  elseif picker.layout.split then -- a split becomes the page, and goes back to its place
+    picker.docked = picker.resolved_layout
+    local hidden = vim.deepcopy(picker.docked.hidden)
+    picker:set_layout(require("weld.picker.config").layout({ layout = { preset = "default", hidden = hidden } }))
+    picker:focus()
+  else
+    picker.layout:maximize()
+  end
 end
 
 function M.insert(picker, _, action)

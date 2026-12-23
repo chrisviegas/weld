@@ -123,7 +123,7 @@ end
 -- pattern its results are filtered with.
 function M:statuscolumn()
   local other = self.picker.opts.live and self.filter.pattern or self.filter.search
-  other = other ~= "" and U.truncate(other, 20):gsub("%%", "%%%%") .. "  " or ""
+  other = other ~= "" and self.picker.opts.show_search ~= false and U.truncate(other, 20):gsub("%%", "%%%%") .. "  " or ""
   return ("%%#WeldAccent#%s%%* %%#WeldMuted#%s%%*"):format(self.picker.waiting and U.spinner() or "●", other)
 end
 

@@ -174,13 +174,9 @@ local highlights = {
   Directory = "Directory", -- basename of a directory path
   Dimmed = "Conceal",
   Delim = "WeldMuted",
-  Cmd = "Function",
-  CmdBuiltin = "@constructor",
   Bold = { bold = true },
   Italic = { italic = true },
   Code = "@markup.raw.markdown_inline",
-  AuPattern = "String",
-  AuEvent = "Constant",
   Register = "Number",
   KeymapLhs = "Special",
   UndoAdded = "Added",

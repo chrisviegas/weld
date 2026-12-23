@@ -219,8 +219,7 @@ function M.text(item)
 end
 
 function M.command(item)
-  local ret = {}
-  ret[#ret + 1] = { item.cmd, "SnacksPickerCmd" .. (item.cmd:find("^[a-z]") and "Builtin" or "") }
+  local ret = { { item.cmd } }
   if item.desc then
     ret[#ret + 1] = { "  " .. item.desc, "WeldMuted" }
   end
@@ -242,9 +241,9 @@ end
 function M.autocmd(item)
   local au = item.item
   local ret = {
-    { U.align(au.event, 15), "SnacksPickerAuEvent" },
+    { U.align(au.event, 15) },
     { "  " },
-    { U.align(au.pattern, 10), "SnacksPickerAuPattern" },
+    { U.align(au.pattern, 10), "WeldMuted" },
     { "  " },
     { tostring(au.group_name or ""), "WeldMuted", side = "right" },
   }

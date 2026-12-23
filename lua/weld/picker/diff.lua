@@ -13,16 +13,6 @@ function C:extend(ctx)
   return setmetatable(ctx, { __index = self })
 end
 
-local function diff_linenr(group)
-  return function()
-    local fg = U.color({ group, "NormalFloat", "Normal" })
-    local bg = U.color({ group, "NormalFloat", "Normal" }, "bg")
-    bg = bg or vim.o.background == "dark" and "#1e1e1e" or "#f5f5f5"
-    fg = fg or vim.o.background == "dark" and "#f5f5f5" or "#1e1e1e"
-    return { fg = fg, bg = U.blend(fg, bg, 0.1) }
-  end
-end
-
 local CONFLICT_MARKERS = { "<<<<<<<", "=======", ">>>>>>>", "|||||||" }
 
 require("weld.hl").set("Snacks", {
@@ -31,11 +21,7 @@ require("weld.hl").set("Snacks", {
   DiffDelete = "DiffDelete",
   DiffContext = {},
   DiffConflict = "DiagnosticVirtualTextWarn",
-  DiffAddLineNr = diff_linenr("DiffAdd"),
   DiffLabel = "@property",
-  DiffDeleteLineNr = diff_linenr("DiffDelete"),
-  DiffContextLineNr = "WeldFaint",
-  DiffConflictLineNr = diff_linenr("DiagnosticVirtualTextWarn"),
 })
 
 function M.get_diff(diff)
@@ -319,7 +305,7 @@ function M.format_hunk(ctx)
     -- empty linenr overlay that will be used for wrapped lines
     line[#line + 1] = {
       col = 0,
-      virt_text = { { string.rep(" ", #line_col), hl .. "LineNr" } },
+      virt_text = { { string.rep(" ", #line_col), hl } },
       virt_text_pos = "overlay",
       hl_mode = "replace",
       virt_text_repeat_linebreak = true,
@@ -328,7 +314,7 @@ function M.format_hunk(ctx)
     -- linenr overlay
     line[#line + 1] = {
       col = 0,
-      virt_text = { { line_col, hl .. "LineNr" } },
+      virt_text = { { line_col, { hl, hl == "SnacksDiffContext" and "WeldFaint" or "WeldMuted" } } },
       virt_text_pos = "overlay",
       hl_mode = "replace",
     }

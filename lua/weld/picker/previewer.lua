@@ -57,6 +57,7 @@ function M.new(picker)
       on_win = function()
         self.item = nil
         self:reset()
+        self:minimal() -- no number beside nothing
       end,
       scratch_ft = "weld_picker_preview",
       w = {
@@ -137,7 +138,10 @@ local function calm(tone)
       hl.fg, hl.default = R.mix(hl.fg, bg, 0.25), nil
       api.nvim_set_hl(space, name, hl)
     elseif hl.bg and name:find("Diff") then -- code has to stay readable on the changed lines
-      hl.bg, hl.default = R.mix(hl.bg, bg, 0.6), nil
+      hl.default = nil
+      while R.contrast(hl.bg, bg) > 1.4 do
+        hl.bg = R.mix(hl.bg, bg, 0.2)
+      end
       api.nvim_set_hl(space, name, hl)
     end
   end
@@ -167,6 +171,7 @@ function M:refresh(picker)
   self:style()
   self.item = nil
   self:reset()
+  self:minimal()
   if self.main then
     self.win:update()
   end

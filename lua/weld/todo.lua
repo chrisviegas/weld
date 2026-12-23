@@ -328,18 +328,16 @@ end
 M.source = {}
 
 function M.source.format(item, picker)
-  local out = {}
-  local _, _, name = match(item.text)
-  if name then
-    local tag = tags[name]
-    local pad = 6 - #tag
-    out = {
-      { KEYWORDS[tag].icon, "TodoFg" .. tag },
-      { (" "):rep(math.floor(pad / 2)) .. tag .. (" "):rep(math.ceil(pad / 2)), "TodoBg" .. tag },
-      { " " },
-    }
+  local F = require("weld.picker.format")
+  local start, finish, name = match(item.line or "")
+  if not name then
+    return F.file(item, picker)
   end
-  return require("weld.picker.highlight").extend(out, require("weld.picker.format").file(item, picker))
+  local hl = "TodoFg" .. tags[name]
+  return vim.list_extend(
+    { { KEYWORDS[tags[name]].icon .. " ", hl }, { name, hl }, { item.line:sub(finish) } },
+    F.place(item, picker)
+  )
 end
 
 function M.source.preview(ctx)

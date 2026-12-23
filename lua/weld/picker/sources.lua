@@ -48,6 +48,7 @@ M.todo_comments = {
   search = function(picker)
     return require("weld.todo").search_regex(picker.opts.keywords)
   end,
+  show_search = false, -- the regex says nothing
   format = function(...)
     return require("weld.todo").source.format(...)
   end,
