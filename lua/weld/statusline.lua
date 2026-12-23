@@ -25,10 +25,7 @@ local MODES = { -- by first letter; the names are those of the lualine themes
 
 -- Highlights --------------------------------------------------------------------------------------
 
-local defined = false
-
 local function define()
-  defined = true
   local c = round.colors()
   local theme = require("weld.theme.lualine")()
   local groups = {
@@ -43,20 +40,31 @@ local function define()
     local a = (theme[mode] or theme.normal).a
     local color = type(a) == "table" and a.bg or -1
     color = type(color) == "string" and api.nvim_get_color_by_name(color) or color
-    if color < 0 or round.contrast(color, c.panel) < 1.5 then
-      color = c.accent
+    if color < 0 or round.contrast(color, c.panel) < (mode == "normal" and 3 or 1.5) then
+      color = c.accent -- the dot has to be seen
     end
     groups[mode] = { fg = color, bg = c.panel }
   end
   for name, spec in pairs(groups) do
     api.nvim_set_hl(0, "WeldIsland" .. name, spec)
   end
-  api.nvim_set_hl(0, "TabLineFill", {}) -- it would shine through around the island
+  local line = api.nvim_get_hl(0, { name = "WinSeparator", link = false }).fg
+  if not line or round.contrast(line, c.bg) < 1.1 then
+    line = c.faint
+  end
+  api.nvim_set_hl(0, "WinSeparator", { fg = line }) -- a line, not a bar
+  -- They would shine through around the island and behind the line between stacked splits.
+  for _, name in ipairs({ "TabLineFill", "StatusLine", "StatusLineNC", "StatusLineTerm", "StatusLineTermNC" }) do
+    api.nvim_set_hl(0, name, {})
+  end
 end
 
 -- What a window is called -------------------------------------------------------------------------
 
 local LABELS = {
+  DiffviewFileHistory = "File history",
+  DiffviewFiles = "Diffview",
+  NeogitStatus = "Neogit",
   gitcommit = "Commit message",
   gitrebase = "Rebase",
   ["grug-far"] = "Search and replace",
@@ -136,8 +144,11 @@ local function window()
   local aside = vim.bo[buf].filetype == "weld_explorer"
     or api.nvim_win_get_config(win).relative ~= "" and vim.bo[buf].buftype ~= "terminal" and name_of(win).tool
   local here = shown and api.nvim_win_is_valid(shown) and api.nvim_win_get_tabpage(shown) == api.nvim_get_current_tabpage()
-  if not aside or not here then
+  if not aside then
     shown = win
+  elseif not here or shown == win then
+    local last = fn.win_getid(fn.winnr("#"))
+    shown = last ~= 0 and last or win
   end
   return shown
 end
@@ -220,9 +231,6 @@ end
 local SPACE = 3 -- between the things at the right
 
 function M.render()
-  if not defined then
-    define()
-  end
   local mode = MODES[api.nvim_get_mode().mode:sub(1, 1)] or "normal"
   local win = window()
   local buf = api.nvim_win_get_buf(win)
@@ -299,17 +307,11 @@ function M.setup()
   local redraw = vim.schedule_wrap(function()
     vim.cmd.redrawtabline()
   end)
-  on("ColorScheme", function()
-    defined = false
-  end)
+  on("ColorScheme", define)
+  define()
   on({ "BufEnter", "BufFilePost", "BufReadPost", "BufUnload", "FileType", "TermOpen" }, function()
     names = {}
     redraw()
-  end)
-  on("WinEnter", function()
-    if api.nvim_win_get_config(0).relative == "" then -- a float still has the buffer it was opened from
-      window()
-    end
   end)
   on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet" }, redraw)
   on({ "CursorMoved", "CursorMovedI" }, function()

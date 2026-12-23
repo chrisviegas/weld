@@ -1396,8 +1396,8 @@ local function section_label(kind, entries)
   end
   return {
     title = kind == "staged" and "  Staged changes" or "  Unstaged changes",
-    stats = header_stats(added, removed, binary, "StatusLine"),
-    line_hl = "StatusLine",
+    stats = header_stats(added, removed, binary, "WeldPanel"),
+    line_hl = "WeldPanel",
   }
 end
 
