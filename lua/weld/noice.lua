@@ -451,7 +451,7 @@ local function cmdline_draw()
     return hide("cmdline")
   end
   local format, hidden
-  local lines, name = { { { " \u{25cf} ", "WeldAccent" } } }, ""
+  local lines, name = { { { island.FIELD, "WeldAccent" } } }, ""
   if cmdline.prompt ~= "" then
     hidden = 0
     local prompt = cmdline.prompt
@@ -459,8 +459,8 @@ local function cmdline_draw()
       prompt = prompt:gsub("%s*:%s*$", "") .. "  "
     end
     to_lines({ { 0, prompt, api.nvim_get_hl_id_by_name("WeldMuted") } }, lines)
-    for i = 1, #lines > 1 and #lines or 0 do -- a panel: one more cell of air
-      table.insert(lines[i], 1, { i == 1 and " " or "    " })
+    for i = 2, #lines do
+      table.insert(lines[i], 1, { (" "):rep(fn.strdisplaywidth(island.FIELD)) })
     end
   else
     format, hidden = format_of(cmdline)
@@ -471,31 +471,42 @@ local function cmdline_draw()
   vim.list_extend(lines[#lines], { { text }, { " " } }) -- a cell for the cursor
 
   local rename = format and format.rename
-  local width = math.max(rename and 24 or 56, width_of(lines) + 3 + #name)
-  local config, tone = nil, "WeldPanel"
+  local hint = name == "Command" -- says nothing once there is text
+  local width = math.max(rename and 32 or 60, width_of(lines) + island.AIR + (hint and 0 or #name + 2))
+  local config, tone
   if #lines > 1 then
-    config, tone = island.cover("cmdline", width + 2, math.min(#lines, vim.o.lines - 4))
+    config, tone = island.cover("cmdline", width, math.min(#lines, vim.o.lines - 4))
   elseif rename then
     island.leave("cmdline")
-    config = vim.tbl_extend("force", island.pill(nil, 0), { relative = "cursor", row = -1, col = -4, width = width })
+    config, tone = island.field(nil, width)
+    local above = fn.screenpos(0, fn.line("."), fn.col(".")).row > 4 -- never over the name, which changes meanwhile, or the island
+    config.relative, config.row, config.col = "cursor", above and -3 or 1, -1 - fn.strdisplaywidth(island.FIELD)
   elseif format and format.search then
     island.leave("cmdline")
-    config = vim.tbl_extend("force", island.pill(nil, width), { row = vim.o.lines - 1 })
+    config, tone = island.field(nil, width)
+    config.row = vim.o.lines - 3
   else
-    config = island.pill("cmdline", width)
+    config, tone = island.field("cmdline", width)
   end
   config.focusable, config.zindex = false, 200
   config._cmdline_offset = fn.strdisplaywidth(line_text(lines[#lines]):sub(1, start)) - hidden
-  local edge = #lines > 1 and "WeldOutline" or "WeldPanelEdge"
-  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all" } })
+  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all", sidescrolloff = island.SCROLL } })
   api.nvim_set_option_value(
     "winhighlight",
-    ("Normal:%s,FloatBorder:%s,IncSearch:,CurSearch:,Search:"):format(tone, edge),
+    ("Normal:%s,FloatBorder:WeldOutline,IncSearch:,CurSearch:,Search:"):format(tone),
     { scope = "local", win = view.win }
   )
-  if name ~= "" and width_of(lines) + 2 + #name < config.width then
+  if #lines == 1 then
+    island.hold(view.buf, NS, config.width)
+  end
+  if hint and text == "" then
+    api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, start, {
+      virt_text = { { name, "WeldMuted" } },
+      virt_text_pos = "overlay",
+    })
+  elseif not hint and name ~= "" and width_of(lines) + #name + island.AIR < config.width then
     api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, 0, {
-      virt_text = { { name .. " ", "WeldMuted" } },
+      virt_text = { { name .. (" "):rep(island.AIR), "WeldMuted" } },
       virt_text_pos = "right_align",
     })
   end
@@ -511,7 +522,7 @@ local function cmdline_draw()
   end
   local screen = fn.screenpos(view.win, #lines, start + 1)
   if screen.row > 0 then
-    position = { screen.row, screen.col - 2 - hidden, #lines > 1 and 1 or 0 }
+    position = { screen.row, screen.col - 2 - hidden, 2 }
     vim.g.ui_cmdline_pos = position
   end
   cursor = { win = view.win, row = #lines, col = start + math.max(0, cmdline.pos - hidden) }
@@ -591,8 +602,8 @@ local function confirm_draw(prompt)
 end
 
 --- Screen {row, col} of the command line's text for a completion menu, with the meaning of blink's
---- `vim.g.ui_cmdline_pos`: 1-based row, and the 0-based column left of the first character. Third, the rows of the
---- panel below that one.
+--- `vim.g.ui_cmdline_pos`: 1-based row, and the 0-based column left of the first character. Third, the rows to
+--- leave free around that one: the edge of the field and one of air.
 ---@return integer[]?
 function M.cmdline_pos()
   return position

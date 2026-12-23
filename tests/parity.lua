@@ -13,8 +13,12 @@ local skipped = {
   ["n <Space>sp"] = "lazy.nvim plugin specs",
 }
 
--- The island instead of a statusline
-local changed = { laststatus = "0", showtabline = "2" }
+-- The island instead of a statusline, and the thin cursor of a field in the command line
+local changed = {
+  laststatus = "0",
+  showtabline = "2",
+  guicursor = "n-v-c-sm:block,i-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor,c:ver25",
+}
 
 local samples = {
   ["a.lua"] = "local M = {}\nreturn M\n",

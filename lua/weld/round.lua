@@ -250,6 +250,27 @@ function M.field(width)
   return rows
 end
 
+--- The same field as the border of a float of one row, `width` cells wide without it: its keys over those of
+--- `M.border`. The curve only reaches the first cell of the middle row, so the rest of it is free.
+function M.ends(width)
+  local left = piece("l", 4, 3, 1.5)
+  if not left then
+    return {}
+  end
+  local right = piece("r", 4, 3, 1.5)
+  local function edge(row)
+    local chunks = vim.list_slice(left[row], 2)
+    chunks[4] = { (" "):rep(width - 6), "WeldPanel" }
+    return vim.list_extend(chunks, right[row], 1, 3)
+  end
+  local fill = { " ", "WeldPanel" }
+  return {
+    border = { left[1][1], fill, right[1][4], right[2][4], right[3][4], fill, left[3][1], left[2][1] },
+    title = edge(1),
+    footer = edge(3),
+  }
+end
+
 --- The columns left of the tree when it is at the right: a panel over another one reads as a single odd shape.
 function M.right()
   local right = vim.o.columns

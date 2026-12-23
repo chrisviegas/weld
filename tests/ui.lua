@@ -262,12 +262,26 @@ local function gone(ft)
 end
 
 check("the command line takes the place of the island, search stays at the bottom", function()
-  input(":lua vim.g.answer = 42")
+  local function screen(row)
+    return lua(
+      [[local row = ...
+      return vim.iter(vim.fn.range(1, vim.o.columns)):map(function(col)
+        return vim.fn.screenstring(row, col)
+      end):join("")]],
+      row
+    )
+  end
+  input(":")
+  wait("the hint", function()
+    return screen(2):find("\u{25cf} Command", 1, true) ~= nil
+  end)
+  input("lua vim.g.answer = 42")
   wait("popup", function()
     return floats("weld_noice"):find("vim.g.answer = 42", 1, true) ~= nil
   end)
   local pos = lua("return require('weld.noice').cmdline_pos()")
-  assert(pos[1] == 1 and pos[2] > 10 and pos[3] == 0, vim.inspect(pos))
+  assert(pos[1] == 2 and pos[2] > 10 and pos[3] == 2, vim.inspect(pos))
+  assert(not screen(2):find("Command", 1, true), "the hint stays over the text")
   local function away()
     return not lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str"):find(
       "a.txt",
@@ -288,10 +302,17 @@ check("the command line takes the place of the island, search stays at the botto
   wait("search line", function()
     return floats("weld_noice"):find("gamma", 1, true) ~= nil
   end)
-  assert(lua("return require('weld.noice').cmdline_pos()")[1] == 30, "search is not on the last line")
+  assert(lua("return require('weld.noice').cmdline_pos()")[1] == 29, "search is not at the bottom")
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.fn.line('.')") == 2)
+
+  input(":" .. ("x"):rep(200))
+  wait("a command longer than the screen keeps the dot and the air", function()
+    return screen(2):find("\u{25cf} x+    ") ~= nil
+  end)
+  input("<C-c>")
+  gone("weld_noice")
 end)
 
 check("confirm(), input() and :s///c wait for an answer", function()
@@ -531,7 +552,13 @@ check("vim.ui.input and vim.ui.select", function()
   wait("input", function()
     return floats("weld_input") == "we"
   end)
-  input("ld<CR>")
+  lua("vim.v.errmsg = ''")
+  input("ld")
+  wait("typed", function()
+    return floats("weld_input") == "weld"
+  end)
+  assert(lua("return vim.v.errmsg") == "", lua("return vim.v.errmsg"))
+  input("<CR>")
   wait("answer", function()
     return lua("return vim.g.answer") == "weld" and mode() == "n"
   end)
