@@ -1,4 +1,4 @@
--- How the language tools look: every float opened through `vim.lsp.util`, diagnostics in the text, and the tones of
+-- How the language tools look: every float opened through `vim.lsp.util`, diagnostic floats, and the tones of
 -- what weld and Neovim write between the code (hints, lenses, suggestions, labels, guides).
 local api, fn = vim.api, vim.fn
 local round = require("weld.round")
@@ -34,13 +34,10 @@ local function tones()
   end
   for _, state in ipairs(STATES) do
     local color = api.nvim_get_hl(0, { name = "Diagnostic" .. state, link = false }).fg or c.accent
-    local tint = round.mix(c.panel, color, 0.18)
     groups["DiagnosticVirtualText" .. state] = { fg = round.mix(color, c.bg, 0.45) }
     groups["DiagnosticVirtualLines" .. state] = { fg = color }
     groups["DiagnosticSign" .. state] = { fg = color }
     groups["DiagnosticFloating" .. state] = { fg = color }
-    groups["WeldState" .. state] = { fg = color, bg = tint }
-    groups["WeldStateEdge" .. state] = { fg = tint }
   end
   for name, spec in pairs(groups) do
     api.nvim_set_hl(0, name, spec)
@@ -153,93 +150,6 @@ M.float = {
   end,
 }
 
--- The cursor's line, once the cursor rests, tells its diagnostics in pills below it instead of at its end.
-local ns = api.nvim_create_namespace("weld_diagnostic_pill")
-local pill ---@type { buf: integer, row: integer, ends: { ns: integer, id: integer, opts: table }[] }?
-local rested = false
-
---- `stale`: Neovim has written the text at the line ends again.
-local function hide_pill(stale)
-  local old = pill
-  pill = nil
-  if not old or not api.nvim_buf_is_valid(old.buf) then
-    return
-  end
-  api.nvim_buf_clear_namespace(old.buf, ns, 0, -1)
-  if stale or not vim.diagnostic.is_enabled({ bufnr = old.buf }) then
-    return
-  end
-  for _, mark in ipairs(old.ends) do
-    local at = api.nvim_buf_get_extmark_by_id(old.buf, mark.ns, mark.id, {})
-    if at[1] then
-      api.nvim_buf_set_extmark(old.buf, mark.ns, at[1], at[2], mark.opts)
-    end
-  end
-end
-
---- Take the text at the end of the line away; what `hide_pill` needs to put it back.
-local function empty_end(buf, row)
-  local ends = {}
-  for _, meta in pairs(vim.diagnostic.get_namespaces()) do
-    local text_ns = meta.user_data.virt_text_ns
-    for _, mark in ipairs(text_ns and api.nvim_buf_get_extmarks(buf, text_ns, { row, 0 }, { row, -1 }, { details = true }) or {}) do
-      local opts = { id = mark[1], virt_text = mark[4].virt_text, virt_text_pos = mark[4].virt_text_pos, hl_mode = mark[4].hl_mode }
-      ends[#ends + 1] = { ns = text_ns, id = mark[1], opts = opts }
-      api.nvim_buf_set_extmark(buf, text_ns, row, mark[3], { id = mark[1] })
-    end
-  end
-  return ends
-end
-
-local function show_pill()
-  hide_pill()
-  local buf, row = api.nvim_get_current_buf(), fn.line(".") - 1
-  if api.nvim_get_mode().mode ~= "n" or fn.foldclosed(row + 1) ~= -1 or not vim.diagnostic.is_enabled({ bufnr = buf }) then
-    return
-  end
-  local found = vim.tbl_filter(function(diagnostic)
-    return diagnostic.lnum == row
-  end, vim.diagnostic.get(buf, { lnum = row }))
-  -- Neovim does not scroll for virtual lines: without room below, the text stays at the end of the line.
-  local used = #found > 0 and api.nvim_win_text_height(0, { start_row = fn.line("w0") - 1, end_row = row }).all
-  local room = used and fn.winheight(0) - used or 0
-  if room <= 0 then
-    return
-  end
-  table.sort(found, function(a, b)
-    return a.severity < b.severity
-  end)
-  local told = {}
-  found = vim.tbl_filter(function(diagnostic) -- a server and a linter often say the same
-    local new = not told[diagnostic.message]
-    told[diagnostic.message] = true
-    return new
-  end, found)
-  local view, info = fn.winsaveview(), fn.getwininfo(api.nvim_get_current_win())[1]
-  local indent = math.max(0, fn.indent(row + 1) - view.leftcol - 2) -- the text starts where the code does
-  local lines = {}
-  for i = 1, math.min(#found, room) do
-    local diagnostic, state = found[i], state_of(found[i])
-    local text, code = vim.trim(diagnostic.message):gsub("%s*\n%s*", " "), diagnostic.code and "  " .. diagnostic.code or ""
-    local width = info.width - info.textoff - indent - 4 - fn.strdisplaywidth(code)
-    if fn.strdisplaywidth(text) > width then
-      text = fn.strcharpart(text, 0, math.max(1, width - 1)) .. "…"
-    end
-    local tone = "WeldState" .. state
-    lines[i] = {
-      { (" "):rep(indent) },
-      { round.LEFT, "WeldStateEdge" .. state },
-      { " " .. text, tone },
-      { code, { tone, "WeldMuted" } },
-      { " ", tone },
-      { round.RIGHT, "WeldStateEdge" .. state },
-    }
-  end
-  api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_lines = lines })
-  -- with fewer pills than diagnostics the end of the line still tells how many there are
-  pill = { buf = buf, row = row, ends = #lines == #found and empty_end(buf, row) or {} }
-end
-
 function M.setup()
   tones()
   vim.lsp.util.open_floating_preview = open_preview
@@ -255,28 +165,6 @@ function M.setup()
       end
     end
   end, "WeldRound")
-  on("CursorHold", function()
-    rested = true
-    show_pill()
-  end)
-  on("CursorMoved", function(ev)
-    if not pill or pill.buf ~= ev.buf or pill.row ~= fn.line(".") - 1 then
-      rested = false
-      hide_pill()
-    end
-  end)
-  on({ "InsertEnter", "WinLeave", "BufLeave", "TextChanged" }, function()
-    rested = false
-    hide_pill()
-  end)
-  on("DiagnosticChanged", function(ev)
-    if pill and pill.buf == ev.buf then
-      hide_pill(true)
-    end
-    if rested and ev.buf == api.nvim_get_current_buf() then
-      show_pill()
-    end
-  end)
 end
 
 return M
