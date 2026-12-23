@@ -98,6 +98,24 @@ local function run()
   eq(typing("lua", "", "icomputed{menu}<CR>{closed}<Esc>o<Esc>u{wait}"), "computed", "one undo step")
   eq(typing("text", "", "icomputed_name<CR>compu{menu}<CR>{wait}"), "computed_name\ncomputed_name", "buffer words")
 
+  -- One-line scratch inputs (including those with a winbar title) stay out of completion.
+  vim.rpcrequest(child, "nvim_input", "<Esc><Esc>")
+  wait("normal mode", "vim.api.nvim_get_mode().mode == 'n'")
+  lua([[
+    local buf = vim.api.nvim_create_buf(false, true)
+    local win = vim.api.nvim_open_win(buf, true, { relative = "editor", row = 2, col = 2, width = 30, height = 2, style = "minimal" })
+    vim.wo[win].winbar = "Are you sure?"
+    _G.prompt_win = win
+    vim.cmd("startinsert!")
+  ]])
+  vim.rpcrequest(child, "nvim_input", "y")
+  vim.wait(400)
+  assert(not lua("return require('weld.completion').is_open()"), "no completion in one-line scratch popup with winbar")
+  eq(lines(), "y", "prompt text untouched")
+  vim.rpcrequest(child, "nvim_input", "<Esc>")
+  wait("normal mode", "vim.api.nvim_get_mode().mode == 'n'")
+  lua("vim.api.nvim_win_close(_G.prompt_win, true)")
+
   typing("lua", "", "icomp{menu}")
   wait("documentation", [[vim.iter(vim.api.nvim_list_wins()):any(function(win)
     local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)

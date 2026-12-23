@@ -57,7 +57,8 @@ local function enabled()
   if vim.b.completion ~= nil then return vim.b.completion end
   -- Prompts: the real ones, and the one-line scratch windows weld's picker and inputs are made of.
   local kind = vim.bo.buftype
-  return kind ~= "prompt" and not (kind == "nofile" and api.nvim_win_get_height(0) == 1)
+  local rows = api.nvim_win_get_height(0) - (vim.wo.winbar ~= "" and 1 or 0)
+  return kind ~= "prompt" and not (kind == "nofile" and rows <= 1)
 end
 
 -- Edits ----------------------------------------------------------------------

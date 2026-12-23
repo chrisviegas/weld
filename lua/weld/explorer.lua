@@ -233,6 +233,7 @@ local function input(title, default, submit, opts)
   opts = opts or {}
   local origin = api.nvim_get_current_win()
   local buf, win, close = (opts.open or open_popup)(title, opts.width or 28, 1, opts)
+  vim.b[buf].completion = false
   api.nvim_buf_set_lines(buf, 0, -1, false, { default or "" })
   api.nvim_buf_set_extmark(buf, NS, 0, 0, {
     id = 2,
