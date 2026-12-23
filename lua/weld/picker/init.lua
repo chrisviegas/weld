@@ -92,15 +92,9 @@ local maps = {
   -- git
   { "<leader>gd", "git_diff", "Git Diff (hunks)" },
   { "<leader>gD", "git_diff", "Git Diff (origin)", { base = "origin", group = true } },
-  { "<leader>gs", "git_status", "Git Status" },
-  { "<leader>gS", "git_stash", "Git Stash" },
   { "<leader>gi", "gh_issue", "GitHub Issues (open)" },
   { "<leader>gI", "gh_issue", "GitHub Issues (all)", { state = "all" } },
-  { "<leader>gp", "gh_pr", "GitHub Pull Requests (open)" },
-  { "<leader>gP", "gh_pr", "GitHub Pull Requests (all)", { state = "all" } },
-  { "<leader>gL", "git_log", "Git Log (cwd)" },
   { "<leader>gb", "git_log_line", "Git Blame Line" },
-  { "<leader>gf", "git_log_file", "Git Current File History" },
   -- grep
   { "<leader>sb", "lines", "Buffer Lines" },
   { "<leader>sB", "grep_buffers", "Grep Open Buffers" },
@@ -138,9 +132,6 @@ function M.setup()
       M.open(m[2], m[4])
     end, { desc = m[3] })
   end
-  map("n", "<leader>gl", function()
-    M.open("git_log", { cwd = require("weld.root").git() })
-  end, { desc = "Git Log" })
   map("n", "<leader>sp", function()
     -- the specs of weld are its modules
     M.open("files", {

@@ -3233,9 +3233,6 @@ local function start()
       refresh(S)
     end
   end)
-  on("TermClose", function()
-    refresh_all("git_status")
-  end, "*lazygit")
   on("WinResized", function()
     for _, S in ipairs(visible_states()) do
       -- The tree is the last column: a window that opens or closes at the right would take its width or give it more.

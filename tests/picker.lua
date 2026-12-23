@@ -214,22 +214,6 @@ local checks = {
     eq(api.nvim_win_get_cursor(0), { 2, 10 })
   end,
 
-  function() -- git_status stages and unstages
-    local s = ready(picker.git_status())
-    type_in(s, "b.lua")
-    s.picker:action("git_stage")
-    wait("stage", function()
-      return s.filtered[1] and s.filtered[1].status == "M "
-    end)
-    eq(git("diff", "--cached", "--name-only"), "b.lua\n")
-    s.picker:action("git_stage")
-    wait("unstage", function()
-      return git("diff", "--cached", "--name-only") == ""
-    end)
-    ready(s)
-    close(s)
-  end,
-
   function() -- the log and hunks
     local s = ready(picker.git_log())
     eq(s.filtered[1].msg, "second")

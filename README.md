@@ -11,7 +11,7 @@ with a look of its own that follows the active theme.
 ![Rust](https://img.shields.io/badge/core-Rust-d65d0e?style=flat-square&logo=rust&logoColor=white&labelColor=282828)
 ![Linux](https://img.shields.io/badge/Linux-only-d8a657?style=flat-square&logo=linux&logoColor=white&labelColor=282828)
 
-[Install](#install) · [Screens](#screens) · [Themes](#themes) · [Performance](#performance) · [Shortcuts](#shortcuts) · [Inside](#inside)
+[Install](#install) · [Screens](#screens) · [Git](#git) · [Themes](#themes) · [Performance](#performance) · [Shortcuts](#shortcuts) · [Inside](#inside)
 
 <img src="docs/images/hero.webp" alt="weld with a Rust file open, the status pill at the top and the file tree at the right" width="100%">
 
@@ -52,7 +52,7 @@ To make `nvim` itself open weld, use `--default`. The old configuration is kept 
 | Update | `git pull`, then `install.sh` again with the same option |
 | See which servers and formatters are missing | `:checkhealth weld` |
 | Change something on this machine only | `~/.config/weld/init.lua`, below weld's line (with `--default`, `~/.config/nvim/init.lua`) |
-| Remove it | `rm -r ~/.config/weld ~/.local/{share,state}/weld ~/.cache/weld ~/.local/bin/weld` |
+| Remove it | `rm -r ~/.config/weld ~/.local/{share,state}/weld ~/.cache/weld ~/.local/bin/weld ~/.local/bin/weld-git` |
 
 Round corners are drawn in terminals that support kitty graphics, such as Ghostty and kitty, tmux included. Elsewhere they become `╭ ╮` outlines. You also need a [Nerd Font](https://www.nerdfonts.com).
 
@@ -68,9 +68,26 @@ Round corners are drawn in terminals that support kitty graphics, such as Ghostt
 <td><img src="docs/images/keys.webp" alt="Menu with the available shortcuts"><br><b>Remember</b> <kbd>Space</kbd><br><sub>Wait a moment and the menu shows what comes next.</sub></td>
 </tr>
 <tr>
-<td colspan="2"><img src="docs/images/diff.webp" alt="A file's changes side by side, with the list of changed files at the left"><br><b>Compare</b> <code>:DiffviewOpen</code><br><sub>Changes side by side. Status, commits and rebase live in Neogit, at <kbd>Space</kbd> <kbd>g</kbd> <kbd>n</kbd>.</sub></td>
+<td colspan="2"><img src="docs/images/diff.webp" alt="A file's changes side by side, with the list of changed files at the left"><br><b>Compare</b> <code>:DiffviewOpen</code><br><sub>Changes side by side, and conflicts with the three versions in view.</sub></td>
 </tr>
 </table>
+
+## Git
+
+<kbd>Space</kbd> <kbd>g</kbd> <kbd>g</kbd> opens one page for everything: changes, branches, commits, stashes, worktrees and pull requests. The list is at the right, and at the left is the diff of what the cursor is on. From a terminal, `weld-git` opens the same page.
+
+<img src="docs/images/git.webp" alt="The git page: changed and staged files at the right, the diff of the chosen one at the left" width="100%">
+
+Its keys are Vim's. Counts, <kbd>V</kbd>, <kbd>y</kbd> <kbd>y</kbd>, <kbd>.</kbd>, <kbd>{</kbd> <kbd>}</kbd> and <kbd>]</kbd> <kbd>c</kbd> do what they do anywhere else. <kbd>g</kbd> <kbd>?</kbd> shows the rest.
+
+| Key | What it does | Key | What it does |
+|---|---|---|---|
+| <kbd>s</kbd> / <kbd>u</kbd> / <kbd>x</kbd> | Stage / unstage / discard: files, a hunk or the selected lines | <kbd>u</kbd> / <kbd>Ctrl</kbd> <kbd>r</kbd> | Undo / redo a commit, switch, reset or rebase |
+| <kbd>H</kbd> <kbd>L</kbd>, or <kbd>g</kbd> and a letter | Another list | <kbd>J</kbd> / <kbd>R</kbd> / <kbd>x</kbd> | Join / reword / drop commits |
+| <kbd>Tab</kbd> | To the diff and back | <kbd>Alt</kbd> <kbd>j</kbd> <kbd>k</kbd> | Move a commit |
+| <kbd>Enter</kbd> | Open, switch, go there | <kbd>c</kbd> <kbd>p</kbd> <kbd>P</kbd> <kbd>b</kbd> <kbd>r</kbd> … | Menus to commit, pull, push, branch, rebase |
+
+`:Git` followed by any command runs it.
 
 ## Themes
 
@@ -142,7 +159,7 @@ They are LazyVim's, with <kbd>Space</kbd> as the leader. The everyday ones:
 | <kbd>Space</kbd> <kbd>/</kbd> | Search text in the project | <kbd>K</kbd> | Documentation |
 | <kbd>Space</kbd> <kbd>e</kbd> | File tree | <kbd>Space</kbd> <kbd>c</kbd> <kbd>a</kbd> / <kbd>c</kbd> <kbd>r</kbd> | Actions / rename |
 | <kbd>Space</kbd> <kbd>s</kbd> <kbd>r</kbd> | Search and replace | <kbd>Space</kbd> <kbd>x</kbd> <kbd>x</kbd> | Errors and warnings |
-| <kbd>Space</kbd> <kbd>H</kbd> / <kbd>h</kbd> | Mark a file / see marked files | <kbd>Space</kbd> <kbd>g</kbd> <kbd>n</kbd> / <kbd>g</kbd> <kbd>g</kbd> | Neogit / Lazygit |
+| <kbd>Space</kbd> <kbd>H</kbd> / <kbd>h</kbd> | Mark a file / see marked files | <kbd>Space</kbd> <kbd>g</kbd> <kbd>g</kbd> | [Git page](#git) |
 | <kbd>s</kbd> | Jump anywhere on the screen | <kbd>Ctrl</kbd> <kbd>/</kbd> | Terminal |
 
 The full list is in the [inventory](docs/01-lazyvim-native-inventory.md).

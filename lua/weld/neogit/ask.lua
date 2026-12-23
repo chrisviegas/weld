@@ -215,9 +215,7 @@ function M.pick(entries, opts)
     open_picker(entries, opts, resume)
   end)
   if opts.refocus ~= false then
-    local status = require("weld.neogit.status")
-    status.focus()
-    status.refresh()
+    require("weld.git.home").focus()
   end
   return value
 end

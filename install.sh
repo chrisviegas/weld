@@ -38,12 +38,13 @@ elif ! grep -qF "$line" "$init"; then
   sed -i "s|^dofile(.*nvim-config/init.lua.*|$line|" "$init" # the clone moved
 fi
 
+mkdir -p "$HOME/.local/bin"
+ln -sf "$root/bin/weld-git" "$HOME/.local/bin/weld-git"
 if [ $app = weld ]; then
-  mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\nNVIM_APPNAME=weld exec nvim "$@"\n' >"$HOME/.local/bin/weld"
   chmod +x "$HOME/.local/bin/weld"
 fi
 nvim=nvim
 [ $app = nvim ] || nvim="$HOME/.local/bin/weld"
 "$nvim" --headless "+lua if not pcall(function() require('weld.native').load() end) then vim.cmd.cquit() end" +qa || fail "it was installed but does not start"
-echo "weld: ready, open it with \`$app\`. \`:checkhealth weld\` lists the language servers and formatters still missing here."
+echo "weld: ready, open it with \`$app\`, or its git page with \`weld-git\`. \`:checkhealth weld\` lists the language servers and formatters still missing here."

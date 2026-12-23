@@ -67,14 +67,15 @@ require("weld.hl").set("SnacksGh", {
 })
 
 local common = "author,body,closedAt,createdAt,labels,number,reactionGroups,state,title,updatedAt,url"
-local list_fields = {
+M.list_fields = {
   issue = common .. ",stateReason",
-  pr = common .. ",mergedAt,changedFiles,mergeable,mergeStateStatus,isDraft",
+  pr = common .. ",mergedAt,isDraft,headRefName,reviewDecision",
 }
 local view_fields = {
   issue = common .. ",stateReason,assignees,milestone,comments",
-  pr = list_fields.pr
-    .. ",assignees,milestone,comments,additions,deletions,baseRefName,headRefName,statusCheckRollup,reviews",
+  pr = M.list_fields.pr
+    .. ",changedFiles,mergeable,mergeStateStatus,assignees,milestone,comments,additions,deletions,baseRefName"
+    .. ",statusCheckRollup,reviews",
 }
 
 -- `gh` prints UTC dates.
@@ -91,7 +92,7 @@ local function decode(json)
   return vim.json.decode(json, { luanil = { object = true, array = true } })
 end
 
-local function fill(item, data)
+function M.fill(item, data)
   item.data = data
   item.number, item.url, item.title, item.msg = data.number, data.url, data.title, data.title
   item.repo = data.url:match("^https?://[^/]+/([^/]+/[^/]+)")
@@ -111,7 +112,7 @@ end
 
 local function list(type)
   return function(opts, ctx)
-    local args = { type, "list", "--limit", "50", "--json", list_fields[type] }
+    local args = { type, "list", "--limit", "50", "--json", M.list_fields[type] }
     if opts.state then
       vim.list_extend(args, { "--state", opts.state })
     end
@@ -124,14 +125,13 @@ local function list(type)
         out[#out + 1] = item.text
       end)
       for _, data in ipairs(#out > 0 and decode(table.concat(out, "\n")) or {}) do
-        cb(fill({ type = type }, data))
+        cb(M.fill({ type = type }, data))
       end
     end
   end
 end
 
 M.issue = list("issue")
-M.pr = list("pr")
 
 function M.diff(opts, ctx)
   local cwd = ctx:git_root()
@@ -269,7 +269,7 @@ local function properties(item)
     { "Assignees", names(data.assignees, "login", "Identifier") },
     { "Milestone", names({ data.milestone }, "title", "Title") },
   })
-  if item.type == "pr" then
+  if item.type == "pr" and data.mergeable then -- a list does not ask for these: they are slow
     if item.state == "open" then
       local merge = (data.mergeStateStatus or ""):lower()
       merge = icons.merge_status[merge] and merge or "dirty"
@@ -337,7 +337,8 @@ local function threads(item)
   return ret
 end
 
-local function render(buf, item)
+--- What an item has to say, as highlighted lines.
+function M.lines(item)
   local lines = { F.commit_message(item, {}), {} }
   vim.list_extend(lines[1], { { " " }, { item.hash, "SnacksPickerDimmed" } })
   for _, prop in ipairs(properties(item)) do
@@ -355,22 +356,29 @@ local function render(buf, item)
     vim.list_extend(lines, { {}, { { "---" } }, {} })
     vim.list_extend(lines, comments)
   end
-  H.render(buf, ns, lines)
+  return lines
 end
 
--- Render what the list already has, then the comments and the rest once they arrive.
-local function show(buf, item, done)
-  render(buf, item)
-  done()
+--- Load the comments and the rest of an item that came from a list, once.
+function M.load(item, done)
   if item.viewed then
     return
   end
   local cmd = { "gh", item.type, "view", tostring(item.number), "--repo", item.repo, "--json", view_fields[item.type] }
   U.cmd(cmd, function(out)
-    fill(item, decode(out))
+    M.fill(item, decode(out))
     item.viewed = true
+    done()
+  end)
+end
+
+-- Render what the list already has, then the comments and the rest once they arrive.
+local function show(buf, item, done)
+  H.render(buf, ns, M.lines(item))
+  done()
+  M.load(item, function()
     if api.nvim_buf_is_valid(buf) then
-      render(buf, item)
+      H.render(buf, ns, M.lines(item))
       done()
     end
   end)

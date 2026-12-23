@@ -3,22 +3,27 @@ local ask = require("weld.neogit.ask")
 local git = require("weld.neogit.git")
 local popup = require("weld.neogit.popup")
 local settings = require("weld.neogit.settings")
-local views = require("weld.neogit.views")
 
---- Show a log. flags: more git log arguments.
+--- Show a log in the page. flags: more git log arguments.
 local function log(p, flags, title)
   local args, internal, files = git.merge(p:arguments(), flags), p:internal(), p.env.files
-  local page = 256
+  local limit
   for _, a in ipairs(args) do
-    page = tonumber(a:match("^%-%-max%-count=(%d+)$")) or page
+    limit = limit or tonumber(a:match("^%-%-max%-count=(%d+)$"))
   end
-  views.log(function(shown)
+  require("weld.git.home").show_log(title, function(count)
     local list = vim.tbl_filter(function(a)
       return not a:match("^%-%-max%-count=")
     end, args)
-    table.insert(list, 1, "--max-count=" .. (shown or 0) + page)
-    return git.log(list, internal.graph, files, true)
-  end, { header = title, files = files, graph = internal.graph, decorate = internal.decorate })
+    table.insert(list, 1, "--max-count=" .. (limit and limit ~= 256 and limit or count))
+    local commits = git.log(list, internal.graph, files, true)
+    if not internal.decorate then
+      for _, c in ipairs(commits) do
+        c.refs = ""
+      end
+    end
+    return commits
+  end)
 end
 
 --- What current builds on: its push remote, its upstream, and the upstream of that when it is local.
@@ -41,7 +46,14 @@ local function reflog(ref)
   return function(p)
     local name = ref(p)
     if name then
-      views.reflog(name, p:arguments())
+      local args = vim.tbl_filter(function(a)
+        return not a:match("^%-%-max%-count=")
+      end, p:arguments())
+      require("weld.git.home").show_log("Reflog of " .. name, function(count)
+        return vim.tbl_map(function(e)
+          return vim.tbl_extend("force", e, { abbrev = e.oid:sub(1, 7), rel = e.rel_date:gsub(" ago$", "") })
+        end, git.reflog(name, git.merge({ "--max-count=" .. count }, args)))
+      end)
     end
   end
 end
@@ -104,7 +116,7 @@ return function()
       popup.switch("R", "reflog", "List reflog", equal),
       "Formatting",
       popup.switch("g", "graph", "Show graph", {
-        on = true, internal = true, incompatible = { "reverse" }, dependent = { "color" },
+        internal = true, incompatible = { "reverse" }, dependent = { "color" },
       }),
       popup.switch("d", "decorate", "Show refnames", { on = true, internal = true }),
       popup.switch("S", "show-signature", "Show signatures", equal),
@@ -134,9 +146,6 @@ return function()
         { "L", "local branches", several({ "--branches" }) },
         { "b", "all branches", several({ "--branches", "--remotes" }) },
         { "a", "all references", several({ "--all" }) },
-        { "B", "matching branches" },
-        { "T", "matching tags" },
-        { "m", "merged" },
       },
       {
         "Reflog",
@@ -150,7 +159,6 @@ return function()
           return ask.pick(git.locals())
         end) },
       },
-      { "Other", { "s", "shortlog" } },
     },
     env = { files = #files > 0 and files or nil },
   })

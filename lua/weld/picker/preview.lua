@@ -219,25 +219,6 @@ function M.diff(ctx)
   show_diff(ctx.item.diff, ctx)
 end
 
-function M.git_stash(ctx)
-  git(ctx, "stash", "show", "--patch", ctx.item.stash)
-end
-
-function M.git_status(ctx)
-  local ss = ctx.item.status
-  if ss:find("^[A?]") then
-    return M.file(ctx)
-  end
-  local cmd = { "diff" }
-  if ss:find("[UAD][UAD]") then
-    cmd[2] = "--cc" -- combined diff for conflicts
-  elseif ss:sub(1, 1) ~= " " then
-    cmd[2] = "--cached" -- staged changes
-  end
-  vim.list_extend(cmd, { "--", ctx.item.file })
-  git(ctx, unpack(cmd))
-end
-
 function M.colorscheme(ctx)
   if not ctx.preview.state.colorscheme then
     ctx.preview.state.colorscheme = vim.g.colors_name or "default"

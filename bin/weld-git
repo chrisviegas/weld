@@ -1,0 +1,7 @@
+#!/bin/sh
+# The git page of the repository this folder is in. From a terminal inside Neovim it opens in that Neovim.
+if [ -n "$NVIM" ]; then
+  here=$(printf %s "$PWD" | sed "s/'/''/g")
+  exec nvim --server "$NVIM" --remote-expr "luaeval('require(\"weld.neogit\").open({ cwd = _A }) and 1 or \"\"', '$here')"
+fi
+exec "$(command -v weld || echo nvim)" "+lua require('weld.neogit').open({ cwd = '.', alone = true })"

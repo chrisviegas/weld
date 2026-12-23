@@ -1,4 +1,4 @@
--- Terminals and lazygit. Derived from snacks.nvim terminal/lazygit (Apache-2.0, Folke Lemaitre).
+-- Terminals. Derived from snacks.nvim terminal (Apache-2.0, Folke Lemaitre).
 local M = {}
 local api = vim.api
 local panel = require("weld.panel")
@@ -35,45 +35,33 @@ local function splits()
 end
 
 local function open_win(term)
-  if term.float then
-    term.win = panel.float(term.buf, {
-      minimal = true,
-      air = 0,
-      size = function(columns, lines)
-        return math.floor(columns * 0.95), lines
-      end,
-    })
-  else
-    local parent = splits()[1]
-    if parent then
-      -- Terminals share the bottom row instead of piling up.
-      api.nvim_win_call(parent, function()
-        vim.cmd("silent noswapfile vertical rightbelow sbuffer " .. term.buf)
-        term.win = api.nvim_get_current_win()
-      end)
-      api.nvim_set_current_win(term.win)
-    else
-      vim.cmd("silent noswapfile botright sbuffer " .. term.buf)
+  local parent = splits()[1]
+  if parent then
+    -- Terminals share the bottom row instead of piling up.
+    api.nvim_win_call(parent, function()
+      vim.cmd("silent noswapfile vertical rightbelow sbuffer " .. term.buf)
       term.win = api.nvim_get_current_win()
-      api.nvim_win_set_height(term.win, math.floor(vim.o.lines * 0.4))
-      panel.arrange(term.win, "bottom")
-    end
-    vim.w[term.win].weld_terminal = true
-    local all, columns = splits(), 0
-    for _, win in ipairs(all) do
-      columns = columns + api.nvim_win_get_width(win)
-    end
-    for _, win in ipairs(all) do
-      api.nvim_win_set_width(win, math.floor(columns / #all))
-    end
+    end)
+    api.nvim_set_current_win(term.win)
+  else
+    vim.cmd("silent noswapfile botright sbuffer " .. term.buf)
+    term.win = api.nvim_get_current_win()
+    api.nvim_win_set_height(term.win, math.floor(vim.o.lines * 0.4))
+    panel.arrange(term.win, "bottom")
+  end
+  vim.w[term.win].weld_terminal = true
+  local all, columns = splits(), 0
+  for _, win in ipairs(all) do
+    columns = columns + api.nvim_win_get_width(win)
+  end
+  for _, win in ipairs(all) do
+    api.nvim_win_set_width(win, math.floor(columns / #all))
   end
   local wo = vim.wo[term.win][0]
-  if not term.float then
-    wo.winhighlight = "WinBar:Normal,WinBarNC:Normal"
-    wo.winbar = "  %#WeldAccent#\u{25cf}%* %#WeldPanelName#" .. "%{v:lua.require'weld.terminal'.title()}%*%=%#WeldMuted#" .. term.count .. "  "
-  end
+  wo.winhighlight = "WinBar:Normal,WinBarNC:Normal"
+  wo.winbar = "  %#WeldAccent#\u{25cf}%* %#WeldPanelName#" .. "%{v:lua.require'weld.terminal'.title()}%*%=%#WeldMuted#" .. term.count .. "  "
   wo.number, wo.relativenumber, wo.cursorline, wo.list, wo.spell, wo.wrap = false, false, false, false, false, false
-  wo.signcolumn, wo.statuscolumn, wo.colorcolumn = "no", term.float and "" or "  ", ""
+  wo.signcolumn, wo.statuscolumn, wo.colorcolumn = "no", "  ", ""
   wo.sidescrolloff = 0
 end
 
@@ -112,9 +100,6 @@ local function set_keys(term)
   end, { expr = true, desc = "Double escape to normal mode" })
   for key, name in pairs({ h = "Left", j = "Lower", k = "Upper", l = "Right" }) do
     map("t", "<C-" .. key .. ">", function()
-      if term.float then
-        return "<c-" .. key .. ">"
-      end
       vim.schedule(function()
         vim.cmd.wincmd(key)
       end)
@@ -125,10 +110,9 @@ local function set_keys(term)
   map("t", "<C-_>", do_hide, { desc = "which_key_ignore" })
 end
 
-local function create(id, cmd, opts)
+local function create(id, opts)
   local term = {
     id = id,
-    float = cmd ~= nil,
     count = opts.count,
     buf = api.nvim_create_buf(false, true),
   }
@@ -185,27 +169,25 @@ local function create(id, cmd, opts)
   })
 
   open_win(term)
-  local ok, job = pcall(vim.fn.jobstart, cmd or vim.o.shell, { term = true, cwd = opts.cwd })
+  local ok, job = pcall(vim.fn.jobstart, vim.o.shell, { term = true, cwd = opts.cwd })
   if not ok or job <= 0 then
     close(term)
     return vim.notify("Cannot start terminal: " .. tostring(job), vim.log.levels.ERROR)
   end
-  if not term.float then -- the defaults for terminals took it away
-    vim.wo[term.win][0].statuscolumn = "  "
-  end
+  vim.wo[term.win][0].statuscolumn = "  " -- the defaults for terminals took it away
   vim.cmd("noh")
   vim.cmd.startinsert()
   return term.buf
 end
 
 -- mode "toggle": show/hide. mode "focus": hide only when already inside it.
-local function run(mode, cmd, opts)
+local function run(mode, opts)
   opts = opts or {}
   opts.count = opts.count or vim.v.count1
-  local id = vim.inspect({ cmd or false, opts.cwd or vim.fn.getcwd(0), opts.count })
+  local id = vim.inspect({ opts.cwd or vim.fn.getcwd(0), opts.count })
   local term = terminals[id]
   if not term then
-    return create(id, cmd, opts)
+    return create(id, opts)
   end
   local win = win_of(term)
   if win and (mode == "toggle" or api.nvim_get_current_buf() == term.buf) then
@@ -220,60 +202,11 @@ local function run(mode, cmd, opts)
 end
 
 function M.toggle(opts)
-  return run("toggle", nil, opts)
+  return run("toggle", opts)
 end
 
 function M.focus(opts)
-  return run("focus", nil, opts)
-end
-
--- lazygit follows the colorscheme and opens files in this Neovim.
-local theme_dirty = true
-local function write_lazygit_theme()
-  local function color(group, attr)
-    local value = api.nvim_get_hl(0, { name = group, link = false })[attr or "fg"]
-    return value and ('"#%06x"'):format(value) or '"default"'
-  end
-  local lines = { "os:", '  editPreset: "nvim-remote"', "gui:", '  nerdFontsVersion: "3"', "  theme:" }
-  for key, value in vim.spairs({
-    activeBorderColor = { color("MatchParen"), "bold" },
-    cherryPickedCommitBgColor = { color("Identifier") },
-    cherryPickedCommitFgColor = { color("Function") },
-    defaultFgColor = { color("Normal") },
-    inactiveBorderColor = { color("FloatBorder") },
-    optionsTextColor = { color("Function") },
-    searchingActiveBorderColor = { color("MatchParen"), "bold" },
-    selectedLineBgColor = { color("Visual", "bg") },
-    unstagedChangesColor = { color("DiagnosticError") },
-  }) do
-    lines[#lines + 1] = ("    %s: [%s]"):format(key, table.concat(value, ", "))
-  end
-  local path = vim.fn.stdpath("cache") .. "/weld-lazygit-theme.yml"
-  vim.fn.writefile(lines, path)
-  theme_dirty = false
-  local special = api.nvim_get_hl(0, { name = "Special", link = false }).fg
-  if special then -- lazygit draws a lot with this palette entry
-    api.nvim_ui_send(("\27]4;241;#%06x\7"):format(special))
-  end
-
-  local files = vim.split(vim.env.LG_CONFIG_FILE or "", ",", { trimempty = true })
-  if #files == 0 then
-    local dir = vim.trim(vim.fn.system({ "lazygit", "-cd" }))
-    if vim.v.shell_error == 0 and vim.uv.fs_stat(dir .. "/config.yml") then
-      files[1] = dir .. "/config.yml"
-    end
-  end
-  if not vim.list_contains(files, path) then
-    files[#files + 1] = path
-  end
-  vim.env.LG_CONFIG_FILE = table.concat(files, ",")
-end
-
-function M.lazygit(opts)
-  if theme_dirty then
-    write_lazygit_theme()
-  end
-  return run("toggle", { "lazygit" }, opts)
+  return run("focus", opts)
 end
 
 function M.close_all()
@@ -291,18 +224,8 @@ function M.setup()
   map("n", "<leader>ft", function() M.toggle(root()) end, { desc = "Terminal (Root Dir)" })
   map({ "n", "t" }, "<c-/>", function() M.focus(root()) end, { desc = "Terminal (Root Dir)" })
   map({ "n", "t" }, "<c-_>", function() M.focus(root()) end, { desc = "which_key_ignore" })
-  if vim.fn.executable("lazygit") == 1 then
-    map("n", "<leader>gg", function() M.lazygit({ cwd = require("weld.root").git() }) end, { desc = "Lazygit (Root Dir)" })
-    map("n", "<leader>gG", function() M.lazygit() end, { desc = "Lazygit (cwd)" })
-  end
 
   local group = api.nvim_create_augroup("WeldTerminal", { clear = true })
-  api.nvim_create_autocmd("ColorScheme", {
-    group = group,
-    callback = function()
-      theme_dirty = true
-    end,
-  })
   -- Before the "job still running" check, so :qa is never blocked by a shell.
   api.nvim_create_autocmd("ExitPre", { group = group, callback = M.close_all })
 end

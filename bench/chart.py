@@ -23,7 +23,7 @@ CHARTS = {  # title, percentile, metrics
         }),
         ("Git, with 500 changed files", 0.5, {
             "git_signs": "Signs beside the lines",
-            "git_status": "Open Neogit",
+            "git_status": "Open the git page",
         }),
     ],
     "bench-typing": [

@@ -18,14 +18,8 @@ local function ask_ref(prompt)
   return ask.pick(common.revisions(), { prompt = prompt })
 end
 
---- Show the status buffer of another worktree in place of this one's.
 local function go_to(path)
-  local status = require("weld.neogit.status")
-  if status.is_open() then
-    status.close()
-    require("weld.neogit").open({ cwd = path })
-    vim.cmd.lcd(vim.fn.fnameescape(path))
-  end
+  require("weld.git.home").go_to(path)
 end
 
 local function add(ref, path)
@@ -108,8 +102,18 @@ end
 
 function M.delete()
   local path = choose("delete worktree", linked)
-  if not path or not ask.permit(("Remove worktree at %q?"):format(path)) then
-    return
+  if path then
+    M.remove(path)
+  end
+end
+
+--- Remove a worktree and, when asked to, the branch it had. Returns false when nothing changed.
+function M.remove(path, branch)
+  if is_main(path) then
+    git.warn("This is the repository itself")
+    return false
+  elseif not ask.permit(("Remove the worktree %s?"):format(vim.fn.fnamemodify(path, ":~"))) then
+    return false
   end
   -- Run from the main worktree: this one may be the one that goes away.
   local main = vim.iter(M.list()):find(is_main)
@@ -123,6 +127,9 @@ function M.delete()
   end
   if ok then
     git.info("Worktree removed")
+    if branch and git.branch_exists(branch) and ask.permit(("Delete the branch %s too?"):format(branch)) then
+      require("weld.neogit.views").delete_branch(branch)
+    end
   end
 end
 

@@ -80,6 +80,7 @@ def plain_sgr(match):
 
 class Editor:
     def __init__(self, setup, cwd, args, env, tmux=None):
+        self.setup = setup
         self.screen = pyte.Screen(COLS, ROWS)
         self.stream = pyte.ByteStream(self.screen)
         self.chunks, self.rest = [], b""
@@ -450,11 +451,12 @@ def using_git(run):
     try:
         out["git_signs"] = [(ed.until(lambda: any("▎" in line[:8] for line in ed.lines()), what="sign") - ed.start) * 1000]
         ed.ready()
-        out["git_blame"] = [ed.after(" ghB", lambda: any("┍" in line and "local row_" in line for line in ed.lines()))]
+        out["git_blame"] = [ed.after(" ghB", lambda: any(("┍" in line or "change 0" in line) and "local row_" in line for line in ed.lines()))]
         ed.settle(1)
         ed.send("q")
         ed.settle()
-        out["git_status"] = [ed.after(" gn", lambda: ed.has("Untracked files"))]
+        keys, text = (" gg", "not staged") if ed.setup == "weld" else (" gn", "Untracked files")
+        out["git_status"] = [ed.after(keys, lambda: ed.has(text))]
     finally:
         ed.close()
     return out
@@ -482,7 +484,7 @@ LABELS = {
     "explorer": "File tree",
     "git_signs": "Open a changed file: git signs",
     "git_blame": "Blame a file with 300 commits",
-    "git_status": "Neogit with 500 changed files",
+    "git_status": "Git status with 500 changed files",
     "memory": "Memory (MiB)",
 }
 

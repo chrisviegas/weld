@@ -46,10 +46,6 @@ function M.log(opts, ctx)
     local line = cursor[1]
     args[#args + 1] = "-L"
     args[#args + 1] = line .. ",+1:" .. file
-  elseif opts.current_file then
-    file = api.nvim_buf_get_name(ctx.filter.current_buf)
-    args[#args + 1] = opts.follow and "--follow" or nil
-    vim.list_extend(args, { "--", file })
   end
 
   if ctx.filter.search ~= "" then
@@ -112,35 +108,6 @@ function M.log(opts, ctx)
   end
 end
 
-function M.status(opts, ctx)
-  local args = git("status", "-uall", "--porcelain=v1", "-z")
-
-  local cwd = ctx:git_root()
-  ctx.picker:set_cwd(cwd)
-
-  local prev
-  return ctx:proc({
-    sep = "\0",
-    cwd = cwd,
-    cmd = "git",
-    args = args,
-    transform = function(item)
-      local status, file = item.text:match("^(..) (.+)$")
-      if status then
-        item.cwd = cwd
-        item.status = status
-        item.file = file
-        prev = item
-      elseif prev and prev.status:find("R") then
-        prev.rename = item.text
-        return false
-      else
-        return false
-      end
-    end,
-  })
-end
-
 function M.diff(opts, ctx)
   local args = git("diff", "--no-color", "--no-ext-diff", "--diff-filter=u")
   if opts.base then
@@ -178,34 +145,6 @@ function M.diff(opts, ctx)
     end)
     vim.tbl_map(cb, items)
   end
-end
-
-function M.stash(opts, ctx)
-  local args = git("stash", "list")
-  local cwd = ctx:git_root()
-
-  return ctx:proc({
-    cwd = cwd,
-    cmd = "git",
-    args = args,
-    transform = function(item)
-      if item.text:find("autostash", 1, true) then
-        return false
-      end
-      local stash, branch, msg = item.text:gsub(": On (%S+):", ": WIP on %1:"):match("^(%S+): WIP on (%S+): (.*)$")
-      if stash then
-        local commit, m = msg:match("^(" .. commit_pat .. ") (.*)")
-        item.cwd = cwd
-        item.stash = stash
-        item.branch = branch
-        item.commit = commit
-        item.msg = m or msg
-        return
-      end
-      U.warn("failed to parse stash:\n```git\n" .. item.text .. "\n```")
-      return false -- skip items we could not parse
-    end,
-  })
 end
 
 return M

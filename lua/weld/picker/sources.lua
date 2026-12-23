@@ -117,13 +117,6 @@ local git_change_keys = {
   },
 }
 
-M.git_status = {
-  finder = "git_status",
-  format = "git_status",
-  preview = "git_status",
-  win = git_change_keys,
-}
-
 M.git_diff = {
   finder = "git_diff",
   format = "git_status",
@@ -131,13 +124,6 @@ M.git_diff = {
   group = false,
   sort = "score",
   win = git_change_keys,
-}
-
-M.git_stash = {
-  finder = "git_stash",
-  format = "git_stash",
-  preview = "git_stash",
-  confirm = "git_stash_apply",
 }
 
 M.git_log = {
@@ -149,7 +135,6 @@ M.git_log = {
   sort = "score",
 }
 
-M.git_log_file = vim.tbl_extend("force", M.git_log, { current_file = true, follow = true, supports_live = false })
 M.git_log_line = vim.tbl_extend("force", M.git_log, { current_line = true, follow = true, supports_live = false })
 
 M.gh_issue = {
@@ -171,8 +156,6 @@ M.gh_issue = {
     list = { keys = { ["y"] = { "gh_yank", mode = { "n", "x" } } } },
   },
 }
-
-M.gh_pr = vim.tbl_extend("force", M.gh_issue, { title = "  Pull Requests", finder = "gh_pr" })
 
 M.gh_diff = {
   title = "  Pull Request Diff",

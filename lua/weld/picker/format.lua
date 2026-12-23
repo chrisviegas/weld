@@ -132,12 +132,6 @@ function M.git_log(item, picker)
   return ret
 end
 
-function M.git_stash(item, picker)
-  local ret = M.commit_message(item, picker)
-  ret[#ret + 1] = { item.branch .. "  " .. item.stash, "WeldMuted", side = "right" }
-  return ret
-end
-
 -- The depth of an item, as space.
 function M.tree(item)
   local depth, node = 0, item.parent
