@@ -65,7 +65,7 @@ function M.run_lua(buf, name)
     end
     local virt_lines = {}
     for _, line in ipairs(vim.split(table.concat(parts, " "), "\n", { plain = true })) do
-      virt_lines[#virt_lines + 1] = { { "  │ ", "LineNr" }, { line, "NonText" } }
+      virt_lines[#virt_lines + 1] = { { "    " .. line, "WeldMuted" } }
     end
     local row = (current_line() or 1) - 1
     vim.schedule(function()
@@ -138,36 +138,21 @@ function M.open(opts)
     api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(opts.template, "\n"))
   end
 
-  local icon, icon_hl = require("weld.icons").file(scratch.file, scratch.ft)
-  local width, height = math.min(100, vim.o.columns - 4), math.min(30, vim.o.lines - 4)
-  require("weld.hl").set("Snacks", {
-    Footer = "FloatFooter",
-    FooterDesc = "DiagnosticInfo",
-    FooterKey = "DiagnosticVirtualTextInfo",
-    Title = "FloatTitle",
-  })
-  local footer = { { " ", "SnacksFooter" }, { " q ", "SnacksFooterKey" }, { " close ", "SnacksFooterDesc" }, { " ", "SnacksFooter" } }
+  local hints = { { "q", "close" } }
   if scratch.ft == "lua" then
-    vim.list_extend(footer, { { " <cr> ", "SnacksFooterKey" }, { " run ", "SnacksFooterDesc" }, { " ", "SnacksFooter" } })
+    table.insert(hints, 1, { "enter", "run" })
   end
-  local win = api.nvim_open_win(buf, true, {
-    relative = "editor",
-    width = width,
-    height = height,
-    row = math.floor((vim.o.lines - height) / 2),
-    col = math.floor((vim.o.columns - width) / 2),
+  local win = require("weld.panel").float(buf, {
+    title = scratch.name .. ((scratch.count or 1) > 1 and " " .. scratch.count or ""),
+    hints = hints,
+    air = 0,
+    gap = true,
     zindex = 20,
-    border = "rounded",
-    title = {
-      { " " .. icon .. " ", icon_hl },
-      { scratch.name .. ((scratch.count or 1) > 1 and " " .. scratch.count or "") .. " ", "SnacksTitle" },
-    },
-    title_pos = "center",
-    footer = footer,
-    footer_pos = "center",
+    size = function(columns, lines)
+      return math.min(100, columns), math.min(30, lines - 2)
+    end,
   })
-  vim.wo[win].winhighlight = "NormalFloat:Normal"
-
+  vim.wo[win].colorcolumn = ""
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, desc = "Close Scratch" })
   if scratch.ft == "lua" then
     vim.keymap.set({ "n", "x" }, "<cr>", function()

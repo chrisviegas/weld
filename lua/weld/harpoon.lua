@@ -143,28 +143,26 @@ function M.menu()
   if menu then
     return close_menu()
   end
-  local height = 8
-  local width = math.floor(vim.o.columns * 0.62569)
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, true, {
-    relative = "editor",
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
+    return item.path
+  end, M.list()))
+  local win = require("weld.panel").float(buf, {
     title = "Harpoon",
-    title_pos = "left",
-    row = math.floor((vim.o.lines - height) / 2 - 1),
-    col = math.floor((vim.o.columns - width) / 2),
-    width = width,
-    height = height,
-    style = "minimal",
-    border = "single",
+    hints = { { "enter", "open" }, { "q", "close" } },
+    minimal = true,
+    air = 1,
+    gap = true,
+    size = function(columns)
+      return math.min(math.floor(columns * 0.63), 90), 10
+    end,
   })
   vim.wo[win].number = true
+  vim.wo[win].numberwidth = 3
   menu = { win = win, buf = buf, cwd = vim.uv.cwd() }
   api.nvim_buf_set_name(buf, "__harpoon-menu__" .. buf)
   vim.bo[buf].filetype = "harpoon"
   vim.bo[buf].buftype = "acwrite"
-  api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
-    return item.path
-  end, M.list()))
 
   for _, lhs in ipairs({ "q", "<Esc>" }) do
     vim.keymap.set("n", lhs, close_menu, { buffer = buf, silent = true })

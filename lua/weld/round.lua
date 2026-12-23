@@ -39,6 +39,7 @@ local function first(attr, names)
       return color
     end
   end
+  api.nvim_set_hl(0, "Bold", { bold = true, default = true }) -- few colorschemes have it
 end
 
 --- How far two colors are in hue, whatever their brightness: 0 for shades of the same one.
