@@ -7,7 +7,9 @@ local tools = {}
 
 function tools.explorer()
   -- The tree replaces netrw for directories; netrw keeps remote files and `:Explore`.
-  vim.cmd("silent! autocmd! FileExplorer *")
+  if fn.exists("#FileExplorer") == 1 then -- netrw is already there when Neovim started without a file
+    vim.cmd("autocmd! FileExplorer *")
+  end
   api.nvim_create_autocmd("SourcePost", {
     pattern = "*/netrwPlugin.vim",
     command = "silent! autocmd! FileExplorer *",
