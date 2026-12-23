@@ -366,6 +366,7 @@ check("the island keeps its place and says only what matters", function()
       return island().text:find(text, 1, true) ~= nil
     end
   end
+  lua([[require("weld.ui").hide()]]) -- the notices of the checks before are standing on it
   assert(lua("return vim.o.laststatus") == 0 and lua("return vim.o.showtabline") == 2)
   local before = island()
   assert(before.width == 40 and before.at == 30, vim.inspect(before))

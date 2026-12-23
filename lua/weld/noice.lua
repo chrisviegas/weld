@@ -459,8 +459,8 @@ local function cmdline_draw()
       prompt = prompt:gsub("%s*:%s*$", "") .. "  "
     end
     to_lines({ { 0, prompt, api.nvim_get_hl_id_by_name("WeldMuted") } }, lines)
-    for i = 2, #lines do
-      table.insert(lines[i], 1, { "   " })
+    for i = 1, #lines > 1 and #lines or 0 do -- a panel: one more cell of air
+      table.insert(lines[i], 1, { i == 1 and " " or "    " })
     end
   else
     format, hidden = format_of(cmdline)
