@@ -318,31 +318,48 @@ local function progress_line(progress)
 end
 
 local function mini_draw()
-  local lines = {}
+  local notices = {} -- each one's lines, newest first
   for i = #mini, 1, -1 do
     local item = mini[i]
-    if #lines > 0 then
-      lines[#lines + 1] = {} -- air between two notices
-    end
-    vim.list_extend(lines, item.progress and { progress_line(item.progress) } or item.message.lines)
+    notices[#notices + 1] = item.progress and { progress_line(item.progress) } or item.message.lines
   end
-  if #lines == 0 then
+  if #notices == 0 then
     return hide("mini")
   end
-  local width = width_of(lines) + 4
-  for i, line in ipairs(lines) do -- each one a pill
-    if #line > 0 then
-      local pad = (" "):rep(width - 4 - fn.strdisplaywidth(line_text(line)))
-      local pill = { { pad }, { round.LEFT, "WeldPanelEdge" }, { " ", "WeldPanel" } }
+  local width = 0
+  for _, notice in ipairs(notices) do
+    width = math.max(width, width_of(notice) + 4)
+  end
+  local lines = {}
+  for _, notice in ipairs(notices) do
+    local bubbles = {}
+    for _, line in ipairs(notice) do
+      local used = fn.strdisplaywidth(line_text(line))
+      local chunks = { { " ", "WeldPanel" } }
       for _, chunk in ipairs(line) do
-        pill[#pill + 1] = { chunk[1], { "WeldPanel", chunk[2] } }
+        chunks[#chunks + 1] = { chunk[1], { "WeldPanel", chunk[2] } }
       end
-      lines[i] = vim.list_extend(pill, { { " ", "WeldPanel" }, { round.RIGHT, "WeldPanelEdge" } })
+      chunks[#chunks + 1] = { " ", "WeldPanel" }
+      local pad = { (" "):rep(width - used - 4) }
+      local rows = #notice == 1 and round.bubble(chunks, used + 2, used + 4)
+      if rows then
+        for _, row in ipairs(rows) do
+          bubbles[#bubbles + 1] = vim.list_extend({ pad }, row)
+        end
+      else -- a pill: several lines, or no images
+        local pill = vim.list_extend({ pad, { round.LEFT, "WeldPanelEdge" } }, chunks)
+        pill[#pill + 1] = { round.RIGHT, "WeldPanelEdge" }
+        bubbles[#bubbles + 1] = pill
+      end
     end
+    if #lines > 0 and not round.filled() then
+      lines[#lines + 1] = {} -- air between two notices; bubbles bring their own
+    end
+    vim.list_extend(lines, bubbles)
   end
   local right = round.right()
   width = math.min(width, right)
-  local height = math.min(#lines, 11)
+  local height = math.min(#lines, 12)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
   show("mini", lines, {
     relative = "editor",

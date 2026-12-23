@@ -209,7 +209,7 @@ end
 --- One short notice: the island says it.
 local function show_pill(notif)
   local group = "WeldNotice" .. LEVELS[notif.level].name
-  local config = vim.tbl_extend("force", island.pill("notice", row_width(notif)), { zindex = 100 })
+  local config = vim.tbl_extend("force", island.pill("notice", row_width(notif), group), { zindex = 100 })
   show(notif, config, group, nil, group .. "Edge")
   close_notif(panel)
   redraw({ notif.win })

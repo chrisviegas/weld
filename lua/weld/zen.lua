@@ -77,17 +77,9 @@ local function open(zoom)
   end
 
   if zoom then
-    local text = round.LEFT .. " zoom " .. round.RIGHT
-    local indicator, buf = overlay(
-      { row = 0, col = vim.o.columns - 9, width = api.nvim_strwidth(text), height = 1, zindex = zindex + 1 },
-      "NormalFloat:Normal"
-    )
-    api.nvim_buf_set_lines(buf, 0, -1, false, { text })
-    local function paint(from, to, group)
-      api.nvim_buf_set_extmark(buf, api.nvim_create_namespace("weld_zoom"), 0, from, { end_col = to, hl_group = group })
-    end
-    paint(0, #text, "WeldPanelEdge")
-    paint(#round.LEFT, #text - #round.RIGHT, "WeldPanel")
+    local config = { row = 0, col = vim.o.columns - 9, width = 6, height = 1, zindex = zindex + 1 }
+    local indicator, buf = overlay(vim.tbl_extend("error", config, round.around(6)), "NormalFloat:WeldPanel")
+    api.nvim_buf_set_lines(buf, 0, -1, false, { " zoom " })
     overlays.indicator = indicator
   end
 

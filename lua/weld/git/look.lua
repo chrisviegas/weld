@@ -384,7 +384,8 @@ function M.draw(sheet, rows)
     if not (rows[1] and rows[1].rim) then
       table.insert(rows, 1, { plain = true, rim = true })
     end
-    for i = #rows + 1, api.nvim_win_get_height(win) - 2 do
+    local over = round.filled() and 3 or 2 -- the bar, the end below and the air above, under the island's bubble
+    for i = #rows + 1, api.nvim_win_get_height(win) - over do
       rows[i] = { plain = true, filler = true }
     end
   end

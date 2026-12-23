@@ -646,6 +646,37 @@ check("a blank row under the island, only on the windows of text at the top", fu
   expect("the island is back", { true })
 end)
 
+check("with images the island is a bubble: the rest of it under the tabline, and air above the first line", function()
+  lua([[
+    local R = require("weld.round")
+    local filled, tall = R.filled, R.tall
+    _G.unstub = function() R.filled, R.tall = filled, tall end
+    R.filled = function() return true end
+    R.tall = function()
+      return { top = { { "T", "Normal" } }, bottom = { { "B", "Normal" } }, left = { "L", "Normal" }, right = { "R", "Normal" } }
+    end
+    require("weld.statusline").air()
+    vim.cmd.redrawtabline()]])
+  local function seen()
+    return lua([[
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        if vim.w[win].weld_island then
+          return { vim.wo[win].winbar:find("a.txt", 1, true) ~= nil, vim.fn.winsaveview().topfill }
+        end
+      end
+      return {}]])
+  end
+  wait("the bubble", function()
+    return vim.deep_equal(seen(), { true, 1 })
+  end)
+  input(":set showtabline=0<CR>")
+  wait("gone with the island", function()
+    return vim.deep_equal(seen(), {})
+  end)
+  input(":set showtabline=2<CR>")
+  lua("unstub() vim.cmd.redrawtabline()")
+end)
+
 check("half of the blank rows around the chosen item goes to its pill", function()
   lua([[
     require("weld.round").tall = function(width)

@@ -31,11 +31,11 @@ local function define()
   local theme = require("weld.theme.lualine")()
   local groups = {
     Page = { fg = c.faint },
-    [""] = { fg = c.text, bg = c.panel },
-    Name = { fg = c.text, bg = c.panel, bold = true },
-    Muted = { fg = c.muted, bg = c.panel },
-    Error = { fg = c.error, bg = c.panel },
-    Warn = { fg = c.warn, bg = c.panel },
+    [""] = { fg = c.text, bg = c.panel, blend = 0 },
+    Name = { fg = c.text, bg = c.panel, bold = true, blend = 0 },
+    Muted = { fg = c.muted, bg = c.panel, blend = 0 },
+    Error = { fg = c.error, bg = c.panel, blend = 0 },
+    Warn = { fg = c.warn, bg = c.panel, blend = 0 },
   }
   for _, mode in ipairs({ "normal", "visual", "insert", "replace", "command", "terminal" }) do
     local a = (theme[mode] or theme.normal).a
@@ -44,7 +44,7 @@ local function define()
     if color < 0 or round.contrast(color, c.panel) < (mode == "normal" and 3 or 1.5) then
       color = c.accent -- the dot has to be seen
     end
-    groups[mode] = { fg = color, bg = c.panel }
+    groups[mode] = { fg = color, bg = c.panel, blend = 0 }
   end
   for name, spec in pairs(groups) do
     api.nvim_set_hl(0, "WeldIsland" .. name, spec)
@@ -263,6 +263,52 @@ local function git_page(space)
   return left, right
 end
 
+-- The bubble --------------------------------------------------------------------------------------
+
+-- Where the terminal draws images the island is a bubble: its upper half is the tabline, the rest a float under it,
+-- which lets what is around show through.
+local bubble = {} ---@type {win?:integer, shown?:string, next?:table}
+
+local function hang()
+  local spec = bubble.next
+  bubble.next = nil
+  local win = bubble.win and api.nvim_win_is_valid(bubble.win) and bubble.win
+  if win and (not spec or vim.o.showtabline == 0 or api.nvim_win_get_tabpage(win) ~= api.nvim_get_current_tabpage()) then
+    api.nvim_win_close(win, true)
+    win, bubble.win = nil, nil
+  end
+  if not spec or vim.o.showtabline == 0 or (win and bubble.shown == spec.shown) then
+    return
+  end
+  local config = { relative = "editor", row = 1, col = spec.col, width = spec.width, height = 2 }
+  local buf = win and api.nvim_win_get_buf(win) or api.nvim_create_buf(false, true)
+  if win then
+    api.nvim_win_set_config(win, config)
+  else
+    vim.bo[buf].bufhidden = "wipe"
+    config.style, config.focusable, config.zindex, config.noautocmd = "minimal", false, 30, true
+    win = api.nvim_open_win(buf, false, config)
+    bubble.win = win
+    vim.w[win].weld_island = true
+    api.nvim_set_option_value("winblend", 1, { win = win, scope = "local" })
+  end
+  local rest = "NormalFloat:" .. (spec.cover and "WeldCover" or "WeldClear") .. ",WinBar:WeldClear,WinBarNC:WeldClear"
+  api.nvim_set_option_value("winhighlight", rest, { win = win, scope = "local" })
+  bubble.shown = spec.shown
+  api.nvim_set_option_value("winbar", spec.bar, { win = win, scope = "local" })
+  local ns = api.nvim_create_namespace("weld_island")
+  api.nvim_buf_set_extmark(buf, ns, 0, 0, { id = 1, virt_text = spec.bottom, virt_text_pos = "overlay" })
+end
+
+--- Put the lower part under the tabline, or take it away; not from inside the tabline, which may not touch windows.
+local function under(spec)
+  local waiting = bubble.next ~= nil
+  bubble.next = spec
+  if not waiting then
+    vim.schedule(hang)
+  end
+end
+
 --- Column where a pill of `width` starts: the centre, or off it by what keeps it clear of the tree at the right.
 local function start(width)
   local centre = math.floor((vim.o.columns - width) / 2)
@@ -309,20 +355,20 @@ end
 --- A float of one row with round ends where the island is, as the keys of its config. It is as wide as the island at
 --- least, so that nothing jumps; the island stays away until `leave(name)`.
 ---@param width integer of the text; a cell of air at each side is not in it
-function M.pill(name, width)
+---@param tone? string the group behind the text, when it is not the panel's
+function M.pill(name, width, tone)
   local columns = vim.o.columns
   width = math.min(math.max(width + 4, latest), columns)
   local row = M.row(name)
-  guest(name, row == 0 and { width = width, bottom = 1 } or nil)
-  return {
+  guest(name, row == 0 and { width = width, bottom = round.filled() and 3 or 1 } or nil)
+  return vim.tbl_extend("error", round.around(width - 2, tone), {
     relative = "editor",
     style = "minimal",
-    border = { "", "", "", round.RIGHT, "", "", "", round.LEFT },
     row = row,
     col = start(width),
     width = width - 2,
     height = 1,
-  }
+  })
 end
 
 --- A rounded panel at the top centre, left of the tree, as the keys of its config, and the group for its text.
@@ -374,6 +420,19 @@ function M.hold(buf, ns, width)
       right_gravity = false,
     })
   end
+end
+
+-- A fold closed on the first line takes no air above it (diffs): its row, only the label of the fold, is painted
+-- over instead.
+local function folded()
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_config(win).relative == "" and api.nvim_win_get_position(win)[1] == 1 then
+      if api.nvim_win_call(win, function() return fn.line("w0") == 1 and fn.foldclosed(1) == 1 end) then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 function M.render()
@@ -461,22 +520,73 @@ function M.render()
   local last = #api.nvim_list_tabpages()
   -- the git page has its own names in the island: those of the other tabs would crowd it
   local others, free = tabs(rooms and 0 or number - 1, 1, -1, before)
-  return PAGE .. (" "):rep(free) .. others .. island .. PAGE .. tabs(number + 1, rooms and number or last, 1, room - width - before)
+  local after = tabs(number + 1, rooms and number or last, 1, room - width - before)
+  local line = PAGE .. (" "):rep(free) .. others .. island .. PAGE .. after
+  local tall = away == 0 and round.tall(width + 4, "WeldPanel")
+  if not tall then
+    if bubble.win or bubble.next then
+      under(nil)
+    end
+    return line
+  end
+  local function chunk(part)
+    return "%#" .. part[2] .. "#" .. part[1]
+  end
+  local bar = line:gsub(vim.pesc("%#WeldPanelEdge#" .. round.LEFT), function()
+    return chunk(tall.left)
+  end):gsub(vim.pesc("%#WeldPanelEdge#" .. round.RIGHT), function()
+    return chunk(tall.right)
+  end)
+  -- as narrow as it can be: what is under a float does not always look the same through it
+  local col, span, bottom = 0, vim.o.columns, tall.bottom
+  local cover = folded()
+  if others == "" and after == "" and not cover then
+    col, span = before, width + 4
+    bar = bar:sub(#PAGE + free + 1)
+  else
+    bottom = vim.list_extend({ { (" "):rep(before), cover and "WeldCover" or "WeldClear" } }, tall.bottom)
+  end
+  local shown = bar .. before .. " " .. vim.o.columns .. tall.bottom[1][2] .. tostring(cover)
+  under({ bar = bar, bottom = bottom, col = col, width = span, shown = shown, cover = cover })
+  return PAGE .. (" "):rep(before) .. table.concat(vim.tbl_map(chunk, tall.top))
 end
 
 -- Air ---------------------------------------------------------------------------------------------
 
+local ns_air = api.nvim_create_namespace("weld_island_air")
+
+--- The half of the bubble that goes past the window bar takes the first row of the text: at the top of a file a blank
+--- line goes there, and scrolled text passes under it.
+local function lower(win, buf)
+  api.nvim_buf_set_extmark(buf, ns_air, 0, 0, { id = 1, virt_lines = { { { "" } } }, virt_lines_above = true })
+  api.nvim_win_call(win, function()
+    local view = fn.winsaveview()
+    local fill = view.topline == 1 and api.nvim_win_text_height(win, { start_row = 0, end_row = 0 }).fill or 0
+    if view.topfill < fill then -- diff filler counts too: side by side they stay level
+      fn.winrestview({ topfill = fill })
+    end
+  end)
+end
+
 --- A blank window bar on the windows of text under the island, and on what has to stay level with them. Someone
 --- else's window bar is left alone.
-local function air()
+function M.air()
+  if vim.o.showtabline == 0 and bubble.win then
+    under(nil)
+  end
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     if api.nvim_win_get_config(win).relative == "" then
-      local wo, buftype = vim.wo[win], vim.bo[api.nvim_win_get_buf(win)].buftype
+      local wo, buf = vim.wo[win], api.nvim_win_get_buf(win)
+      local buftype = vim.bo[buf].buftype
       local text = buftype == "" or buftype == "help" or wo.diff or wo.scrollbind
-      local wants = text and vim.o.showtabline > 0 and api.nvim_win_get_position(win)[1] == 1
+      local top = vim.o.showtabline > 0 and api.nvim_win_get_position(win)[1] == 1
+      local wants = text and top
       local from, to = wants and "" or M.AIR_BAR, wants and M.AIR_BAR or ""
       if wo.winbar == from then
         pcall(api.nvim_set_option_value, "winbar", to, { win = win, scope = "local" }) -- no room in a tiny one
+      end
+      if top and round.filled() and (text or vim.bo[buf].filetype:find("^WeldGit")) then
+        lower(win, buf)
       end
     end
   end
@@ -496,9 +606,11 @@ function M.setup()
     names = {}
     redraw()
   end)
+  api.nvim_create_autocmd("User", { group = group, pattern = "WeldRound", callback = redraw })
   on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet", "WinResized" }, redraw)
-  local breathe = vim.schedule_wrap(air)
-  on({ "WinNew", "WinEnter", "WinClosed", "WinResized", "VimResized", "TabEnter", "BufWinEnter", "TermOpen" }, breathe)
+  local breathe = vim.schedule_wrap(M.air)
+  api.nvim_create_autocmd("User", { group = group, pattern = "WeldRound", callback = breathe })
+  on({ "WinScrolled", "CursorMoved", "WinNew", "WinEnter", "WinClosed", "WinResized", "VimResized", "TabEnter", "BufWinEnter", "TermOpen" }, breathe)
   api.nvim_create_autocmd("OptionSet", { group = group, pattern = { "showtabline", "diff", "scrollbind" }, callback = breathe })
   breathe()
   on({ "CursorMoved", "CursorMovedI" }, function()

@@ -136,6 +136,7 @@ function Page:hints()
   if not valid(win) then
     return
   end
+  require("weld.statusline").air()
   local row = self:current()
   local kind = row and row.kind
   local item = row and row.item

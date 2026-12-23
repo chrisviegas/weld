@@ -100,6 +100,7 @@ function M.apply()
     WeldPanel = { fg = c.text, bg = c.panel, blend = 0 },
     WeldPanelEdge = { fg = c.panel, blend = 0 }, -- the ends of a pill of the panel's tone
     WeldClear = { bg = c.bg, blend = 100 }, -- what is behind a float with 'winblend' shows through
+    WeldCover = { bg = c.bg, blend = 0 }, -- and this hides it
     WeldPill = { bg = c.pill },
     WeldPillEdge = { fg = c.pill, bg = c.panel }, -- on a panel
     WeldPillEdgeLoose = { fg = c.pill }, -- on the page
@@ -184,7 +185,7 @@ local function piece(part, cols, rows, radius, inset, color)
     send(("\27_G%sm=%d;%s\27\\"):format(head, from + 4096 <= #data and 1 or 0, data:sub(from, from + 4095)))
   end
   local group = "WeldCorner" .. count
-  api.nvim_set_hl(0, group, { fg = id })
+  api.nvim_set_hl(0, group, { fg = id, blend = 0 }) -- blending would change the color, which names the image
   local cells = {}
   for row = 1, rows do
     cells[row] = {}
@@ -219,6 +220,32 @@ function M.tall(width, group)
     return vim.list_extend(chunks, right[row])
   end
   return { top = half(1), bottom = half(3), left = left[2][1], right = right[2][3] }
+end
+
+--- The bubble: `chunks` (`used` cells of them) on a row with round ends and half a row of the panel's color above and
+--- below. Three rows of chunks, `width` cells wide; nil without graphics, where a pill of one row has to do.
+function M.bubble(chunks, used, width)
+  local tall = M.tall(width, "WeldPanel")
+  if not tall then
+    return
+  end
+  local middle = vim.list_extend({ tall.left }, chunks)
+  vim.list_extend(middle, { { (" "):rep(width - 2 - used), "WeldPanel" }, tall.right })
+  return { tall.top, middle, tall.bottom }
+end
+
+--- The same as the border of a float of one row, `width` cells wide without it, as keys of its config.
+function M.around(width, group)
+  local tall = M.tall(width + 2, group or "WeldPanel")
+  if not tall then
+    return { border = { "", "", "", M.RIGHT, "", "", "", M.LEFT } }
+  end
+  local top, bottom = tall.top, tall.bottom
+  return {
+    border = { top[1], " ", top[#top], tall.right, bottom[#bottom], " ", bottom[1], tall.left },
+    title = vim.list_slice(top, 2, #top - 1),
+    footer = vim.list_slice(bottom, 2, #bottom - 1),
+  }
 end
 
 --- First and last row of a panel `width` cells wide, as chunks, and the chunk of its sides on the rows in between.
