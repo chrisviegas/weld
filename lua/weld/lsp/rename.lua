@@ -108,7 +108,7 @@ local function preview(opts, ns)
       for _, range in ipairs(ranges) do
         local col = range[1] + shift
         api.nvim_buf_set_text(buf, row, col, row, range[2] + shift, { name })
-        vim.hl.range(buf, ns, "Substitute", { row, col }, { row, col + #name })
+        vim.hl.range(buf, ns, "WeldPreview", { row, col }, { row, col + #name })
         shift = shift + #name - (range[2] - range[1])
       end
     end

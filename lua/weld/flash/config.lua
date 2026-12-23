@@ -211,14 +211,12 @@ local defaults = {
   -- `require("weld.flash").prompt()` is always available to get the prompt text
   prompt = {
     enabled = true,
-    prefix = { { "⚡", "FlashPromptIcon" } },
+    prefix = { { "● ", "WeldAccent" }, { "Flash  ", "WeldMuted" } },
     win_config = {
       relative = "editor",
       border = "none",
-      width = 1, -- when <=1 it's a percentage of the editor width
       height = 1,
       row = -1, -- when negative it's an offset from the bottom
-      col = 0, -- when negative it's an offset from the right
       zindex = 1000,
     },
   },

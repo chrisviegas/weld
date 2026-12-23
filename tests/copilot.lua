@@ -52,6 +52,18 @@ local function run()
             local start = { line = params.position.line, character = 0 }
             answer = { items = { { insertText = "one()\n  two()\nthree()", range = { start = start, ["end"] = params.position } } } }
           end
+          if method == "getPanelCompletions" then
+            answer = { solutionCountTarget = 2 }
+            for i, text in ipairs({ "one()", "  two()\n  three()" }) do
+              vim.schedule(function()
+                dispatchers.notification("PanelSolution", {
+                  panelId = params.panelId, solutionId = "s" .. i, score = i, displayText = text, completionText = text,
+                  range = { start = { line = params.position.line, character = 0 }, ["end"] = params.position },
+                })
+                if i == 2 then dispatchers.notification("PanelSolutionsDone", { panelId = params.panelId, status = "OK" }) end
+              end)
+            end
+          end
           vim.schedule(function() callback(nil, answer) end)
           return true, id
         end,
@@ -141,6 +153,14 @@ local function run()
   eq(lua("return vim.fn.getcompletion('Copilot ', 'cmdline')"), {
     "attach", "auth", "detach", "disable", "enable", "model", "panel", "status", "suggestion", "toggle", "version", "workspace",
   }, "names")
+  -- The panel: a header, then the solutions; <CR> takes the one at the cursor.
+  input("<Esc>")
+  lua("vim.cmd('silent %delete _'); require('weld.copilot.panel').open()")
+  wait("solutions", "vim.api.nvim_buf_line_count(0) == 11")
+  eq(lua([[return vim.api.nvim_buf_get_lines(0, 8, -1, false)]]), { "two()", "three()", "" }, "second solution, without its indent")
+  input("]]]]<CR>")
+  wait("solution taken", "#vim.api.nvim_list_wins() == 1")
+  eq(lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)"), { "  two()", "  three()" }, "the second solution")
   eq(lua("return vim.v.errmsg"), "", "no errors")
 end
 

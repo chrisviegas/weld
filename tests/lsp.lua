@@ -176,6 +176,41 @@ local ok, err = xpcall(function()
   require("weld.venv").activate({ python = second, type = "venv" }, source)
   eq(vim.env.PATH, tmp .. "/other/bin:" .. path, "the previous environment leaves PATH")
 
+  -- diagnostics: at the end of the line, in a pill below it once the cursor rests there
+  vim.cmd.enew()
+  api.nvim_buf_set_lines(0, 0, -1, false, { "one", "  two", "three" })
+  local ns = api.nvim_create_namespace("weld_test")
+  vim.diagnostic.set(ns, 0, { { lnum = 1, col = 2, message = "wrong\nhere", code = "E1", severity = 1 } })
+  vim.diagnostic.set(api.nvim_create_namespace("weld_test_linter"), 0, { { lnum = 1, col = 2, message = "wrong\nhere", severity = 2 } })
+  local function marks(space, key)
+    local found = api.nvim_buf_get_extmarks(0, space, 0, -1, { details = true })
+    return vim.iter(found):map(function(mark) return mark[4][key] end):totable()
+  end
+  local at_end = vim.diagnostic.get_namespace(ns).user_data.virt_text_ns
+  local below = api.nvim_create_namespace("weld_diagnostic_pill")
+  local text = marks(at_end, "virt_text")
+  eq(#text, 1, "text at the end of the line")
+  api.nvim_win_set_cursor(0, { 2, 0 })
+  eq(#marks(below, "virt_lines"), 0, "nothing below before the cursor rests")
+  vim.cmd.doautocmd("CursorHold")
+  local pills = marks(below, "virt_lines")[1]
+  eq(#pills, 1, "the same message once")
+  local line = pills[1]
+  eq(vim.iter(line):map(function(chunk) return chunk[1] end):join(""), "\u{e0b6} wrong here  E1 \u{e0b4}", "pill")
+  eq(#marks(at_end, "virt_text"), 0, "not told twice")
+  api.nvim_win_set_cursor(0, { 3, 0 })
+  vim.cmd.doautocmd("CursorMoved")
+  eq({ #marks(below, "virt_lines"), marks(at_end, "virt_text") }, { 0, text }, "back at the end of the line")
+
+  -- floats: a column of air at each side, rules become blank lines, asking again moves into it
+  local opts = { focus_id = "weld_test" }
+  local _, float = vim.lsp.util.open_floating_preview({ "alpha beta", "", "---", "", "gamma" }, "markdown", opts)
+  eq(api.nvim_win_get_width(float), 12, "width")
+  eq(api.nvim_buf_get_lines(api.nvim_win_get_buf(float), 0, -1, false), { "alpha beta", "", "gamma" }, "text")
+  local _, again = vim.lsp.util.open_floating_preview({ "x" }, "markdown", opts)
+  eq({ again, api.nvim_win_get_width(float) }, { api.nvim_get_current_win(), 12 }, "focused, not grown")
+  api.nvim_win_close(float, true)
+
   vim.fn.delete(tmp, "rf")
 end, debug.traceback)
 if not ok then

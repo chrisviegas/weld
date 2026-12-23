@@ -64,7 +64,7 @@ eq("fake", vim.g.colors_name, "colorscheme")
 eq("#00ff00", color("String"), "opts")
 eq(nil, color("Normal", "bg"), "transparent")
 eq("#111111", color("Normal"), "foreground kept")
-eq("Pmenu", api.nvim_get_hl(0, { name = "BlinkCmpMenu" }).link, "default link")
+eq("PmenuKind", api.nvim_get_hl(0, { name = "BlinkCmpKind" }).link, "default link")
 require("weld.statusline").render()
 eq("#bbbbbb", color("WeldIslandnormal"), "the plugin's lualine theme")
 
@@ -75,7 +75,7 @@ wait("live switch", function()
 end)
 eq("light", vim.o.background, "background")
 eq(nil, color("Normal", "bg"), "transparent after a switch")
-eq("Pmenu", api.nvim_get_hl(0, { name = "BlinkCmpMenu" }).link, "default link after a switch")
+eq("PmenuKind", api.nvim_get_hl(0, { name = "BlinkCmpKind" }).link, "default link after a switch")
 
 -- Another repository of the same name is not the plugin: ours is cloned, aether's rules hold meanwhile.
 plugin(dir .. "/upstream", "other")
