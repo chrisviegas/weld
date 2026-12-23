@@ -173,7 +173,7 @@ function M.pick()
     items[#items + 1] = {
       text = text, display = " " .. text, entry = entry,
       preview_lines = vim.split(entry.body, "\n", { plain = true }),
-      preview_title = entry.prefix, preview_ft = ft,
+      preview_ft = ft,
     }
   end
   return require("weld.picker.ui").open({

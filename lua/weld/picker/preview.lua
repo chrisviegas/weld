@@ -17,8 +17,6 @@ function M.directory(ctx)
     ctx.preview:notify("Item has no `file`", "error")
     return
   end
-  local name = vim.fn.fnamemodify(path, ":t")
-  ctx.preview:set_title(ctx.item.title or name)
   local ls = {}
   for file, t in vim.fs.dir(path) do
     t = t or U.path_type(path .. "/" .. file)
@@ -84,8 +82,6 @@ function M.file(ctx)
     return
   end
 
-  local title = ctx.item.preview_title or ctx.item.title
-
   -- used by some LSP servers that load buffers with custom URIs
   if ctx.item.buf and vim.uri_from_bufnr(ctx.item.buf):sub(1, 4) ~= "file" then
     if not api.nvim_buf_is_loaded(ctx.item.buf) then
@@ -99,11 +95,6 @@ function M.file(ctx)
   end
 
   if ctx.item.buf and api.nvim_buf_is_loaded(ctx.item.buf) then
-    if not title then
-      local name = api.nvim_buf_get_name(ctx.item.buf)
-      title = uv.fs_stat(name) and vim.fn.fnamemodify(name, ":t") or name
-    end
-    ctx.preview:set_title(title)
     ctx.preview:set_buf(ctx.item.buf)
   else
     local path = U.path(ctx.item)
@@ -115,7 +106,6 @@ function M.file(ctx)
     -- shortcut: images only get a notice, render them when weld draws images in the terminal
     if images[(path:match("%.(%w+)$") or ""):lower()] then
       ctx.preview:reset()
-      ctx.preview:set_title(title or vim.fn.fnamemodify(path, ":t"))
       return ctx.preview:notify("image file", "warn", { item = false })
     end
 
@@ -123,9 +113,6 @@ function M.file(ctx)
     if path ~= U.path(ctx.prev) then
       ctx.preview:reset()
       vim.bo[ctx.buf].buftype = ""
-
-      title = title or vim.fn.fnamemodify(path, ":t")
-      ctx.preview:set_title(title)
 
       local stat = uv.fs_stat(path)
       if not stat then

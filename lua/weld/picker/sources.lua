@@ -48,6 +48,7 @@ M.todo_comments = {
   search = function(picker)
     return require("weld.todo").search_regex(picker.opts.keywords)
   end,
+  show_search = false, -- the regex says nothing
   format = function(...)
     return require("weld.todo").source.format(...)
   end,
@@ -344,7 +345,6 @@ M.command_history = {
   main = { current = true },
   layout = { preset = "vscode" },
   confirm = "cmd",
-  formatters = { text = { ft = "vim" } },
 }
 
 M.search_history = {
@@ -355,7 +355,6 @@ M.search_history = {
   main = { current = true },
   layout = { preset = "vscode" },
   confirm = "search",
-  formatters = { text = { ft = "regex" } },
 }
 
 M.registers = {
@@ -419,7 +418,6 @@ M.undo = {
   format = "undo",
   preview = "diff",
   confirm = "item_action",
-  icons = { tree = { last = "┌╴" } }, -- the tree is upside down
   diff = {
     ctxlen = 4,
     ignore_cr_at_eol = true,
@@ -445,7 +443,6 @@ M.notifications = {
   finder = "vim_notifications",
   format = "notification",
   preview = "preview",
-  formatters = { severity = { level = true } },
   confirm = "close",
 }
 

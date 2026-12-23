@@ -381,7 +381,6 @@ local wo = { breakindent = true, wrap = true, linebreak = true, showbreak = "", 
 function M.preview(ctx)
   local item = ctx.item
   local buf = ctx.preview:scratch()
-  ctx.preview:set_title(("%s %s %s"):format(icons.logo, item.type == "issue" and "Issue" or "PR", item.hash))
   show(buf, item, function()
     if ctx.buf == buf then
       ctx.preview:wo(wo)

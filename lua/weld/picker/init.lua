@@ -51,21 +51,18 @@ function M.select(items, opts, on_choice)
       end)
     end
   end
+  local title = (opts.prompt or "Select"):gsub("^%s*", ""):gsub("[%s:]*$", "")
+  local width = vim.api.nvim_strwidth(title)
+  local rows = vim.tbl_map(function(idx)
+    local text = idx .. " " .. (opts.format_item or tostring)(items[idx])
+    width = math.max(width, vim.api.nvim_strwidth(text))
+    return { text = text, item = items[idx] }
+  end, vim.fn.range(1, #items))
   local config = {
-    title = (opts.prompt or "Select"):gsub("^%s*", ""):gsub("[%s:]*$", ""),
-    items = vim.tbl_map(function(idx)
-      return { text = idx .. " " .. (opts.format_item or tostring)(items[idx]), item = items[idx] }
-    end, vim.fn.range(1, #items)),
+    title = title,
+    items = rows,
     format = require("weld.picker.format").ui_select(opts),
-    layout = {
-      config = function(layout)
-        for _, box in ipairs(layout.layout) do
-          if box.win == "list" and not box.height then
-            box.height = math.max(math.min(#items, vim.o.lines * 0.8 - 10), 2)
-          end
-        end
-      end,
-    },
+    layout = { layout = { width = width + 14, height = math.max(math.min(#items, math.floor(vim.o.lines * 0.8 - 10)), 1) } },
     confirm = function(picker, item)
       finish(item and item.item, item and item.idx)
       picker:close()

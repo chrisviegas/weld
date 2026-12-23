@@ -1,5 +1,10 @@
+-- Where the windows of a picker go. The rest of the picker only knows their names. Three forms:
+--   page   covers the screen; the prompt is a field, results and preview are loose on the editor's own background
+--   split  a page inside a split window (`position`)
+--   panel  a rounded panel (`panel`), for menus and for pickers that show their items in the code behind it
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): layout.lua
 local api = vim.api
+local R = require("weld.round")
 local U = require("weld.picker.util")
 local Win = require("weld.picker.win")
 
@@ -20,59 +25,26 @@ end
 
 function M.new(opts)
   local self = setmetatable({}, M)
+  local spec = opts.layout
   self.opts = opts
   self.win_opts = {}
-  self.wins = self.opts.wins or {}
-  self.box_wins = {}
-  self.opts.layout.zindex = next_zindex() + 2
-
-  -- wrap the split layout in a vertical box
-  -- this is needed since a simple split window can't have borders/titles
-  if self.opts.layout.position and self.opts.layout.position ~= "float" then
-    self.split = true
-    local inner = self.opts.layout
-    self.opts.layout = {
-      zindex = 30,
-      box = "vertical",
-      position = inner.position,
-      width = inner.width,
-      height = inner.height,
-      backdrop = inner.backdrop,
-      inner,
-    }
-    inner.width, inner.height, inner.col, inner.row, inner.position = 0, 0, 0, 0, nil
-  end
-
-  -- assign ids to boxes and create box wins if needed
-  local id = 1
-  self:each(function(box, parent)
-    box.depth = (parent and parent.depth + 1) or 0
-    if box.box then
-      box.id, id = id, id + 1
-      local has_border = box.border and box.border ~= "" and box.border ~= "none"
-      local is_root = box.id == 1
-      if is_root or has_border then
-        self.box_wins[box.id] = Win.new({
-          position = box.position,
-          relative = is_root and "editor" or "win",
-          focusable = false,
-          resize = false,
-          noautocmd = true,
-          backdrop = is_root and box.backdrop ~= false,
-          zindex = self.opts.layout.zindex + box.depth,
-          bo = { filetype = "weld_picker_box", buftype = "nofile" },
-          w = { weld_picker_layout = true },
-          border = box.border,
-          title = box.title,
-          title_pos = box.title_pos,
-          wo = vim.deepcopy(self.opts.box_wo),
-          width = box.width, height = box.height, row = box.row, col = box.col,
-          min_width = box.min_width, max_width = box.max_width, min_height = box.min_height, max_height = box.max_height,
-        })
-      end
-    end
-  end)
-  self.root = self.box_wins[1]
+  self.wins = opts.wins
+  self.split = spec.position ~= nil
+  self.zindex = self.split and 30 or next_zindex() + 2
+  self.root = Win.new({
+    minimal = true,
+    position = spec.position,
+    focusable = false,
+    mouse = true, -- a click between the windows of the picker does not reach the code
+    resize = false,
+    noautocmd = true,
+    zindex = self.zindex,
+    bo = { filetype = "weld_picker_box", buftype = "nofile" },
+    w = { weld_picker_layout = true },
+    wo = { winhighlight = "NormalFloat:Normal" },
+    width = spec.width,
+    height = spec.height,
+  })
 
   for w, win in pairs(self.wins) do
     self.win_opts[w] = vim.deepcopy(win.opts)
@@ -138,19 +110,8 @@ function M.new(opts)
   return self
 end
 
-function M:each(cb, box)
-  local function visit(widget, parent)
-    cb(widget, parent)
-    for _, child in ipairs(widget) do
-      visit(child, widget)
-    end
-  end
-  visit(box or self.opts.layout)
-end
-
 function M:needs_layout(win)
-  local w = self.wins[win]
-  return w and w.layout ~= false and not self:is_hidden(win)
+  return self.wins[win].layout ~= false and not self:is_hidden(win)
 end
 
 -- Check if a window is hidden
@@ -181,51 +142,116 @@ function M:toggle(win, enable, on_update)
   self:update()
 end
 
+local function fit(value, min, max)
+  return math.max(min, math.min(value, max))
+end
+
+-- A share of the total below 1, else cells.
+local function size(value, total)
+  return value < 1 and math.floor(total * value) or value
+end
+
+-- Rows and columns of the root and, relative to it, of the windows.
+function M:measure()
+  local spec, at = self.opts.layout, {}
+  local columns, lines = vim.o.columns, vim.o.lines - vim.o.cmdheight
+  local preview = self:needs_layout("preview")
+  self.panel = spec.panel and not self.split and not self.opts.fullscreen
+
+  if self.panel then
+    local width = fit(size(spec.width, columns), spec.min_width or 1, math.min(spec.max_width or columns, columns - 2))
+    local below = preview and spec.below and math.floor(lines * 0.4) or 0
+    local around = 4 + (below > 0 and below + 1 or 0) -- the rims, the prompt and a blank row
+    local height = fit(size(spec.height, lines), 1, math.max(lines - around, 1))
+    at.root = {
+      row = spec.bottom and lines - height - around or math.min(2, lines - height - around),
+      col = math.floor((columns - width) / 2),
+      width = width,
+      height = height + around,
+    }
+    at.input = { row = 1, col = 3, width = width - 6, height = 1 }
+    at.list = { row = 3, col = 1, width = width - 2, height = height }
+    if below > 0 then
+      at.preview = { row = 4 + height, col = 3, width = width - 6, height = below }
+    elseif preview then
+      at.list.width = math.floor(width * 0.4)
+      at.preview = { row = 3, col = at.list.width + 3, width = width - at.list.width - 5, height = height }
+    end
+    return at
+  end
+
+  if self.split then
+    columns, lines = api.nvim_win_get_width(self.root.win), api.nvim_win_get_height(self.root.win)
+  end
+  at.root = { row = 0, col = 0, width = columns, height = lines }
+  local full = self.opts.fullscreen
+  local margin = full and 0 or columns >= 100 and 4 or 1
+  local width = math.min(columns - 2 * margin, full and columns or 200)
+  local left = math.floor((columns - width) / 2)
+  local field = math.min(fit(math.floor(columns * 0.6), 48, 100), columns - 2)
+  self.field = { col = math.floor((columns - field) / 2), width = math.max(field, 9) }
+  at.input = { row = 1, col = self.field.col + 4, width = self.field.width - 8, height = 1 }
+
+  local roomy = lines >= 30
+  local top = roomy and 5 or 4
+  local height = math.max(lines - top - (roomy and 1 or 0), 1)
+  at.list = { row = top, col = left, width = width, height = height }
+  if preview and spec.below then
+    local below = math.floor(lines * 0.4)
+    at.list.height = math.max(height - below - 1, 1)
+    at.preview = { row = top + at.list.height + 1, col = left, width = width, height = below }
+  elseif preview then
+    at.list.width = math.min(math.floor(width * 0.45), 90)
+    local col = left + at.list.width + 4
+    at.preview = { row = top, col = col, width = math.max(left + width - col, 1), height = height }
+  elseif not full and margin > 1 then
+    at.list.col, at.list.width = self.field.col, self.field.width
+  end
+  return at
+end
+
+-- Draw the panel, or the field of the prompt.
+function M:paint()
+  if self.panel then
+    local width, height = api.nvim_win_get_width(self.root.win), api.nvim_win_get_height(self.root.win)
+    return self.root:paint(Win.panel(width, height))
+  end
+  self.root:paint(R.field(self.field.width), self.field.col)
+end
+
+-- The group behind a window.
+function M:tone(win)
+  return R.filled() and (self.panel or win == "input") and "WeldPanel" or "Normal"
+end
+
 function M:update()
   if self.closed then
     return
   end
   vim.o.lazyredraw = true
-  for _, win in pairs(self.wins) do
-    win.enabled = false
-  end
-  local layout = vim.deepcopy(self.opts.layout)
-  if self.opts.fullscreen then
-    layout.width = 0
-    layout.height = 0
-    layout.col = 0
-    layout.row = 0
+  local at = not self.split and self:measure()
+  if at then
+    self.root.opts = U.merge(self.root.opts, at.root)
   end
   if not self.root:valid() then
     self.root:show()
     self.screenpos = vim.fn.screenpos(self.root.win, 1, 1)
   end
-
-  -- Calculate offsets for vertical splits
-  local top, bottom = 0, 0
-  local pos = self.opts.layout.position
-  if pos and (pos == "left" or pos == "right") or self.opts.fullscreen then
-    bottom = (vim.o.cmdheight + (vim.o.laststatus == 3 and 1 or 0)) or 0
-    top = (vim.o.showtabline == 2 or (vim.o.showtabline == 1 and #api.nvim_list_tabpages() > 1)) and 1 or 0
+  at = at or self:measure() -- of the split that is there now
+  for name, win in pairs(self.wins) do
+    win.enabled = at[name] ~= nil
+    if win.enabled then
+      win.opts = U.merge(vim.deepcopy(self.win_opts[name]), at[name], {
+        relative = "win",
+        win = self.root.win,
+        resize = false,
+        zindex = self.zindex + 1,
+        w = { weld_picker_layout = true },
+      })
+    end
   end
 
-  self:update_box(layout, {
-    col = 0,
-    row = self.opts.fullscreen and self.split and top or 0, -- only needed for fullscreen splits
-    width = vim.o.columns,
-    height = vim.o.lines - top - bottom,
-  })
-
-  -- fix fullscreen float layouts
-  if self.opts.fullscreen and not self.split then
-    self.root.opts.row = self.root.opts.row + top
-  end
-
-  if self.opts.on_update_pre then
-    self.opts.on_update_pre(self)
-  end
-
-  for _, win in pairs(self:get_wins()) do
+  for _, win in ipairs(self:get_wins()) do
     if win:valid() then
       -- update windows with eventignore=all
       -- to fix issues with syntax being reset
@@ -237,6 +263,7 @@ function M:update()
       win:show()
     end
   end
+  self:paint()
   for w, win in pairs(self.wins) do
     if not self:is_enabled(w) and win:win_valid() then
       win:close()
@@ -248,182 +275,15 @@ function M:update()
   end
 end
 
-function M:update_box(box, parent)
-  local size_main = box.box == "horizontal" and "width" or "height"
-  local pos_main = box.box == "horizontal" and "col" or "row"
-  local is_root = box.id == 1
-
-  if not is_root then
-    box.col = box.col or 0
-    box.row = box.row or 0
-  end
-
-  local children = {}
-  for c, child in ipairs(box) do
-    if not child.win or self:needs_layout(child.win) then
-      children[#children + 1] = child
-    end
-    box[c] = nil
-  end
-  for c, child in ipairs(children) do
-    box[c] = child
-  end
-
-  local dim, border = self:dim_box(box, parent)
-  local orig_dim = vim.deepcopy(dim)
-  if is_root then
-    dim.col = parent.col
-    dim.row = parent.row
-  else
-    dim.col = dim.col + border.left + parent.col
-    dim.row = dim.row + border.top + parent.row
-  end
-  local free = vim.deepcopy(dim)
-
-  local box_win = self.box_wins[box.id]
-
-  local function size(child)
-    return child[size_main] or 0
-  end
-
-  local dims = {}
-  local flex = 0
-
-  -- fixed
-  for c, child in ipairs(box) do
-    if size(child) > 0 then
-      dims[c] = self:resolve(child, dim)
-      free[size_main] = free[size_main] - dims[c][size_main]
-    else
-      flex = flex + 1
+-- The root first, then the visible windows.
+function M:get_wins()
+  local ret = { self.root }
+  for name, win in pairs(self.wins) do
+    if self:is_enabled(name) then
+      ret[#ret + 1] = win
     end
   end
-
-  -- flex
-  local free_main = free[size_main]
-  for c, child in ipairs(box) do
-    if not dims[c] then
-      -- alocate at least 1 cell
-      free[size_main] = math.max(math.floor(free_main / flex), 1)
-      flex = flex - 1
-      free_main = free_main - free[size_main]
-      dims[c] = self:resolve(child, free)
-    end
-  end
-
-  -- fix positions
-  local offset = 0
-  for c, child in ipairs(box) do
-    dims[c][pos_main] = offset
-    local wins = self:get_wins(child, { layout = true })
-    for _, win in ipairs(wins) do
-      win.opts[pos_main] = win.opts[pos_main] + offset
-    end
-    offset = offset + dims[c][size_main]
-  end
-
-  -- if we still have free space, shrink the root box
-  -- if we have negative space, enlarge the root box
-  if free_main ~= 0 and is_root then
-    orig_dim[size_main] = orig_dim[size_main] - free_main
-  end
-
-  -- update box win
-  if box_win then
-    if not is_root then
-      box_win.opts.win = self.root.win
-    end
-    box_win.opts.col = parent.col + orig_dim.col
-    box_win.opts.row = parent.row + orig_dim.row
-    box_win.opts.width = orig_dim.width
-    box_win.opts.height = orig_dim.height
-  end
-
-  -- return outer dimensions
-  orig_dim.width = orig_dim.width + border.left + border.right
-  orig_dim.height = orig_dim.height + border.top + border.bottom
-  return orig_dim
-end
-
-function M:get_wins(widget, opts)
-  opts = opts or {}
-  local ret = {}
-  self:each(function(w)
-    if w.box and self.box_wins[w.id] then
-      table.insert(ret, self.box_wins[w.id])
-    elseif w.win and self:is_enabled(w.win) then
-      local win = self.wins[w.win]
-      if not (opts.layout and win.layout == false) then
-        table.insert(ret, self.wins[w.win])
-      end
-    end
-  end, widget)
   return ret
-end
-
-function M:resolve(widget, parent)
-  if widget.box then
-    return self:update_box(widget, parent)
-  else
-    return self:update_win(widget, parent)
-  end
-end
-
-function M:dim_box(widget, parent)
-  -- honor the actual window size for split layouts
-  if not self.opts.fullscreen and widget.id == 1 and self.split and self.root:valid() then
-    return {
-      height = api.nvim_win_get_height(self.root.win) - (vim.wo[self.root.win].winbar == "" and 0 or 1),
-      width = api.nvim_win_get_width(self.root.win),
-      col = 0,
-      row = 0,
-    }, { left = 0, right = 0, top = 0, bottom = 0 }
-  end
-  local opts = vim.deepcopy(widget)
-  -- adjust max width / height
-  opts.max_width = math.min(parent.width, opts.max_width or parent.width)
-  opts.max_height = math.min(parent.height, opts.max_height or parent.height)
-  local fake_win = setmetatable({ opts = opts }, Win)
-  local ret = fake_win:dim(parent)
-  return ret, fake_win:border_size()
-end
-
-function M:update_win(win, parent)
-  local w = self.wins[win.win]
-  w.enabled = true
-  -- add win opts from layout
-  w.opts = U.merge(
-    vim.deepcopy(self.win_opts[win.win]),
-    {
-      width = 0,
-      height = 0,
-    },
-    win,
-    {
-      relative = "win",
-      win = self.root.win,
-      backdrop = false,
-      resize = false,
-      zindex = self.opts.layout.zindex + win.depth + 1,
-      w = { weld_picker_layout = true },
-    }
-  )
-  -- fix fullscreen for splits
-  if self.opts.fullscreen and self.split then
-    w.opts.relative = "editor"
-    w.opts.win = nil
-  end
-  -- adjust max width / height
-  w.opts.max_width = math.max(math.min(parent.width, w.opts.max_width or parent.width), 1)
-  w.opts.max_height = math.max(math.min(parent.height, w.opts.max_height or parent.height), 1)
-  -- resolve width / height relative to parent box
-  local dim = w:dim(parent)
-  w.opts.width, w.opts.height = dim.width, dim.height
-  local border = w:border_size()
-  w.opts.col, w.opts.row = parent.col, parent.row
-  dim.width = dim.width + border.left + border.right
-  dim.height = dim.height + border.top + border.bottom
-  return dim
 end
 
 -- Toggle fullscreen
@@ -446,9 +306,7 @@ function M:close(opts)
       win:destroy()
     end
   end
-  for _, win in pairs(self.box_wins) do
-    win:destroy()
-  end
+  self.root:destroy()
   vim.schedule(function()
     if self.opts.on_close then
       self.opts.on_close(self)
@@ -456,7 +314,6 @@ function M:close(opts)
     self.opts = nil
     self.root = nil
     self.wins = nil
-    self.box_wins = nil
     self.win_opts = nil
   end)
 end
@@ -470,9 +327,6 @@ function M:hide()
   for _, win in ipairs(self:get_wins()) do
     if win:valid() then
       api.nvim_win_set_config(win.win, { hide = true })
-      if win.backdrop and win.backdrop:valid() then
-        api.nvim_win_set_config(win.backdrop.win, { hide = true })
-      end
     end
   end
 end
@@ -481,9 +335,6 @@ function M:unhide()
   for _, win in ipairs(self:get_wins()) do
     if win:valid() then
       api.nvim_win_set_config(win.win, { hide = false })
-      if win.backdrop and win.backdrop:valid() then
-        api.nvim_win_set_config(win.backdrop.win, { hide = false })
-      end
     end
   end
 end
