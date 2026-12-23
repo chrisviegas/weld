@@ -374,11 +374,11 @@ function M.arrange(text, extmarks, width)
   local wide, needed = api.nvim_strwidth(left), api.nvim_strwidth(right)
   local cut = 0 -- bytes taken from the start of the right side
   if needed > 0 and wide + 3 + needed > room then
-    local keep = math.max(room - wide - 3, math.min(needed, math.floor(room * 0.4)))
+    local keep = math.max(room - wide - 3, math.min(needed, math.floor(room * 0.45)))
     if keep < 5 then
       right, needed = "", 0
     elseif keep < needed then
-      local short = U.truncate(right, keep, true)
+      local short = U.truncate(right, keep, true):gsub("^…[^/]+/", "…/") -- a path loses whole directories
       cut, right, needed = #right - #short + #"…", short, api.nvim_strwidth(short)
     end
   end
@@ -404,11 +404,11 @@ function M.arrange(text, extmarks, width)
         local side, delta = part[3], part[4] - part[1]
         local from, to = col + delta, extmark.end_col and math.min(extmark.end_col, part[2]) + delta
         if side == 1 and from < kept then
-          extmark.col, extmark.end_col = from, to and math.min(to, kept)
+          extmark.col, extmark.end_col = from, to and (to > kept and #left or to)
           ret[#ret + 1] = extmark
         elseif side == 2 and needed > 0 and (to or from) > cut then
           local shift = start - cut + (cut > 0 and #"…" or 0)
-          extmark.col, extmark.end_col = math.max(from + shift, start), to and to + shift
+          extmark.col, extmark.end_col = from > cut and from + shift or start, to and to + shift
           ret[#ret + 1] = extmark
         end
         break
@@ -457,7 +457,7 @@ function M:update_cursorline()
     local edge = not focused and "WeldPanelEdge" or tone == "WeldPanel" and "WeldPillEdge" or "WeldPillEdgeLoose"
     api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.LEFT, edge } }, virt_text_pos = "overlay" })
     api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { virt_text = { { R.RIGHT, edge } }, virt_text_win_col = self.width - 1 })
-    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { end_col = self.names[row + 1] or 0, hl_group = "Bold", strict = false })
+    api.nvim_buf_set_extmark(buf, ns_pill, row, 0, { end_col = self.names[row + 1] or 0, hl_group = "SnacksPickerBold", strict = false })
   end
 end
 

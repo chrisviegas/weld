@@ -136,6 +136,9 @@ local function calm(tone)
     if hl.fg and not hl.bg then
       hl.fg, hl.default = R.mix(hl.fg, bg, 0.25), nil
       api.nvim_set_hl(space, name, hl)
+    elseif hl.bg and name:find("Diff") then -- code has to stay readable on the changed lines
+      hl.bg, hl.default = R.mix(hl.bg, bg, 0.6), nil
+      api.nvim_set_hl(space, name, hl)
     end
   end
   for name, hl in pairs({
@@ -154,6 +157,7 @@ end
 
 function M:style()
   if self.win:valid() and not self.main then
+    vim.w[self.win.win].weld_indent = false -- no guides: nothing is edited here
     api.nvim_win_set_hl_ns(self.win.win, calm(self.picker.layout:tone("preview")))
   end
 end

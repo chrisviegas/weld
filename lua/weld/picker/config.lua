@@ -5,39 +5,8 @@ local M = {}
 
 -- stylua: ignore
 M.icons = {
-  files = {
-    enabled = true, -- show file icons
-    dir = "󰉋 ",
-    dir_open = "󰝰 ",
-    file = "󰈔 "
-  },
-  keymaps = {
-    nowait = "󰓅 "
-  },
-  undo = {
-    saved   = " ",
-  },
-  ui = {
-    live        = "󰐰 ",
-    hidden      = "h",
-    ignored     = "i",
-    follow      = "f",
-    selected    = "● ",
-    unselected  = "○ ",
-    -- selected = " ",
-  },
-  git = {
-    enabled   = true, -- show git icons
-    commit    = "󰜘 ", -- used by git log
-    staged    = "●", -- staged changes. always overrides the type icons
-    added     = "",
-    deleted   = "",
-    ignored   = " ",
-    modified  = "○",
-    renamed   = "",
-    unmerged  = " ",
-    untracked = "?",
-  },
+  undo = { saved = " " },
+  git = { commit = "󰜘 " },
   diagnostics = {
     Error = " ",
     Warn  = " ",
@@ -199,61 +168,26 @@ M.keys = {
 }
 
 local highlights = {
-  Match = "Special",
-  Search = "Search",
-  Prompt = "Special",
-  InputSearch = "@keyword",
   Special = "Special",
   Label = "SnacksPickerSpecial",
-  Totals = "NonText",
   File = "", -- basename of a file path
-  Link = "Comment",
-  LinkBroken = "DiagnosticError",
   Directory = "Directory", -- basename of a directory path
-  PathIgnored = "NonText", -- any ignored file or directory
-  PathHidden = "NonText", -- any hidden file or directory
-  Dir = "NonText", -- dirname of a path
-  Toggle = "DiagnosticVirtualTextInfo",
   Dimmed = "Conceal",
-  Row = "String",
-  Col = "LineNr",
-  Comment = "Comment",
-  Desc = "Comment",
-  Delim = "Delimiter",
-  Spinner = "Special",
-  Selected = "Number",
+  Delim = "WeldMuted",
   Cmd = "Function",
   CmdBuiltin = "@constructor",
-  Unselected = "NonText",
-  Idx = "Number",
-  Bold = "Bold",
-  Tree = "LineNr",
-  Italic = "Italic",
+  Bold = { bold = true },
+  Italic = { italic = true },
   Code = "@markup.raw.markdown_inline",
   AuPattern = "String",
   AuEvent = "Constant",
-  AuGroup = "Type",
-  DiagnosticCode = "Special",
-  DiagnosticSource = "Comment",
   Register = "Number",
-  KeymapMode = "Number",
   KeymapLhs = "Special",
-  KeymapNowait = "@variable.builtin",
-  BufNr = "Number",
-  BufFlags = "NonText",
-  BufType = "Function",
-  FileType = "DiagnosticHint",
-  KeymapRhs = "NonText",
-  Time = "Special",
   UndoAdded = "Added",
   UndoRemoved = "Removed",
-  UndoCurrent = "@variable.builtin",
   UndoSaved = "Special",
   GitCommit = "@variable.builtin",
   GitBreaking = "Error",
-  GitDetached = "DiagnosticWarn",
-  GitBranch = "Title",
-  GitBranchCurrent = "Number",
   GitDate = "Special",
   GitIssue = "Number",
   GitAuthor = "Constant",
@@ -266,18 +200,11 @@ local highlights = {
   GitStatusRenamed = "SnacksPickerGitStatus",
   GitStatusCopied = "SnacksPickerGitStatus",
   GitStatusUntracked = "NonText",
-  GitStatusIgnored = "NonText",
-  GitStatusUnmerged = "DiagnosticError",
   GitStatusStaged = "DiagnosticHint",
-  ManSection = "Number",
   PickWin = "Search",
   PickWinCurrent = "CurSearch",
-  ManPage = "Special",
   -- Icons
   Icon = "Special",
-  IconSource = "@constant",
-  IconName = "@keyword",
-  IconCategory = "@module",
   -- LSP Symbol Kinds
   IconArray = "@punctuation.bracket",
   IconBoolean = "@boolean",
@@ -305,7 +232,6 @@ local highlights = {
   IconStruct = "@lsp.type.struct",
   IconTypeParameter = "@lsp.type.typeParameter",
   IconVariable = "@variable",
-  Rule = "@punctuation.special.markdown",
 }
 
 function M.set_highlights()
@@ -361,10 +287,6 @@ M.defaults = {
     end,
   },
   matcher = {},
-  formatters = {
-    text = {},
-    severity = { icons = true },
-  },
   previewers = {
     diff = { wo = { breakindent = true, wrap = true, linebreak = true, showbreak = "" } },
     file = { max_size = 1024 * 1024, max_line_length = 500 },

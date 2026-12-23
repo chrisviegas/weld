@@ -86,7 +86,7 @@ function M.file(item, picker)
     end, item.positions)
     H.matches(ret, positions, H.offset(ret) - indent)
   end
-  H.format(item, item.line:sub(indent + 1), ret)
+  ret[#ret + 1] = { item.line:sub(indent + 1) }
   return ret
 end
 
@@ -173,7 +173,7 @@ function M.lsp_symbol(item, picker)
   kind = kinds[kind] and kind or "Unknown"
   ret[#ret + 1] = { U.align(kinds[kind], 3), "SnacksPickerIcon" .. kind }
   local name = vim.trim(item.name:gsub("\r?\n", " "))
-  H.format(item, name == "" and item.detail or name, ret)
+  ret[#ret + 1] = { name == "" and item.detail or name }
   if picker.opts.workspace then
     vim.list_extend(ret, M.place(item, picker))
   end
@@ -210,37 +210,12 @@ function M.ui_select(opts)
 end
 
 function M.lines(item)
-  local ret = {}
-  local line_count = api.nvim_buf_line_count(item.buf)
-  local idx = U.align(tostring(item.idx), #tostring(line_count), { align = "right" })
-  ret[#ret + 1] = { idx, "LineNr", virtual = true }
-  ret[#ret + 1] = { "  ", virtual = true }
-  ret[#ret + 1] = { item.text }
-
-  local offset = #idx + 2
-
-  for _, extmark in ipairs(item.highlights or {}) do
-    extmark = vim.deepcopy(extmark)
-    if type(extmark[1]) ~= "string" then
-      extmark.col = extmark.col + offset
-      if extmark.end_col then
-        extmark.end_col = extmark.end_col + offset
-      end
-    end
-    ret[#ret + 1] = extmark
-  end
-  return ret
+  local width = #tostring(api.nvim_buf_line_count(item.buf))
+  return { { U.align(tostring(item.idx), width, { align = "right" }) .. "  ", "WeldFaint", virtual = true }, { item.text } }
 end
 
-function M.text(item, picker)
-  local ret = {}
-  local ft = item.ft or picker.opts.formatters.text.ft
-  if ft then
-    H.format(item, item.text, ret, { lang = ft })
-  else
-    ret[#ret + 1] = { item.text, item.text_hl }
-  end
-  return ret
+function M.text(item)
+  return { { item.text, item.text_hl } }
 end
 
 function M.command(item)
@@ -274,7 +249,7 @@ function M.autocmd(item)
     { tostring(au.group_name or ""), "WeldMuted", side = "right" },
   }
   if au.command ~= "" then
-    H.format(item, au.command, ret, { lang = "vim" })
+    ret[#ret + 1] = { au.command }
   else
     ret[#ret + 1] = { "callback", "WeldMuted" }
   end
@@ -305,7 +280,7 @@ function M.keymap(item)
   if k.desc and k.desc ~= "" then
     ret[#ret + 1] = { k.desc }
   elseif k.rhs and k.rhs ~= "" then
-    H.format(item, k.rhs, ret, { lang = "vim" })
+    ret[#ret + 1] = { k.rhs }
   else
     ret[#ret + 1] = { "callback", "WeldMuted" }
   end

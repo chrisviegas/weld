@@ -344,7 +344,6 @@ M.command_history = {
   main = { current = true },
   layout = { preset = "vscode" },
   confirm = "cmd",
-  formatters = { text = { ft = "vim" } },
 }
 
 M.search_history = {
@@ -355,7 +354,6 @@ M.search_history = {
   main = { current = true },
   layout = { preset = "vscode" },
   confirm = "search",
-  formatters = { text = { ft = "regex" } },
 }
 
 M.registers = {
@@ -444,7 +442,6 @@ M.notifications = {
   finder = "vim_notifications",
   format = "notification",
   preview = "preview",
-  formatters = { severity = { level = true } },
   confirm = "close",
 }
 

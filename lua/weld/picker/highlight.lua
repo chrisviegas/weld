@@ -80,29 +80,6 @@ function M.get_highlights(opts)
     end)
   end
 
-  -- Add buffer extmarks
-  if opts.buf and opts.extmarks then
-    local indent = api.nvim_create_namespace("weld_indent") -- guides, not text
-    local extmarks = api.nvim_buf_get_extmarks(opts.buf, -1, 0, -1, { details = true })
-    for _, extmark in pairs(extmarks) do
-      local row = extmark[2] + 1
-      ret[row] = ret[row] or {}
-      local e = extmark[4]
-      if e and e.ns_id ~= indent then
-        e.sign_name = nil
-        e.sign_text = nil
-        e.ns_id = nil
-        e.end_row = nil
-        e.col = extmark[3]
-        if e.virt_text_pos and not vim.tbl_contains({ "eol", "overlay", "right_align", "inline" }, e.virt_text_pos) then
-          e.virt_text = nil
-          e.virt_text_pos = nil
-        end
-        table.insert(ret[row], e)
-      end
-    end
-  end
-
   return ret
 end
 
@@ -186,17 +163,6 @@ function M.offset(line, opts)
   return offset
 end
 
-function M.rule()
-  return {
-    {
-      col = 0,
-      virt_text_win_col = 0,
-      virt_text = { { string.rep("-", math.max(vim.o.columns, 500)), "SnacksPickerRule" } },
-      priority = 100,
-    },
-  }
-end
-
 function M.matches(line, positions, offset)
   offset = offset or 0
   for _, pos in ipairs(positions) do
@@ -207,26 +173,6 @@ function M.matches(line, positions, offset)
     })
   end
   return line
-end
-
-function M.format(item, text, line, opts)
-  opts = opts or {}
-  local offset = M.offset(line)
-  item._ = item._ or {}
-  item._.ts = item._.ts or {}
-  local highlights = item._.ts[text]
-  if not highlights then
-    highlights = M.get_highlights({ code = text, ft = item.ft, lang = opts.lang or item.lang, file = item.file })[1]
-      or {}
-    item._.ts[text] = highlights
-  end
-  highlights = vim.deepcopy(highlights)
-  for _, extmark in ipairs(highlights) do
-    extmark.col = extmark.col + offset
-    extmark.end_col = extmark.end_col + offset
-    line[#line + 1] = extmark
-  end
-  line[#line + 1] = { text, opts.hl_group }
 end
 
 function M.highlight(line, patterns)

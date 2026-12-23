@@ -259,7 +259,7 @@ function M.set_enabled(state)
 
   vim.api.nvim_set_decoration_provider(ns, {
     on_win = function(_, win, buf, top, bottom)
-      if enabled and vim.bo[buf].buftype == "" and vim.b[buf].weld_indent ~= false then
+      if enabled and vim.bo[buf].buftype == "" and vim.b[buf].weld_indent ~= false and vim.w[win].weld_indent ~= false then
         on_win(win, buf, top + 1, bottom + 1)
       end
     end,

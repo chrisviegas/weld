@@ -26,16 +26,15 @@ end
 local CONFLICT_MARKERS = { "<<<<<<<", "=======", ">>>>>>>", "|||||||" }
 
 require("weld.hl").set("Snacks", {
-  DiffHeader = "DiagnosticVirtualTextInfo",
+  DiffHeader = { bold = true },
   DiffAdd = "DiffAdd",
   DiffDelete = "DiffDelete",
-  HunkHeader = "Normal",
-  DiffContext = "DiffChange",
+  DiffContext = {},
   DiffConflict = "DiagnosticVirtualTextWarn",
   DiffAddLineNr = diff_linenr("DiffAdd"),
   DiffLabel = "@property",
   DiffDeleteLineNr = diff_linenr("DiffDelete"),
-  DiffContextLineNr = diff_linenr("DiffChange"),
+  DiffContextLineNr = "WeldFaint",
   DiffConflictLineNr = diff_linenr("DiagnosticVirtualTextWarn"),
 })
 
@@ -104,13 +103,12 @@ function M.format_header(ctx)
     ret[#ret + 1] = F.commit_message({ msg = subject }, {})
   end
   if #msg > 0 then
-    ret[#ret + 1] = H.rule()
+    ret[#ret + 1] = {}
     local virt_lines = H.get_virtual_lines(table.concat(msg, "\n"), { ft = "markdown" })
     for _, vl in ipairs(virt_lines) do
       ret[#ret + 1] = vl
     end
   end
-  ret[#ret + 1] = H.rule()
   return ret
 end
 
@@ -252,23 +250,14 @@ function M.build_hunk_index(parse)
   return index
 end
 
+-- What the hunk is in, or just some air.
 function M.format_hunk_header(parse)
-  local ret = {}
-  local header = {}
-  header[#header + 1] = { "  " }
-  header[#header + 1] = { " ", "Special" }
-  header[#header + 1] = { " " }
+  if #parse.context == 0 then
+    return { {} }
+  end
+  local header = { { "  " } }
   H.extend(header, parse.context)
-  local context_width = H.offset(parse.context)
-  ret[#ret + 1] = {
-    { string.rep("─", context_width + 7) .. "┐", "FloatBorder" },
-  }
-  header[#header + 1] = { "  │", "FloatBorder" }
-  ret[#ret + 1] = header
-  ret[#ret + 1] = {
-    { string.rep("─", context_width + 7) .. "┘", "FloatBorder" },
-  }
-  return ret
+  return { {}, header, {} }
 end
 
 function M.format_hunk(ctx)
