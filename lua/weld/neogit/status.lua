@@ -27,19 +27,19 @@ local unmerged_text = {
 }
 
 local function hint()
-  local segs = { { "Hint: ", "NeogitSubtleText" } }
+  local segs = {}
   local keys = {
-    { "<tab> za", "toggle" }, { "s", "stage" }, { "u", "unstage" }, { "x", "discard" }, { "c", "commit" }, { "?", "help" },
+    { "tab", "toggle" }, { "s", "stage" }, { "u", "unstage" }, { "x", "discard" }, { "c", "commit" }, { "?", "help" },
   }
   for i, k in ipairs(keys) do
-    vim.list_extend(segs, { { i > 1 and " | " or "", "NeogitSubtleText" }, { k[1], "NeogitPopupActionKey" }, { " " .. k[2] } })
+    vim.list_extend(segs, { { i > 1 and "   " or "" }, { k[1], "WeldMuted" }, { " " .. k[2], "WeldFaint" } })
   end
   return ui.line(segs)
 end
 
 local function head_line(label, hl, ref, oid, message)
   return ui.line({
-    { ("%-10s"):format(label .. ":"), "NeogitStatusHEAD" },
+    { ("%-8s"):format(label), "NeogitStatusHEAD" },
     { (oid or "0000000"):sub(1, 7), "NeogitObjectId" },
     { " " },
     { ref, hl },
@@ -59,8 +59,8 @@ local function head_nodes(s)
   if s.tag then
     table.insert(nodes, ui.line(
       git.merge(
-        { { ("%-10s"):format("Tag:"), "NeogitStatusHEAD" }, { s.tag.name, "NeogitTagName" } },
-        not s.detached and { { " (" }, { tostring(s.tag.distance), "NeogitTagDistance" }, { ")" } } or nil
+        { { ("%-8s"):format("Tag"), "NeogitStatusHEAD" }, { s.tag.name, "NeogitTagName" } },
+        not s.detached and { { "  " .. s.tag.distance, "NeogitTagDistance" } } or nil
       ),
       { yank = s.tag.oid }
     ))
@@ -72,7 +72,7 @@ local function file_node(section, item, diff)
   local text = mode_text[item.mode]
   local node = ui.block({
     ui.line({
-      { text and ("%-11s"):format(text) or "", git.is_unmerged(item.mode) and "NeogitChangeUnmerged" or require("weld.neogit.hl").change(item.mode) },
+      { text and ("%-11s"):format(text) or "", text and require("weld.neogit.hl").change(item.mode) },
       { item.original_name and ("%s -> %s"):format(item.original_name, item.name) or item.name },
       { unmerged_text[item.mode] or "", "NeogitSubtleText" },
       {
@@ -109,7 +109,7 @@ local function margin(c)
     return {
       { " " }, { ("%5s"):format(plus and plus .. "+" or " "), "NeogitDiffAdditions" },
       { " " }, { ("%5s"):format(minus and minus .. "-" or " "), "NeogitDiffDeletions" },
-      { " " }, { ("%3s"):format(files or ""), "NeogitSubtleText" },
+      { " " }, { ("%3s"):format(files or ""), "NeogitSubtleText" }, { "  " },
     }
   end
   local style = settings.get("margin--date_style", 1)
@@ -128,8 +128,8 @@ local function margin(c)
     date, date_width = os.date("%Y-%m-%d %H:%M", tonumber(c.unix_date)), 16
   end
   local author = settings.get("margin--details", true)
-    and { views.clamp(c.author_name, width - math.max(date_width, #date)), "NeogitGraphAuthor" }
-  return { { " " }, author or { "" }, { views.pad(date, date_width), "Special" } }
+    and { views.clamp(c.author_name, width - math.max(date_width, #date)), "WeldMuted" }
+  return { { " " }, author or { "" }, { views.pad(date, date_width), "NeogitSubtleText" }, { "  " } }
 end
 
 local function commit_line(c)
@@ -148,7 +148,7 @@ local function section(name, title, children, folded)
 end
 
 local function counted(title, n)
-  return git.merge(title, { { " (" }, { tostring(n), "NeogitSectionHeaderCount" }, { ")" } })
+  return git.merge(title, { { "  " .. n, "NeogitSectionHeaderCount" } })
 end
 
 local function sequence_line(item)
@@ -177,7 +177,7 @@ local function nodes(s, diffs)
     if r.onto then
       vim.list_extend(title, { { " onto ", "NeogitSectionHeader" }, { r.onto, r.onto_is_remote and "NeogitRemote" or "NeogitBranch" } })
     end
-    title[#title + 1] = { (" (%d/%d)"):format(r.current or 0, #r.items - 1) }
+    title[#title + 1] = { ("  %d/%d"):format(r.current or 0, #r.items - 1), "NeogitSectionHeaderCount" }
     add("rebase", title, vim.tbl_map(function(item)
       local done = item.state == "done"
       return ui.line({
@@ -1375,7 +1375,6 @@ function M.open(kind, cwd)
     name = "NeogitStatus",
     kind = kind or "tab",
     cwd = cwd,
-    signs = true,
     context = true,
     active = true,
     maps = maps(),

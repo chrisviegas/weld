@@ -844,7 +844,7 @@ check("diffview lists the history while git is still reading it", function()
     local known = #v.commits
     assert(known > 20 and known < 60, "commits so far: " .. known)
     eq({ "59\n", "60\n" }, { diff_text(v, "a"), diff_text(v, "b") })
-    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("(" .. known .. ") (Updating...)", 1, true))
+    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("File history  " .. known .. "  updating…", 1, true))
     -- What the user does meanwhile stays: the open file, the cursor and what the panel shows.
     press("<tab>")
     wait(function() return v.entry == v.commits[2].files[1] end, "second commit")
