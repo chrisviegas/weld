@@ -4,6 +4,7 @@ local M = {}
 local api = vim.api
 local dv = require("weld.diffview.git")
 local async = require("weld.git.repo").async
+local look = require("weld.git.look")
 local ui = require("weld.diffview.view")
 
 local History = setmetatable({}, { __index = ui.View })
@@ -20,93 +21,74 @@ function History:files()
 end
 
 function History:panel_lines()
-  local lines = { { { vim.fn.fnamemodify(self.repo.toplevel, ":~"), "DiffviewFilePanelRootPath" } } }
-  local function field(label, value)
-    lines[#lines + 1] = { { label, "DiffviewFilePanelPath" }, { value, "DiffviewFilePanelFileName" } }
-  end
-  local function named(file, active)
-    local segs = self:file_segments(file, active)
-    if file.path:find("/") then
-      table.insert(segs, 2, { vim.fs.dirname(file.path) .. "/", "DiffviewFilePanelPath" })
-    end
-    return segs
-  end
+  local lines = {
+    {
+      { "File history", "WeldGitTitle" },
+      { "  " .. #self.commits, "WeldFaint" },
+      { self.updating and "  updating…" or "", "WeldFaint" },
+      right = { { "g!", "WeldMuted" }, { " options   ", "WeldFaint" }, { "g?", "WeldMuted" }, { " help", "WeldFaint" } },
+    },
+  }
   local first = self.commits[1] and self.commits[1].files[1]
+  local about = { { vim.fn.fnamemodify(self.repo.toplevel, ":~"), "WeldMuted", cut = "head" } }
+  local function add_about(text)
+    about[#about + 1] = { "   " .. text, "WeldFaint" }
+  end
   if self.single then
-    if first and first.path then
-      lines[#lines + 1] = vim.list_slice(named({ path = first.path }), 1)
-    end
+    add_about(first and first.path or "")
   elseif #self.paths > 0 then
-    field("Showing history for: ", table.concat(self.paths, " "))
+    add_about(table.concat(self.paths, " "))
   end
   if self.opts.rev_range then
-    field("Revision range: ", self.opts.rev_range)
+    add_about(self.opts.rev_range)
   end
-  for _, hint in ipairs({ { "Options: ", "g!" }, { "Help: ", "g?" } }) do
-    lines[#lines + 1] = { { hint[1], "DiffviewFilePanelPath" }, { hint[2], "DiffviewFilePanelCounter" } }
-  end
-  lines[#lines + 1] = {}
-  lines[#lines + 1] = {
-    { "File History ", "DiffviewFilePanelTitle" },
-    { "(" .. #self.commits .. ")", "DiffviewFilePanelCounter" },
-    { self.updating and " (Updating...)" or "", "DiffviewDim1" },
-  }
-  local most, width = 0, 0
-  for _, c in ipairs(self.commits) do
-    most = math.max(most, #c.files)
-    if c.adds then
-      local digits = #tostring(c.adds) + #tostring(c.dels)
-      width = math.max(width, digits < 7 and 7 or digits - digits % 2 + 2)
+  vim.list_extend(lines, { about, {} })
+
+  -- The columns at the right, as wide as their widest value; the first ones give way in a narrow window.
+  local room = look.room(self.panel.sheet)
+  local columns, widths = {}, {}
+  for i, c in ipairs(self.commits) do
+    columns[i] = {
+      room >= 110 and not self.single and (c.files[1].empty and "empty" or #c.files .. (#c.files > 1 and " files" or " file ")) or "",
+      c.adds and "+" .. c.adds or "",
+      c.dels and "-" .. c.dels or "",
+      room >= 80 and c.author or "",
+      c.date,
+    }
+    for col, text in ipairs(columns[i]) do
+      widths[col] = math.max(widths[col] or 0, look.width_of(text))
     end
   end
-  most = #tostring(most)
-  for _, c in ipairs(self.commits) do
-    local line = { item = c }
-    local function add(text, hl)
-      line[#line + 1] = { text, hl }
-    end
+  for i, c in ipairs(self.commits) do
+    local active = self.entry and self.entry.commit == c
+    local line = { item = c, right = {} }
     if not self.single then
-      add(c.folded and " " or " ", "CursorLineNr")
+      line[1] = { c.folded and "› " or "  ", "WeldFaint" }
     end
-    add(c.status or "-", c.status and ui.status_hl(c.status) or "DiffviewNonText")
-    if not self.single then
-      if c.files[1].empty then
-        local pad = most + 7 - 5
-        add((" "):rep(math.floor(pad / 2)) .. "empty" .. (" "):rep(math.ceil(pad / 2)), "DiffviewFilePanelCounter")
-      else
-        add((" %" .. most .. "d file%s"):format(#c.files, #c.files > 1 and "s" or " "), "DiffviewFilePanelCounter")
+    vim.list_extend(line, {
+      { c.oid:sub(1, 8) .. "  ", "WeldFaint" },
+      { self.opts.walk_reflogs and c.selector ~= "" and c.selector .. "  " or "", "WeldMuted" },
+      { c.subject == "" and "[empty message]" or c.subject, active and "WeldGitOpen" or nil, cut = "tail" },
+      { c.refs ~= "" and "  " .. c.refs or "", "WeldMuted" },
+    })
+    for col, text in ipairs(columns[i]) do
+      if widths[col] > 0 then
+        local pad = (" "):rep(widths[col] - look.width_of(text))
+        line.right[#line.right + 1] = { col == 4 and text .. pad .. "  " or pad .. text .. "  ", col == 4 and "WeldMuted" or "WeldFaint" }
       end
     end
-    if width > 0 then
-      local adds, dels = tostring(c.adds or "-"), tostring(c.dels or "-")
-      add(" | ", "DiffviewNonText")
-      add(adds, c.adds and "DiffviewFilePanelInsertions" or "DiffviewNonText")
-      add((" "):rep(width - #adds - #dels))
-      add(dels, c.dels and "DiffviewFilePanelDeletions" or "DiffviewNonText")
-      add(" |", "DiffviewNonText")
-    end
-    add(" " .. c.oid:sub(1, 8), "DiffviewHash")
-    if self.opts.walk_reflogs and c.selector ~= "" then
-      add(" " .. c.selector, "DiffviewReflogSelector")
-    end
-    if c.refs ~= "" then
-      add(" (" .. c.refs .. ")", "DiffviewReference")
-    end
-    local subject = c.subject == "" and "[empty message]" or c.subject
-    if vim.fn.strchars(subject) > 72 then
-      subject = vim.fn.strcharpart(subject, 0, 71) .. "…"
-    end
-    local active = self.entry and self.entry.commit == c
-    add(" " .. subject, active and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName")
-    add((" %s, %s"):format(c.author, c.date), "DiffviewFilePanelPath")
+    line.right[#line.right + 1] = { c.status or "-", c.status and look.status(c.status) or "WeldFaint" }
     lines[#lines + 1] = line
-    for i, file in ipairs(not (self.single or c.folded) and c.files or {}) do
-      local row = { { i == #c.files and "└   " or "│   ", "DiffviewNonText" }, item = file }
+    for _, file in ipairs(not (self.single or c.folded) and c.files or {}) do
+      local row = { { (" "):rep(12) }, item = file }
       if file.empty then
-        row[2] = { "No diff", file == self.entry and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName" }
+        row[2] = { "No diff", file == self.entry and "WeldGitOpen" or "WeldFaint" }
       else
-        row[2] = { (c.status and file.status or "-") .. " ", c.status and ui.status_hl(file.status) or "DiffviewNonText" }
-        vim.list_extend(row, named(file, file == self.entry))
+        vim.list_extend(row, ui.name(file, file == self.entry))
+        if file.path:find("/") then
+          row[#row + 1] = { "  " .. vim.fs.dirname(file.path), "WeldFaint" }
+        end
+        row.right = ui.marks({ adds = file.adds, dels = file.dels, status = c.status and file.status or "-" })
       end
       lines[#lines + 1] = row
     end
@@ -390,11 +372,11 @@ local function option_panel(view)
   vim.bo[buf].bufhidden = "wipe"
   local rows
   local function draw()
-    rows = { { { "Switches", "DiffviewFilePanelTitle" } } }
+    rows = { {}, { { "Switches", "WeldGitTitle" } } }
     local function add(key, desc, text, on, run)
       rows[#rows + 1] = {
-        { " " .. key .. " ", "DiffviewSecondary" }, { desc .. " (", "DiffviewFilePanelFileName" },
-        { text, on and "DiffviewFilePanelCounter" or "DiffviewDim1" }, { ")", "DiffviewFilePanelFileName" }, item = run,
+        { ("%-5s"):format(key), "WeldAccent" }, { ("%-64s"):format(desc), not on and "WeldMuted" or nil },
+        { text, on and "WeldGitOpen" or "WeldFaint" }, item = run,
       }
       if not vim.b[buf].weld_ready then
         vim.keymap.set("n", key, run, { buffer = buf, nowait = #key > 1 and key ~= "-", desc = desc, silent = true })
@@ -407,7 +389,7 @@ local function option_panel(view)
         draw()
       end)
     end
-    vim.list_extend(rows, { {}, { { "Options", "DiffviewFilePanelTitle" } } })
+    vim.list_extend(rows, { {}, { { "Options", "WeldGitTitle" } } })
     for _, o in ipairs(options) do
       local values, text = get(view, o[2]), o[3]
       if #values > 0 then
@@ -427,9 +409,12 @@ local function option_panel(view)
     return vim.deepcopy({ view.opts, view.lines_traced, view.paths })
   end
   local before = state()
-  view.option_win = ui.panel_window(buf, "below", math.min(#rows + 1, vim.o.lines - 6), true)
-  -- It starts as deep as the history is high.
-  api.nvim_win_set_cursor(0, { math.max(5, math.min(16, api.nvim_win_get_height(view.panel.win))), 0 })
+  view.option_win = look.float(buf, true, {
+    width = 96, height = #rows + 1, title = "History options", hints = { { "tab", "change" }, { "q", "close" } },
+    pill = function(row)
+      return rows[row] ~= nil and rows[row].item ~= nil
+    end,
+  })
   vim.keymap.set("n", "<tab>", function()
     local run = rows[api.nvim_win_get_cursor(0)[1]].item
     if run then

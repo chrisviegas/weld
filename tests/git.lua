@@ -30,6 +30,22 @@ local function eq(expected, actual, what)
   end
 end
 
+check("rows of a panel", function()
+  local look = require("weld.git.look")
+  local function text(row, room)
+    local chunks, from, to = look.layout(row, room)
+    local line = table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
+    eq(room, api.nvim_strwidth(line), line)
+    return line, line:sub((from or 0) + 1, to)
+  end
+  local row = { { "* " }, { "new_name.lua", cut = "tail" }, { "  " }, { "lua/some/old", cut = "head" }, right = { { "+1 M" } } }
+  eq({ "* new_name.lua  lua/some/old    +1 M", "new_name.lua" }, { text(row, 36) })
+  eq({ "* new_name.lua  …e/old  +1 M", "new_name.lua" }, { text(row, 28) }) -- the last one gives way first
+  eq({ "* new_na…  …e/old  +1 M", "new_na…" }, { text(row, 23) })
+  text(row, 9)
+  eq("", look.fit("long", 0))
+end)
+
 local dir
 local function sh(...)
   local r = vim.system({ "git", ... }, { cwd = dir }):wait()
@@ -316,7 +332,7 @@ check("blame", function()
   wait(function() return vim.bo.filetype == "gitsigns-blame" end)
   local text = api.nvim_buf_get_lines(0, 0, -1, true)
   eq(3, #text)
-  assert(text[1]:match("^╺ %x+ T +%d+%-%d+%-%d+$"), text[1])
+  assert(text[1]:match("^ %x+ T +%d+%-%d+%-%d+$"), text[1])
   assert(text[2]:find("Not Committed Yet"), text[2])
   vim.cmd.quit()
 end)
@@ -844,7 +860,7 @@ check("diffview lists the history while git is still reading it", function()
     local known = #v.commits
     assert(known > 20 and known < 60, "commits so far: " .. known)
     eq({ "59\n", "60\n" }, { diff_text(v, "a"), diff_text(v, "b") })
-    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("(" .. known .. ") (Updating...)", 1, true))
+    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("File history  " .. known .. "  updating…", 1, true))
     -- What the user does meanwhile stays: the open file, the cursor and what the panel shows.
     press("<tab>")
     wait(function() return v.entry == v.commits[2].files[1] end, "second commit")
