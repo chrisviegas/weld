@@ -34,7 +34,7 @@ local function plugin(path, name)
     vim.g.colors_name = "%s"
     local opts = require("%s").opts
     if opts.light then vim.o.background = "light" end
-    vim.api.nvim_set_hl(0, "Normal", { fg = "#111111", bg = "#222222" })
+    vim.api.nvim_set_hl(0, "Normal", { fg = "#111111", bg = not opts.clear and "#222222" or nil })
     vim.api.nvim_set_hl(0, "String", { fg = opts.string or "#333333" })
     vim.api.nvim_set_hl(0, "FlashLabel", { fg = "#444444" })
   ]]):format(name, name))
@@ -76,6 +76,14 @@ end)
 eq("light", vim.o.background, "background")
 eq(nil, color("Normal", "bg"), "transparent after a switch")
 eq("PmenuKind", api.nvim_get_hl(0, { name = "BlinkCmpKind" }).link, "default link after a switch")
+eq(0x222222, theme.background(), "the colorscheme's own background")
+
+-- A theme that is transparent by itself: the terminal's background, which is the palette's.
+set_theme('{ { "me/fake.nvim", opts = { string = "#ff00ff", clear = true } }, ' .. lazyvim("fake") .. " }", "#1e1e2e")
+wait("transparent theme", function()
+  return color("String") == "#ff00ff"
+end)
+eq(0x1e1e2e, theme.background(), "the terminal's background")
 
 -- Another repository of the same name is not the plugin: ours is cloned, aether's rules hold meanwhile.
 plugin(dir .. "/upstream", "other")
