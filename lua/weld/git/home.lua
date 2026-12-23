@@ -1002,9 +1002,16 @@ local function diff_maps(buf)
   end
   for _, key in ipairs({ "<cr>", "gf" }) do
     map("n", key, function(p)
+      local what = p.pane.map[fn.line(".")]
+      if what and what.message then
+        return show.toggle(p.pane)
+      end
       p:open_at_cursor()
     end, "Open the file here")
   end
+  map("n", "za", function(p)
+    show.toggle(p.pane)
+  end, "Show or hide the message")
   map("n", "<tab>", M.focus, "To the list")
   for key, step in pairs({ ["}"] = 1, ["{"] = -1, ["]c"] = 1, ["[c"] = -1, ["]h"] = 1, ["[h"] = -1 }) do
     map({ "n", "x" }, key, function(p)

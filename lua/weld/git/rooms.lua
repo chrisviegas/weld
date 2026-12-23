@@ -533,13 +533,14 @@ function M.commit_doc(row)
     lines[1][#lines[1] + 1] = { "  " }
     vim.list_extend(lines[1], require("weld.neogit.views").ref_segs(c.refs))
   end
+  local message -- folded until asked for
   if (c.body or "") ~= "" then
-    lines[#lines + 1] = {}
+    message = {}
     for _, line in ipairs(vim.split(c.body, "\n", { plain = true })) do
-      lines[#lines + 1] = { { "  " .. line } }
+      message[#message + 1] = { { "  " .. line } }
     end
   end
-  return keep(row.oid, { id = row.oid, title = c.subject, lines = lines, files = show.files(patch) })
+  return keep(row.oid, { id = row.oid, title = c.subject, lines = lines, message = message, files = show.files(patch) })
 end
 
 function docs.commit(row, emit)

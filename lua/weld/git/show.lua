@@ -110,9 +110,20 @@ function M.fold(lines, width)
   return out
 end
 
-local function pieces(doc, width)
+local function pieces(doc, width, open)
   if doc.lines and #doc.lines > 0 then
     coroutine.yield(M.fold(doc.lines, width), {})
+  end
+  if doc.message then
+    local count = #doc.message
+    local row = {
+      { "  " .. (open and "\u{25be}" or "\u{25b8}") .. " Message", "WeldMuted" },
+      { ("  %d %s \u{b7} za"):format(count, count == 1 and "line" or "lines"), "WeldFaint" },
+    }
+    coroutine.yield({ {}, row }, { [2] = { message = true } })
+    if open then
+      coroutine.yield(M.fold(vim.list_extend({ {} }, doc.message), width), {})
+    end
   end
   for _, file in ipairs(doc.files or {}) do
     local diff = file.diff
@@ -190,7 +201,8 @@ end
 
 --- Draw a document in the pane. The cursor and the scroll stay when it is the one shown before.
 function M.show(pane, doc)
-  local sign = signature(doc)
+  local open = pane.open == doc.id
+  local sign = signature(doc) .. tostring(open)
   local same = pane.doc and pane.doc.id == doc.id
   if same and pane.sign == sign then
     -- The rows stand for the patches just read.
@@ -226,7 +238,7 @@ function M.show(pane, doc)
   local function draw(least)
     local start = vim.uv.hrtime()
     repeat
-      local lines, rows = next_piece(doc, win and api.nvim_win_get_width(win) - 2 or 80)
+      local lines, rows = next_piece(doc, win and api.nvim_win_get_width(win) - 2 or 80, open)
       if not lines then
         local rest = {}
         if not drawn then
@@ -286,6 +298,14 @@ function M.show(pane, doc)
   end
   if not done then
     go_on()
+  end
+end
+
+--- Open the folded message of the commit shown, or close it.
+function M.toggle(pane)
+  if pane.doc and pane.doc.message then
+    pane.open = pane.open ~= pane.doc.id and pane.doc.id or nil
+    M.show(pane, pane.doc)
   end
 end
 
