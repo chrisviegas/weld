@@ -724,58 +724,43 @@ local function show()
   end
   cols[#cols + 1] = { key = "desc", width = 1 }
 
-  -- As few columns as keep the panel low; two cells of air at each side of it, four between columns.
+  -- LazyVim's helix placement: one column at the bottom right, 60 cells wide at most with its border
   local columns, screen = round.right(), vim.o.lines - vim.o.cmdheight
   columns = columns < 50 and vim.o.columns or columns
-  local room = math.min(columns - 2, 120) - 4
-  local blocks, text_width, low
-  for count = 1, node.plugin and 1 or 5 do
-    local per, width, try = math.ceil(#items / count), -4, {}
-    for from = 1, #items, math.max(per, 1) do
-      local slice = vim.list_slice(items, from, from + per - 1)
-      try[#try + 1] = { items = slice, rows = layout(slice, cols, node.plugin and room or math.min(room, 40)) }
-      width = width + 4 + dw(table.concat(try[#try].rows[1]))
-    end
-    if blocks and width > room then
-      break
-    end
-    blocks, text_width, low = try, width, per
-    if per <= 8 then
-      break
-    end
-  end
+  local rows = layout(items, cols, math.min(columns, 60) - 6)
+  local text_width = rows[1] and dw(table.concat(rows[1])) or 0
 
   local lines, marks = { "" }, {}
-  for r = 1, low do
+  for r, row in ipairs(rows) do
     local line = "  "
-    for b, block in ipairs(blocks) do
-      line = line .. (b > 1 and "    " or "")
-      for c, value in ipairs(block.rows[r] or {}) do
-        local hl = cols[c].hl or (cols[c].key == "desc" and not block.items[r].group and "WeldMuted" or "Bold")
-        if value ~= "" then
-          marks[#marks + 1] = { r, #line, #line + #value, hl }
-        end
-        line = line .. value
+    for c, value in ipairs(row) do
+      local hl = cols[c].hl or (cols[c].key == "desc" and not items[r].group and "WeldMuted" or "Bold")
+      if value ~= "" then
+        marks[#marks + 1] = { r, #line, #line + #value, hl }
       end
+      line = line .. value
     end
     lines[r + 1] = line
   end
 
-  -- Out of the island: top centre, or the bottom when the cursor would be under it
   local height = math.min(#lines + 1, math.max(4, math.floor(screen * 0.75)))
-  local help = { { "esc", "close" } }
-  if node.parent then
-    table.insert(help, 1, { "bs", "back" })
+  local function hints(rows_shown)
+    local help = { { "esc", "close" } }
+    if node.parent then
+      table.insert(help, 1, { "bs", "back" })
+    end
+    if rows_shown < #lines + 1 then
+      table.insert(help, 1, { "^d ^u", "scroll" })
+    end
+    local size, bar = 0, ""
+    for i, hint in ipairs(help) do
+      size = size + #hint[1] + #hint[2] + (i > 1 and 4 or 1)
+      bar = bar .. ("%s%%#WeldMuted#%s %%#WeldFaint#%s"):format(i > 1 and "   " or "", hint[1], hint[2])
+    end
+    return bar, size
   end
-  if height < #lines + 1 then
-    table.insert(help, 1, { "^d ^u", "scroll" })
-  end
-  local head, hints, bar = title(node), 0, ""
-  for i, hint in ipairs(help) do
-    hints = hints + #hint[1] + #hint[2] + (i > 1 and 4 or 1)
-    bar = bar .. ("%s%%#WeldMuted#%s %%#WeldFaint#%s"):format(i > 1 and "   " or "", hint[1], hint[2])
-  end
-  local width = math.min(columns - 2, math.max(text_width, dw(head) + hints + 6, 26) + 4)
+  local head, bar, size = title(node), hints(height)
+  local width = math.min(columns - 2, math.max(text_width, dw(head) + size + 6, 26) + 4, 58)
   local frame, tone = round.border(width)
   local config = vim.tbl_extend("error", frame, {
     relative = "editor",
@@ -784,12 +769,14 @@ local function show()
     zindex = 1000,
     width = width,
     height = height,
-    row = 0,
-    col = math.min(math.floor((vim.o.columns - width - 2) / 2), columns - width - 2),
+    row = math.max(0, screen - height - 3),
+    col = math.max(0, columns - width - 3),
   })
   local crow, ccol = vim.fn.screenrow() - 1, vim.fn.screencol() - 1
-  if crow < height + 2 and ccol >= config.col and ccol < config.col + width + 2 then
-    config.row = math.max(0, screen - height - 2)
+  if crow >= config.row and ccol >= config.col and ccol < config.col + width + 2 then
+    config.row = crow + 1 -- as in LazyVim: whatever is left below the cursor
+    config.height = math.max(screen - config.row - 2, 4)
+    bar = hints(config.height)
   end
 
   if visible() then
