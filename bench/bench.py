@@ -445,7 +445,7 @@ def using_git(run):
         ed.settle(1)
         ed.send("q")
         ed.settle()
-        out["git_status"] = [ed.after(" gn", lambda: ed.has("Untracked files"))]
+        out["git_status"] = [ed.after(" gg", lambda: ed.has("Changes  "))]
     finally:
         ed.close()
     return out
@@ -473,7 +473,7 @@ LABELS = {
     "explorer": "File tree",
     "git_signs": "Open a changed file: git signs",
     "git_blame": "Blame a file with 300 commits",
-    "git_status": "Neogit with 500 changed files",
+    "git_status": "Git page with 500 changed files",
     "memory": "Memory (MiB)",
 }
 

@@ -107,7 +107,7 @@ local FILETYPES = {
 󰒓:aptconf,dictconf,elinks,gitconfig,hostsaccess,i3config,modconf,msmtp,pfmain,slrnrc,sysctl,udevconf :asmh8300
 :astro 󰫯:baan 󰃫:bitbake 󰫰:cairo,cdl,ctrlh,cupl,cypher 󰶞:chaiscript 󱁤:cmake 󰕮:dashboard 󰣚:debcontrol 󰏪:dhall
 󰫱:dns,dylanlid 󰴭:eruby 󱗆:falcon 󰫳:freebasic,fsh
-󰊢:git,neogitcommitselectview,neogitcommitview,neogitconsole,neogitdiffview,neogitgitcommandhistory,neogitlogview,neogitpopup,neogitrebasetodo,neogitreflogview,neogitrefsview,neogitstatus
+󰊢:git,neogitcommitselectview,neogitcommitview,neogitconsole,neogitgitcommandhistory,neogitpopup,neogitrebasetodo,weldgit,weldgitdiff
 󰟓:godoc 󰲸:hlsplaylist 󰫵:hog 󰌝:html,xhtml 󰌷:http 󰫶:ibasic,inform 󰫷:janet 󰬷:java 󰘦:json5 󰖷:just 󰫸:kwt 󱎦:larch,lilypond
 󰅶:latte 󰫹:lex,logtalk,lyrics 󰘧:lprolog,sml 󰇮:mailaliases 󰫺:master,modula2 󰿈:matlab :minideps-confirm
 󰆼:mysql,plsql,sqlforms,sqloracle 󰀵:objc,objcpp :ocaml 󰫼:openroad 󰌟:phtml 󰫽:privoxy 󰖟:protocols :puppet 󰫿:rasi,redif

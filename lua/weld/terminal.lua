@@ -292,8 +292,7 @@ function M.setup()
   map({ "n", "t" }, "<c-/>", function() M.focus(root()) end, { desc = "Terminal (Root Dir)" })
   map({ "n", "t" }, "<c-_>", function() M.focus(root()) end, { desc = "which_key_ignore" })
   if vim.fn.executable("lazygit") == 1 then
-    map("n", "<leader>gg", function() M.lazygit({ cwd = require("weld.root").git() }) end, { desc = "Lazygit (Root Dir)" })
-    map("n", "<leader>gG", function() M.lazygit() end, { desc = "Lazygit (cwd)" })
+    map("n", "<leader>gG", function() M.lazygit({ cwd = require("weld.root").git() }) end, { desc = "Lazygit" })
   end
 
   local group = api.nvim_create_augroup("WeldTerminal", { clear = true })

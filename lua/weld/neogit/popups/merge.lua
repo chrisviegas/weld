@@ -69,15 +69,8 @@ return function(env)
         { "m", "Merge", merge("--no-edit") },
         { "e", "Merge and edit message", merge("--edit", true) },
         { "n", "Merge but don't commit", merge("--no-commit", true) },
-        { "a", "Absorb" },
       },
-      {
-        "",
-        { "p", "Preview merge" },
-        "",
-        { "s", "Squash merge", merge("--squash", false, "Squash") },
-        { "i", "Dissolve" },
-      },
+      { "", { "s", "Squash merge", merge("--squash", false, "Squash") } },
     },
     env = env,
   })

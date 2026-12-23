@@ -3,8 +3,7 @@
 --
 -- open{ name, args = {...}, config = {...}, actions = {{...}, ...}, env, highlight, bold }
 --   args and config: heading strings, switch{}, option{} and variable{}
---   actions: columns of heading strings, {} (a gap) and { keys, description, fn(popup), stay = };
---     neogit lists some actions it doesn't have: those come without fn
+--   actions: columns of heading strings, {} (a gap) and { keys, description, fn(popup) }
 -- An action or argument that doesn't apply is false.
 local M = {}
 
@@ -264,6 +263,12 @@ function Popup:nodes()
   local cells, widths, rows = {}, {}, 0
   for c, group in ipairs(self.actions) do
     cells[c], widths[c] = {}, 0
+    local keys = 0
+    for _, action in ipairs(group) do
+      if type(action) == "table" and action[1] then
+        keys = math.max(keys, api.nvim_strwidth(type(action[1]) == "table" and table.concat(action[1], ",") or action[1]))
+      end
+    end
     for r, action in ipairs(group) do
       local segs
       if type(action) == "string" then
@@ -272,11 +277,12 @@ function Popup:nodes()
         segs = {}
       else
         segs = {}
-        local off = not action[3] and "NeogitPopupActionDisabled" or nil
+        local pad = keys + 2
         for i, key in ipairs(type(action[1]) == "table" and action[1] or { action[1] }) do
-          vim.list_extend(segs, { { i > 1 and "," or "", off }, { key, off or "NeogitPopupActionKey" } })
+          vim.list_extend(segs, { { i > 1 and "," or "" }, { key, "NeogitPopupActionKey" } })
+          pad = pad - api.nvim_strwidth(key) - (i > 1 and 1 or 0)
         end
-        segs[#segs + 1] = { "  " .. action[2], off }
+        segs[#segs + 1] = { (" "):rep(pad) .. action[2] }
       end
       local width = 0
       for _, s in ipairs(segs) do
@@ -317,7 +323,7 @@ local function exclusive(fn)
     if not ok then
       git.error(err)
     end
-    require("weld.neogit.status").refresh()
+    require("weld.git.home").refresh()
     local after = table.remove(waiting, 1)
     if after then
       exclusive(after)
@@ -356,7 +362,7 @@ function Popup:change(arg)
         self:set_option(arg)
       elseif not arg.passive then
         self:set_variable(arg)
-        require("weld.neogit.status").refresh()
+        require("weld.git.home").refresh()
       end
     end, debug.traceback)
     self.asking = false
@@ -412,13 +418,7 @@ function Popup:maps()
       if type(action) == "table" and action[1] then
         for _, key in ipairs(type(action[1]) == "table" and action[1] or { action[1] }) do
           maps[key] = function()
-            if not action[3] then
-              git.warn(action[2] .. " has not been implemented yet")
-              return
-            end
-            if not action.stay then
-              self:close()
-            end
+            self:close()
             exclusive(function()
               action[3](self)
             end)

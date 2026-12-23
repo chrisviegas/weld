@@ -64,7 +64,8 @@ end
 local LABELS = {
   DiffviewFileHistory = "File history",
   DiffviewFiles = "Diffview",
-  NeogitStatus = "Neogit",
+  WeldGit = "Git",
+  WeldGitDiff = "Git",
   gitcommit = "Commit message",
   gitrebase = "Rebase",
   ["grug-far"] = "Search and replace",
@@ -88,7 +89,7 @@ local function label(win, buf)
   elseif bo.buftype == "" or bo.buftype == "help" or name:find("^gitsigns://") or name:find("^neogit://") then
     return
   end
-  -- NeogitStatus, weld_trouble, gitsigns-blame
+  -- NeogitCommitView, weld_trouble, gitsigns-blame
   local text = bo.filetype:gsub("^weld_", ""):gsub("^gitsigns%-", ""):gsub("(%l)(%u)", "%1 %2"):gsub("[_%-]", " ")
   return text == "" and "Scratch" or text:sub(1, 1):upper() .. text:sub(2):lower()
 end
@@ -236,6 +237,30 @@ end
 
 local SPACE = 3 -- between the things at the right
 
+--- On the git page the island names its rooms, and what there is to push and pull.
+local function git_page(space)
+  local home = package.loaded["weld.git.home"]
+  local page = home and home.island()
+  if not page then
+    return
+  end
+  local left, right = {}, {}
+  for i, name in ipairs(page.rooms) do
+    local on = name == page.room
+    left[#left + 1] = { (i > 1 and "   " or "") .. (on and "\u{25cf} " or ""), "normal" }
+    left[#left + 1] = { name, on and "Name" or "Muted" }
+  end
+  right[1] = { "\u{f418} " .. short(page.branch, BRANCH), "Muted" }
+  local track = (page.ahead > 0 and "\u{2191}" .. page.ahead or "") .. (page.behind > 0 and "\u{2193}" .. page.behind or "")
+  if track ~= "" then
+    right[2] = { track, "normal" }
+  end
+  if measure(left, 0) > space then -- only the one that is open
+    left = { { "\u{25cf} ", "normal" }, { page.room, "Name" } }
+  end
+  return left, right
+end
+
 -- What takes its place ----------------------------------------------------------------------------
 
 local latest = WIDTH + 4 -- of the whole island
@@ -365,10 +390,20 @@ function M.render()
   end
 
   local room = vim.o.columns - 4
+  local rooms, about = git_page(room)
+  if rooms then
+    left, right = rooms, about
+    if keys then
+      table.insert(right, { keys, "" })
+    end
+    wanted = measure(left, 0) + 2 * SPACE + measure(right, SPACE)
+  end
   while right[1] and measure(left, 0) + SPACE + measure(right, SPACE) > room do
     table.remove(right, 1)
   end
-  left[3][1] = short(name.text, room - measure(left, 0) + api.nvim_strwidth(name.text))
+  if not rooms then
+    left[3][1] = short(name.text, room - measure(left, 0) + api.nvim_strwidth(name.text))
+  end
   local used = measure(left, 0) + measure(right, SPACE)
   local width = math.min(room, math.max(WIDTH, wanted, used + (right[1] and SPACE or 0)))
   latest = width + 4

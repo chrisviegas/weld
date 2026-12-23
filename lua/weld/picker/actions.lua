@@ -434,16 +434,6 @@ function M.git_restore(picker)
   end)
 end
 
-function M.git_stash_apply(_, item)
-  if not item then
-    return
-  end
-  local cmd = { "git", "stash", "apply", item.stash }
-  U.cmd(cmd, function()
-    U.info("Stash applied: `" .. item.stash .. "`")
-  end, { cwd = item.cwd })
-end
-
 function M.git_checkout(picker, item)
   picker:close()
   if item then

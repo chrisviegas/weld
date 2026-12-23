@@ -298,9 +298,9 @@ for _, name in ipairs({ "NormalNC", "WinBar", "WinBarNC", "StatusLine", "StatusL
   WINHL = WINHL .. "," .. name .. ":Normal"
 end
 
---- Free columns at each side. The separator of a panel at the left is one.
+--- Free columns at each side. The separator of a panel at the left or right is one.
 local function margins(sheet)
-  return 1, sheet.side == "left" and 0 or 1
+  return sheet.side == "right" and 0 or 1, sheet.side == "left" and 0 or 1
 end
 
 --- Room for the text of a row.
@@ -309,7 +309,7 @@ function M.room(sheet)
   return math.max(1, sheet.width - left - right - 2 * PAD)
 end
 
---- Make a buffer a panel. side: "left" or "below". redraw() draws it again, with M.draw.
+--- Make a buffer a panel. side: "left", "right" or "below". redraw() draws it again, with M.draw.
 function M.sheet(buf, side, redraw)
   local sheet = { buf = buf, side = side, redraw = redraw, rows = {}, spans = {}, width = side == "left" and M.WIDTH or vim.o.columns }
   M.sheets[buf] = sheet
@@ -452,6 +452,11 @@ api.nvim_set_decoration_provider(ns, {
     painted.cursor = api.nvim_win_get_cursor(win)[1] - 1
     local focus = api.nvim_get_current_win()
     painted.calm = focus ~= win and api.nvim_win_get_config(focus).relative == ""
+    painted.first, painted.last = painted.cursor, painted.cursor
+    if focus == win and fn.mode():find("^[vV\22]") then
+      local other = fn.line("v") - 1
+      painted.first, painted.last = math.min(painted.cursor, other), math.max(painted.cursor, other)
+    end
     -- The row at the end of the window gives its place to the end of the panel while there are more below.
     local height = api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0)
     painted.rim = nil
@@ -481,7 +486,7 @@ api.nvim_set_decoration_provider(ns, {
     else
       mark(from, { end_col = to, hl_group = "WeldPanel", priority = 1 })
     end
-    if row == sheet.cursor then
+    if row >= sheet.first and row <= sheet.last and not (sheet.rows[row + 1] or {}).plain then
       local pill, edge = pill_groups(sheet)
       mark(from + 1, { virt_text = { { round.LEFT, edge } }, virt_text_pos = "overlay" })
       mark(to - 2, { virt_text = { { round.RIGHT, edge } }, virt_text_pos = "overlay" })
