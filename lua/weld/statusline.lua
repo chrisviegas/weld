@@ -585,7 +585,10 @@ function M.air()
       if wo.winbar == from then
         pcall(api.nvim_set_option_value, "winbar", to, { win = win, scope = "local" }) -- no room in a tiny one
       end
-      if top and round.filled() and (text or vim.bo[buf].filetype:find("^WeldGit")) then
+      -- not a panel beside the code: its top end is its window bar, and a blank line would cut it off the rest
+      local sheet = ((package.loaded["weld.git.look"] or {}).sheets or {})[buf]
+      local side = sheet and not sheet.page
+      if top and round.filled() and (text or vim.bo[buf].filetype:find("^WeldGit") and not side) then
         lower(win, buf)
       end
     end
