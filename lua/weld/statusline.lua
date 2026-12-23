@@ -306,7 +306,11 @@ function M.setup()
     names = {}
     redraw()
   end)
-  on("WinEnter", window)
+  on("WinEnter", function()
+    if api.nvim_win_get_config(0).relative == "" then -- a float still has the buffer it was opened from
+      window()
+    end
+  end)
   on({ "ModeChanged", "DiagnosticChanged", "DirChanged", "BufModifiedSet" }, redraw)
   on({ "CursorMoved", "CursorMovedI" }, function()
     vim.o.tabline = vim.o.tabline -- with the next redraw instead of one of its own
