@@ -144,6 +144,9 @@ function M.menu()
     return close_menu()
   end
   local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
+    return item.path
+  end, M.list()))
   local win = require("weld.panel").float(buf, {
     title = "Harpoon",
     hints = { { "enter", "open" }, { "q", "close" } },
@@ -160,9 +163,6 @@ function M.menu()
   api.nvim_buf_set_name(buf, "__harpoon-menu__" .. buf)
   vim.bo[buf].filetype = "harpoon"
   vim.bo[buf].buftype = "acwrite"
-  api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(item)
-    return item.path
-  end, M.list()))
 
   for _, lhs in ipairs({ "q", "<Esc>" }) do
     vim.keymap.set("n", lhs, close_menu, { buffer = buf, silent = true })
