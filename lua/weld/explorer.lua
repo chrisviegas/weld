@@ -220,7 +220,7 @@ local function open_popup(title, width, height, opts)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "weld_explorer_popup"
   local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", config, border))
-  vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s"):format(normal, normal, normal)
+  vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s,FloatBorder:WeldOutline"):format(normal, normal, normal)
   vim.wo[win].winbar = "%#WeldMuted#" .. (" "):rep(PAD - 1) .. fit(title, width - 2 * (PAD - 1)):gsub("%%", "%%%%")
   local closed = false
   local function close()
@@ -713,15 +713,13 @@ local function stat_columns(S, node, width)
     value = fit(value, size)
     out[#out + 1] = { (" "):rep(size - width_of(value) + 2) .. value, node.level == 0 and "WeldMuted" or "WeldFaint" }
   end
-  if width >= 64 and node.path then
-    with_stat(node)
-    column("Size", 12, node.type == "file" and node.size and human_size(node.size) or "-")
-    if width >= 110 then
-      column("Type", 10, node.ext or node.type)
-    end
-    if width >= 88 then
-      column("Last Modified", 20, node.mtime > 0 and os.date(TIME_FORMAT, node.mtime) or "-")
-    end
+  with_stat(node)
+  column("Size", 12, node.type == "file" and node.size and human_size(node.size) or "-")
+  if width >= 110 then
+    column("Type", 10, node.ext or node.type)
+  end
+  if width >= 88 then
+    column("Last Modified", 20, node.mtime > 0 and os.date(TIME_FORMAT, node.mtime) or "-")
   end
   return out
 end
@@ -763,6 +761,13 @@ local function root_label(S, node, room)
   return before .. fit(node.name, room - #before - width_of(after), true) .. after -- the end of a path says more
 end
 
+local function add_marks(right, marks)
+  if #right > 0 and #marks > 0 then
+    right[#right + 1] = { " " }
+  end
+  vim.list_extend(right, marks)
+end
+
 --- Chunks of a row, exactly `room` cells wide.
 local function render_node(S, node, room)
   local level = math.max(node.level - 1, 0)
@@ -774,36 +779,28 @@ local function render_node(S, node, room)
 
   local icon, icon_hl = icon_component(S, node)
   local name, hl = node.name, node.filter and node.filter.hl
-  local right, separate = {}, false
-  local function add(chunks)
-    if #chunks > 0 and separate then
-      right[#right + 1] = { " " }
-    end
-    separate = separate or #chunks > 0
-    vim.list_extend(right, chunks)
-  end
-
+  local right = {}
   if node.level == 0 then
     name = root_label(S, node, room)
     hl = not node.search and "WeldMuted" or nil
   elseif node.type ~= "terminal" then
     local loaded = node.type ~= "directory" and (node.bufnr or S.buffers[node.path])
     if loaded and api.nvim_buf_is_valid(loaded) and vim.bo[loaded].modified then
-      add({ { "+", "WeldTreeUnsaved" } })
+      add_marks(right, { { "+", "WeldTreeUnsaved" } })
     end
     local code = git_code(S, node.path)
     -- An open directory shows its changes in its children.
     if code and not (node.expanded and S.git.parents[node.path]) then
       local marks, name_hl = git_component(code)
       hl = name_hl or hl
-      add(marks)
+      add_marks(right, marks)
     end
     local severity = S.diagnostics[node.path]
     if severity and (node.type ~= "directory" or severity == 1 and not node.expanded) then
-      add({ { "●", "WeldTree" .. ({ "Error", "Warn", "Info", "Hint" })[severity] } })
+      add_marks(right, { { "●", "WeldTree" .. ({ "Error", "Warn", "Info", "Hint" })[severity] } })
     end
   end
-  if node.type ~= "terminal" then
+  if room >= 64 and node.type ~= "terminal" then
     vim.list_extend(right, stat_columns(S, node, room))
   end
 
@@ -881,6 +878,7 @@ end
 local covers = {} ---@type table<integer, integer> window of a tree -> float
 
 --- The separator at the left of the tree belongs to the code window: it is covered, so that window keeps its options.
+--- Without a `position` the cover goes away.
 local function cover_separator(win, position)
   local cover = covers[win]
   local wanted = position == "right" and api.nvim_win_is_valid(win) and api.nvim_win_get_position(win)[2] > 0
@@ -1446,6 +1444,7 @@ local function close(S, keep_focus)
           api.nvim_set_current_win(prior)
         end
       end
+      cover_separator(S.win)
       -- The last window of the editor cannot be closed.
       if not pcall(api.nvim_win_close, S.win, true) then
         return true
@@ -1995,8 +1994,7 @@ end
 
 local function create(S, node, directory)
   local base = folder_of(node)
-  local title = directory and "Enter name for new directory:"
-    or 'Enter name for new file or directory (dirs end with a "/"):'
+  local title = directory and "New directory:" or 'New file (or directory, ending in "/"):'
   input(title, "", function(text)
     for _, name in ipairs(text ~= "" and brace_expand(text) or {}) do
       name = unescape_name(name)
@@ -3191,14 +3189,13 @@ local function start()
       settle(panels[ev.buf])
     end
   end)
-  -- A scroll moves what is on the screen: the row that was the end of the panel is a node again.
+  -- A scroll moves what is on the screen: one row was the end of the panel, another one is now.
   on("WinScrolled", function()
     for _, S in ipairs(visible_states()) do
       if vim.v.event[tostring(S.win)] then
-        local rim = S.panel and S.panel.rim
         settle(S)
-        if rim then
-          api.nvim__redraw({ win = S.win, range = { rim, rim + 1 }, valid = false })
+        for _, row in ipairs({ S.panel.rim or 0, fn.line("w0", S.win) + fn.winheight(S.win) - 2 }) do
+          api.nvim__redraw({ win = S.win, range = { row, row + 1 }, valid = false })
         end
       end
     end
@@ -3287,6 +3284,11 @@ local function start()
         if S.win == win then
           cover_separator(win, S.position)
           settle(S)
+          local line = api.nvim_win_get_cursor(win)[1]
+          local top = fn.line("w0", win)
+          if line < top or line > top + fn.winheight(win) - 2 then
+            focus_line(S, line)
+          end
         end
         if S.win == win and S.drawn_width ~= api.nvim_win_get_width(win) then
           if not S.auto_width and (S.position == "left" or S.position == "right") and api.nvim_win_get_width(win) < vim.o.columns then

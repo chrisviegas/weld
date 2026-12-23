@@ -220,6 +220,62 @@ function tests.explorer_moves_and_window_picker()
   vim.cmd("Neotree close")
 end
 
+function tests.explorer_is_a_panel_at_the_right()
+  for i = 1, 80 do
+    write(("panel/%02d.txt"):format(i), "")
+  end
+  write("panel-short/a.txt", "")
+  vim.cmd.edit(dir .. "/panel/40.txt")
+  local code = api.nvim_get_current_win()
+  local cursor = vim.o.guicursor
+  tree(dir .. "/panel", "80.txt")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local row, col = unpack(api.nvim_win_get_position(win))
+  local height, width = api.nvim_win_get_height(win), api.nvim_win_get_width(win)
+  eq({ 0, vim.o.columns }, { api.nvim_win_get_position(code)[2], col + width }, "code at the left, tree at the right")
+  --- Text of a row of the window, without the free column at its right.
+  local function screen(line)
+    vim.cmd("redraw!") -- WinScrolled needs the main loop
+    local text = ""
+    for i = 1, width - 1 do
+      text = text .. fn.screenstring(row + line, col + i)
+    end
+    return text
+  end
+  local function framed(last, what)
+    assert(screen(1):find("^╭[─]+╮$"), what .. ": first row " .. screen(1))
+    assert(screen(last):find("^╰[─]+╯$"), what .. ": last row " .. screen(last))
+    for line = 2, last - 1 do
+      assert(screen(line):find("^│.*│$"), what .. ": a side is missing in " .. screen(line))
+    end
+  end
+  local cover = vim.iter(vim.tbl_map(api.nvim_win_get_config, api.nvim_tabpage_list_wins(0))):find(function(config)
+    return config.win == win
+  end)
+  eq({ -1, -1, height, 1 }, { cover.row, cover.col, cover.height, cover.width }, "the separator is covered")
+  assert(vim.o.guicursor ~= cursor, "the pill is the cursor")
+  for _, keys in ipairs({ "gg", "20j", "<C-e>", "<C-e>", "<C-y>", "G", "<C-y>", "k", "<C-y>", "gg", "G" }) do
+    feed(keys)
+    api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+    framed(height, keys)
+    local line = fn.winline() + 1 -- below the window bar
+    assert(screen(line):find("^│\u{e0b6}.*\u{e0b4}│$"), keys .. ": the pill is not on the cursor: " .. screen(line))
+  end
+  assert(screen(height - 1):find("80.txt", 1, true), "the last file is above the end of the panel")
+
+  api.nvim_set_current_win(code)
+  eq(cursor, vim.o.guicursor, "the cursor of the code")
+  vim.cmd("Neotree dir=" .. dir .. "/panel-short")
+  wait("the short tree", function()
+    return #lines(buf) == 2
+  end)
+  framed(4, "a short tree")
+  eq((" "):rep(width - 1), screen(5), "nothing below a short tree")
+  vim.cmd("Neotree close")
+  eq(1, #api.nvim_tabpage_list_wins(0), "no float is left")
+  eq(cursor, vim.o.guicursor, "the cursor after closing")
+end
+
 function tests.explorer_git_base()
   local function git(...)
     local out = vim.system({ "git", "-C", dir .. "/base", "-c", "user.name=t", "-c", "user.email=t@t", ... }):wait()
