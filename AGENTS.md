@@ -21,6 +21,7 @@ Everything in the repository is written in **English**: docs, comments, commit m
 
 ## Where to Work
 - Never edit or commit in the main checkout. Use a worktree in `.worktrees/<slug>`.
+- Always remove the worktree (`git worktree remove .worktrees/<slug>`) and delete its merged branch right after its changes are merged into `main`.
 - `lua/weld/native.lua` loads `<worktree root>/target/release/libweld_nvim.so`: each worktree needs its own `cargo build --release`.
 
 ## Clipboard (Hard Rule)
