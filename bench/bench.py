@@ -414,7 +414,7 @@ def searching(run):
             found = count.search("\n".join(ed.lines()))
             return found and int(found[1] or found[2]) or 0
 
-        listed = re.compile(r"(?:│ |^ +[\ue0b6 ] *)\S \S+\.\w+ ", re.M)
+        listed = re.compile(r"│ \S \S+\.\w+ |^ +\ue0b6? *\S  \S+\.\w+ ", re.M)
         out["files_open"] = [ed.after("  ", lambda: total() > 0 and listed.search("\n".join(ed.lines())))]
         ed.settle(1)
         out["files_filter"] = [
