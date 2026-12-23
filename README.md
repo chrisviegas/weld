@@ -159,7 +159,7 @@ They are LazyVim's, with <kbd>Space</kbd> as the leader. The everyday ones:
 | <kbd>Space</kbd> <kbd>/</kbd> | Search text in the project | <kbd>K</kbd> | Documentation |
 | <kbd>Space</kbd> <kbd>e</kbd> | File tree | <kbd>Space</kbd> <kbd>c</kbd> <kbd>a</kbd> / <kbd>c</kbd> <kbd>r</kbd> | Actions / rename |
 | <kbd>Space</kbd> <kbd>s</kbd> <kbd>r</kbd> | Search and replace | <kbd>Space</kbd> <kbd>x</kbd> <kbd>x</kbd> | Errors and warnings |
-| <kbd>Space</kbd> <kbd>H</kbd> / <kbd>h</kbd> | Mark a file / see marked files | <kbd>Space</kbd> <kbd>g</kbd> <kbd>g</kbd> / <kbd>g</kbd> <kbd>G</kbd> | [Git page](#git) / Lazygit |
+| <kbd>Space</kbd> <kbd>H</kbd> / <kbd>h</kbd> | Mark a file / see marked files | <kbd>Space</kbd> <kbd>g</kbd> <kbd>g</kbd> | [Git page](#git) |
 | <kbd>s</kbd> | Jump anywhere on the screen | <kbd>Ctrl</kbd> <kbd>/</kbd> | Terminal |
 
 The full list is in the [inventory](docs/01-lazyvim-native-inventory.md).
