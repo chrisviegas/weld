@@ -344,6 +344,16 @@ function M.show_docs(item)
     docs.item = item
     -- The documentation may start with its own separator.
     if #detail > 0 and #body > 1 and (body[1] == "---" or body[1] == "***") then table.remove(body, 1) end
+    -- Any other is air too; under a paragraph it would make a heading of it.
+    local text, fences, fenced = {}, {}, false
+    for _, line in ipairs(body) do
+      local fence = line:find("^%s*```") ~= nil
+      if fence then fenced = not fenced end
+      if not fenced and (line == "---" or line == "***") then line = "" end
+      if fenced or line ~= "" or text[#text] ~= "" then text[#text + 1] = line end
+      if fence then fences[#fences + 1] = #text end
+    end
+    body = text
     local lines = vim.list_extend({}, detail)
     if #detail > 0 and #body > 0 then lines[#lines + 1] = "" end
     vim.list_extend(lines, body)
@@ -351,6 +361,9 @@ function M.show_docs(item)
     api.nvim_buf_clear_namespace(docs.buf, ns, 0, -1)
     if #detail > 0 then highlight(vim.bo.filetype, 0, #detail) end
     if #body > 0 then highlight("markdown", #lines - #body, #lines) end
+    for _, row in ipairs(fences) do
+      api.nvim_buf_set_extmark(docs.buf, ns, #lines - #body + row - 1, 0, { conceal_lines = "" })
+    end
   end
   open_float(docs, { scrolloff = 0, wrap = true, linebreak = true, foldcolumn = "1" })
   api.nvim_win_set_cursor(docs.win, { 1, 0 })

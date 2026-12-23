@@ -53,7 +53,8 @@ end
 local function dress(win, width, config)
   local frame, tone = round.border(width)
   frame.width = width
-  api.nvim_win_set_config(win, vim.tbl_extend("force", frame, config or {}))
+  -- the outline has no title nor footer; those of a filled panel would stay
+  api.nvim_win_set_config(win, vim.tbl_extend("force", { title = "", footer = "" }, frame, config or {}))
   local groups = {
     ("NormalFloat:%s,Normal:%s,FoldColumn:%s,WinBar:%s,WinBarNC:%s"):format(tone, tone, tone, tone, tone),
     "FloatBorder:WeldOutline,RenderMarkdownCode:,RenderMarkdownCodeInline:",
@@ -196,6 +197,12 @@ local function show_pill()
   table.sort(found, function(a, b)
     return a.severity < b.severity
   end)
+  local told = {}
+  found = vim.tbl_filter(function(diagnostic) -- a server and a linter often say the same
+    local new = not told[diagnostic.message]
+    told[diagnostic.message] = true
+    return new
+  end, found)
   local view, info = fn.winsaveview(), fn.getwininfo(api.nvim_get_current_win())[1]
   local indent = math.max(0, fn.indent(row + 1) - view.leftcol - 2) -- the text starts where the code does
   local lines = {}
