@@ -29,9 +29,6 @@ A Neovim under test **never** writes to the system clipboard (the configuration 
 - Tests in the repository: load `tests/clipboard.lua` (an in-memory clipboard) before any key.
 - Manual tests in tmux: put fake `wl-copy`, `wl-paste`, `xclip` and `xsel` first in `PATH`.
 
-## Model Orchestration (User Preference)
-- Parallel work goes to **Claude Opus 5.6, high effort**, one worktree each. **No Codex.**
-
 ## Essential Commands
 - `mise exec -- cargo test --workspace`
 - `mise exec -- cargo build --release`
