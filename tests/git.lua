@@ -68,9 +68,10 @@ local function repo()
   dir = vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/")) .. "/repo" .. vim.uv.hrtime()
   vim.fn.mkdir(dir, "p")
   sh("init", "-q", "-b", "main")
-  sh("config", "user.name", "T")
-  sh("config", "user.email", "t@example.com")
-  sh("config", "commit.gpgsign", "false")
+  -- One write instead of a process per setting, and no upkeep process after every commit.
+  local f = assert(io.open(dir .. "/.git/config", "a"))
+  f:write("[user]\n\tname = T\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n")
+  f:close()
 end
 local function wait(fn, what)
   assert(vim.wait(5000, fn, 10), "timeout: " .. (what or ""))
@@ -97,10 +98,22 @@ end
 local function index(name)
   return sh("show", ":" .. (name or "f.txt"))
 end
+local function index_stamp()
+  local s = vim.uv.fs_stat(dir .. "/.git/index")
+  return s and { s.ino, s.size, s.mtime.sec, s.mtime.nsec }
+end
 local function act(cmd)
-  local before = index()
+  local before, stamp = index(), index_stamp()
   vim.cmd("silent " .. cmd)
-  wait(function() return index() ~= before end, cmd)
+  wait(function()
+    -- Ask git only after the index file was replaced: a process for every look costs more than the action.
+    local now = index_stamp()
+    if vim.deep_equal(now, stamp) then
+      return false
+    end
+    stamp = now
+    return index() ~= before
+  end, cmd)
   wait(settled, "settle after " .. cmd)
 end
 local function lines(n, edits, no_eol)
@@ -556,6 +569,20 @@ check("the page stages and unstages files, hunks and lines", function()
   change("u")
   eq(" M f.txt\nA  h.txt\n?? g.txt\n", porcelain(), "a selection")
   eq({}, questions, "nothing to confirm")
+end)
+
+check("the page is read once after an action here, and again after a change from outside", function()
+  status({ { "f.txt", lines(20), lines(20), two }, { "g.txt", "g\n", "g\n", "G\n" } })
+  local before = refreshes
+  on("f.txt")
+  change("s")
+  vim.wait(300)
+  eq(1, refreshes - before, "reads after staging")
+  before = refreshes
+  sh("add", "g.txt")
+  wait(function() return refreshes > before end, "refresh after git add outside")
+  wait(function() return text():find("Staged  2", 1, true) end, "g.txt is staged here too")
+  eq("M  f.txt\nM  g.txt\n", porcelain())
 end)
 
 check("the page discards, and asks first", function()
