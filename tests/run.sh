@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs every suite, or the ones named: tests/run.sh [core ui ...]
 # State and data are isolated (plugins and servers are only linked), clipboard tools are replaced so nothing reaches
-# the system clipboard, git stays offline and no parser is downloaded.
+# the system clipboard, git stays offline and no parser is downloaded. Results do not depend on the locale, the temporary
+# folder or the mise shims of the shell it is started from.
 cd "$(dirname "$0")/.." || exit 1
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -14,6 +15,13 @@ for tool in wl-copy wl-paste xclip xsel; do
   printf '#!/bin/sh\n[ -t 0 ] || cat >/dev/null\n' >"$tmp/bin/$tool"
   chmod +x "$tmp/bin/$tool"
 done
+# mise keeps its tools in XDG_DATA_HOME: without the real folder its shims would install them again in the temporary one
+export MISE_DATA_DIR="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}" MISE_AUTO_INSTALL=0
+# The locale of the recorded LazyVim: 'helplang' comes from it and is empty for C, C.UTF-8 or one that is not installed
+export LC_ALL=en_US.UTF-8
+locale -a 2>/dev/null | grep -qi '^en_US\.utf-\?8$' ||
+  echo "run.sh: the locale en_US.UTF-8 is not installed, so parity will fail on 'helplang'" >&2
+unset LANGUAGE TMPDIR TMP TEMP # the last three end up in 'backupskip', which parity compares
 export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" XDG_DATA_HOME="$tmp/data" GIT_ALLOW_PROTOCOL=file
 export WELD_NO_PARSER_INSTALL=1
 
