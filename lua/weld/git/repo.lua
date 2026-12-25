@@ -202,6 +202,7 @@ function Repo:_watch()
           return
         end
         if self.refs > 0 then
+          self.event_at = uv.hrtime()
           self.timer = self.timer or assert(uv.new_timer())
           self.timer:start(200, 0, vim.schedule_wrap(function()
             if self.refs > 0 then
@@ -227,6 +228,7 @@ function Repo:_changed()
 end
 
 --- Call cb in a task after the git dir changed; returns the function that stops it.
+--- self.event_at is when the last change was seen, in uv.hrtime().
 function Repo:on_update(cb)
   table.insert(self.callbacks, cb)
   return function()

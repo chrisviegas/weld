@@ -264,6 +264,7 @@ function Page:reload(at)
     repeat
       self.again = false
       if not self.fresh then
+        self.read_at = vim.uv.hrtime()
         git.refresh()
       end
       self.fresh = false
@@ -1049,7 +1050,13 @@ function Page:attach()
   self.rows, self.data, self.big, self.drill, self.log, self.wanted = {}, {}, {}, nil, nil, nil
   local repo = Repo.get(self.root)
   if repo then
-    local stop = repo:on_update(M.refresh)
+    self.read_at = 0
+    local stop = repo:on_update(function()
+      -- What an action here changed was read right after it: only something newer is worth another look.
+      if repo.event_at > self.read_at then
+        M.refresh()
+      end
+    end)
     self.unwatch = function()
       stop()
       repo:unref()
