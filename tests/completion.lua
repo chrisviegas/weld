@@ -16,6 +16,11 @@ local child = vim.fn.jobstart({
 }, { rpc = true, cwd = dir, env = { XDG_STATE_HOME = dir } })
 
 local function lua(code, ...) return vim.rpcrequest(child, "nvim_exec_lua", code, { ... }) end
+--- Returns once the child handled the keys, not just queued them: it serves the second request only after its input.
+local function press(keys)
+  vim.rpcrequest(child, "nvim_input", keys)
+  lua("return true")
+end
 local function wait(what, code)
   assert(vim.wait(5000, function() return lua("return " .. code) end, 20), "timed out: " .. what)
 end
@@ -23,7 +28,7 @@ local function lines() return table.concat(lua("return vim.api.nvim_buf_get_line
 
 --- Fresh buffer with `text`, then keys; "{menu}", "{closed}", "{wait}" synchronize with what is asynchronous.
 local function typing(ft, text, keys)
-  vim.rpcrequest(child, "nvim_input", "<Esc><Esc>")
+  press("<Esc><Esc>")
   wait("normal mode", "vim.api.nvim_get_mode().mode == 'n'")
   lua([[
     local ft, text = ...
@@ -38,7 +43,7 @@ local function typing(ft, text, keys)
     vim.cmd("normal! G$")
   ]], ft, text)
   for part, sync in (keys .. "{end}"):gmatch("(.-){(%l+)}") do
-    if part ~= "" then vim.rpcrequest(child, "nvim_input", (part:gsub("\\{", "{"))) end
+    if part ~= "" then press((part:gsub("\\{", "{"))) end
     if sync == "menu" then wait("menu for " .. keys, "require('weld.completion').is_open()") end
     if sync == "closed" then wait("closed menu for " .. keys, "not require('weld.completion').is_open()") end
     vim.wait(sync == "wait" and 400 or 60)
@@ -51,6 +56,9 @@ local function eq(got, want, what)
 end
 
 local function run()
+  -- The menu waits for every server of the buffer, two seconds at most, and then opens without the late ones. Only the
+  -- fake server may be asked: how soon lua_ls answers depends on how busy the machine is.
+  lua([[vim.lsp.enable("lua_ls", false)]])
   lua([[
     local function edit(line, from, to, text)
       return { newText = text, range = { start = { line = line, character = from }, ["end"] = { line = line, character = to } } }
@@ -99,7 +107,7 @@ local function run()
   eq(typing("text", "", "icomputed_name<CR>compu{menu}<CR>{wait}"), "computed_name\ncomputed_name", "buffer words")
 
   -- One-line scratch inputs (including those with a winbar title) stay out of completion.
-  vim.rpcrequest(child, "nvim_input", "<Esc><Esc>")
+  press("<Esc><Esc>")
   wait("normal mode", "vim.api.nvim_get_mode().mode == 'n'")
   lua([[
     local buf = vim.api.nvim_create_buf(false, true)
@@ -108,11 +116,11 @@ local function run()
     _G.prompt_win = win
     vim.cmd("startinsert!")
   ]])
-  vim.rpcrequest(child, "nvim_input", "y")
+  press("y")
   vim.wait(400)
   assert(not lua("return require('weld.completion').is_open()"), "no completion in one-line scratch popup with winbar")
   eq(lines(), "y", "prompt text untouched")
-  vim.rpcrequest(child, "nvim_input", "<Esc>")
+  press("<Esc>")
   wait("normal mode", "vim.api.nvim_get_mode().mode == 'n'")
   lua("vim.api.nvim_win_close(_G.prompt_win, true)")
 
@@ -125,7 +133,7 @@ local function run()
   -- Command line: nothing preselected, <Tab> inserts, options and Lua fields keep their prefix.
   typing("text", "", ":set numberw{menu}")
   eq(lua("return vim.fn.getcmdline()"), "set numberw", "command line is left alone")
-  vim.rpcrequest(child, "nvim_input", "<Tab>")
+  press("<Tab>")
   wait("command line completion", "vim.fn.getcmdline() == 'set numberwidth'")
   typing("text", "", ":lua vim.api.nvim_buf_set_l{menu}<Tab>")
   wait("Lua completion", "vim.fn.getcmdline() == 'lua vim.api.nvim_buf_set_lines'")
@@ -141,7 +149,7 @@ local function run()
   lua("vim.o.timeoutlen = 300")
   typing("text", "ab", "")
   lua("vim.bo.modified = false")
-  vim.rpcrequest(child, "nvim_input", "Ajj")
+  press("Ajj")
   wait("jj leaves insert mode", "vim.api.nvim_get_mode().mode == 'n'")
   eq(lines(), "ab", "jj leaves no text")
   assert(not lua("return vim.bo.modified"), "jj restores 'modified'")
