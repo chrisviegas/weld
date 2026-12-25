@@ -1,13 +1,13 @@
 #!/bin/sh
 # Runs every suite, or the ones named: tests/run.sh [core ui ...]
 # State and data are isolated (plugins and servers are only linked), clipboard tools are replaced so nothing reaches
-# the system clipboard, and git stays offline.
+# the system clipboard, git stays offline and no parser is downloaded.
 cd "$(dirname "$0")/.." || exit 1
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 data=${XDG_DATA_HOME:-$HOME/.local/share}/nvim
-mkdir -p "$tmp/bin" "$tmp/state" "$tmp/data/nvim"
-for name in lazy mason site copilot.lua; do
+mkdir -p "$tmp/bin" "$tmp/state" "$tmp/data/nvim/weld"
+for name in lazy mason site copilot.lua weld/treesitter; do
   ln -s "$data/$name" "$tmp/data/nvim/$name"
 done
 for tool in wl-copy wl-paste xclip xsel; do
@@ -15,6 +15,7 @@ for tool in wl-copy wl-paste xclip xsel; do
   chmod +x "$tmp/bin/$tool"
 done
 export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" XDG_DATA_HOME="$tmp/data" GIT_ALLOW_PROTOCOL=file
+export WELD_NO_PARSER_INSTALL=1
 
 [ $# -gt 0 ] || set -- $(basename -s .lua tests/*.lua | grep -vx clipboard)
 failed=0

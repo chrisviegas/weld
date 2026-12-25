@@ -20,7 +20,8 @@ function M.capture(source, first, count, ft)
     lines[i] = { text = source[first + i - 1] or "", marks = {} }
   end
   local lang = vim.treesitter.language.get_lang(ft or "")
-  if count == 0 or not lang or not vim.treesitter.language.add(lang) then
+  local ok, loaded = pcall(vim.treesitter.language.add, lang)
+  if count == 0 or not ok or not loaded then
     return lines
   end
   local text = table.concat(source, "\n")
