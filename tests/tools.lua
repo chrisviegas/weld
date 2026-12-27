@@ -220,7 +220,7 @@ function tests.explorer_moves_and_window_picker()
   vim.cmd("Neotree close")
 end
 
-function tests.explorer_is_a_panel_at_the_right()
+function tests.explorer_fills_the_right_side()
   for i = 1, 80 do
     write(("panel/%02d.txt"):format(i), "")
   end
@@ -233,35 +233,40 @@ function tests.explorer_is_a_panel_at_the_right()
   local row, col = unpack(api.nvim_win_get_position(win))
   local height, width = api.nvim_win_get_height(win), api.nvim_win_get_width(win)
   eq({ 0, vim.o.columns }, { api.nvim_win_get_position(code)[2], col + width }, "code at the left, tree at the right")
-  --- Text of a row of the window, without the free column at its right.
+  api.nvim__inspect_cell(1, 0, 0) -- the first call empties the highlight tables
+  --- Text of a row of the window, and whether the row has one background from side to side, and which.
   local function screen(line)
-    vim.cmd("redraw!") -- WinScrolled needs the main loop
-    local text = ""
-    for i = 1, width - 1 do
-      text = text .. fn.screenstring(row + line, col + i)
+    vim.cmd("redraw!")
+    local text, tones = "", {}
+    for i = 1, width do
+      local cell = api.nvim__inspect_cell(1, row + line - 1, col + i - 1)
+      text = text .. cell[1]
+      tones[cell[2].background or -1] = true
     end
-    return text
+    eq(1, vim.tbl_count(tones), "backgrounds in: " .. text)
+    return text, (next(tones))
   end
-  local function framed(last, what)
-    assert(screen(1):find("^╭[─]+╮$"), what .. ": first row " .. screen(1))
-    assert(screen(last):find("^╰[─]+╯$"), what .. ": last row " .. screen(last))
-    for line = 2, last - 1 do
-      assert(screen(line):find("^│.*│$"), what .. ": a side is missing in " .. screen(line))
+  local function group(name)
+    return api.nvim_get_hl(0, { name = name, link = false }).bg
+  end
+  local panel, chosen = group("WeldPanel"), group("WeldTreeRow")
+  local function filled(what, current)
+    for line = 0, height do -- 0 is above the window, in the row of the island
+      local text, tone = screen(line)
+      eq(line == current and chosen or panel, tone, ("%s: row %d: %s"):format(what, line, text))
     end
   end
   local cover = vim.iter(vim.tbl_map(api.nvim_win_get_config, api.nvim_tabpage_list_wins(0))):find(function(config)
     return config.win == win
   end)
-  eq({ -1, -1, height, 1 }, { cover.row, cover.col, cover.height, cover.width }, "the separator is covered")
-  assert(vim.o.guicursor ~= cursor, "the pill is the cursor")
+  eq({ 0, -1, height, 1 }, { cover.row, cover.col, cover.height, cover.width }, "the separator is covered")
+  assert(vim.o.guicursor ~= cursor, "the row is the cursor")
   for _, keys in ipairs({ "gg", "20j", "<C-e>", "<C-e>", "<C-y>", "G", "<C-y>", "k", "<C-y>", "gg", "G" }) do
     feed(keys)
     api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-    framed(height, keys)
-    local line = fn.winline() + 1 -- below the window bar
-    assert(screen(line):find("^│\u{e0b6}.*\u{e0b4}│$"), keys .. ": the pill is not on the cursor: " .. screen(line))
+    filled(keys, fn.winline())
   end
-  assert(screen(height - 1):find("80.txt", 1, true), "the last file is above the end of the panel")
+  assert(screen(height):find("80.txt", 1, true), "the last file is in the last row")
 
   api.nvim_set_current_win(code)
   eq(cursor, vim.o.guicursor, "the cursor of the code")
@@ -269,11 +274,35 @@ function tests.explorer_is_a_panel_at_the_right()
   wait("the short tree", function()
     return #lines(buf) == 2
   end)
-  framed(4, "a short tree")
-  eq((" "):rep(width - 1), screen(5), "nothing below a short tree")
+  api.nvim_set_current_win(code)
+  chosen = group("WeldTreeRowCalm")
+  filled("a short tree", fn.line(".", win))
+  eq((" "):rep(width), (screen(3)), "nothing below a short tree")
   vim.cmd("Neotree close")
   eq(1, #api.nvim_tabpage_list_wins(0), "no float is left")
   eq(cursor, vim.o.guicursor, "the cursor after closing")
+end
+
+function tests.explorer_draws_arrows_and_guides()
+  for _, name in ipairs({ "a/b/c.txt", "a/b/d.txt", "a/e.txt", "z.txt" }) do
+    write("guides/" .. name, "")
+  end
+  vim.cmd.edit(dir .. "/guides/a/b/c.txt")
+  tree(dir .. "/guides", "c.txt")
+  local rows = vim.tbl_map(function(line)
+    return line:match("^ (.-) *$")
+  end, vim.list_slice(lines(), 2, 7))
+  local function starts(row, text)
+    eq(text, rows[row]:sub(1, #text), rows[row])
+  end
+  starts(1, "\u{f47c} ")
+  starts(2, "  \u{f47c} ")
+  starts(3, "  │ │ ")
+  starts(4, "  │ └ ")
+  starts(5, "  └ ")
+  starts(6, "  ")
+  assert(rows[6]:find("z.txt", 1, true), rows[6])
+  vim.cmd("Neotree close")
 end
 
 function tests.explorer_git_base()

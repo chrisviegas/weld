@@ -12,7 +12,8 @@ local GROUP = api.nvim_create_augroup("WeldExplorer", { clear = true })
 local FT = "weld_explorer"
 local SOURCES = { "filesystem", "buffers", "git_status" }
 local WIDTH, HEIGHT = 40, 15
-local PAD = 3 -- cells between a side of the panel and what is in it: the edge, the end of the pill, one of air
+local PAD = 1 -- cells between a side of the tree and what is in it
+local AIR = 2 -- the same in a popup
 -- Windows showing these filetypes/buftypes are never reused to open a file.
 local KEEP_WINDOWS = { terminal = true, trouble = true, weld_trouble = true, qf = true, quickfix = true, Outline = true, [FT] = true }
 local TIME_FORMAT = "%Y-%m-%d %I:%M %p"
@@ -144,9 +145,9 @@ local function setup_highlights()
     end
     set(name, { fg = color or tones.text })
   end
-  set("Pill", { bg = tones.pill, bold = true })
-  set("Calm", { bg = calm }) -- the pill when another window has the focus
-  set("CalmEdge", { fg = calm, bg = round.filled() and tones.panel or nil })
+  set("Row", { bg = tones.pill, bold = true }) -- the row of the cursor
+  set("RowCalm", { bg = calm }) -- when another window has the focus
+  set("Guide", { fg = round.mix(tones.panel, tones.text, 0.35) })
   set("None", {})
 end
 
@@ -184,7 +185,7 @@ local states_side ---@type fun(): string?, integer?
 --- where it has to cover the tree it is an outline on the tone of the page.
 local function open_popup(title, width, height, opts)
   opts = opts or {}
-  width = math.max(width, api.nvim_strwidth(title)) + 2 * (PAD - 1)
+  width = math.max(width, api.nvim_strwidth(title)) + 2 * AIR
   local side, room = states_side()
   local outlined = side ~= nil and room < math.min(width + 2, 34)
   width = math.min(width, (side and not outlined and room or vim.o.columns) - 2)
@@ -200,7 +201,8 @@ local function open_popup(title, width, height, opts)
   }
   if not outlined then
     local row, col = fn.screenrow() - 1, fn.screencol() - 1
-    config.row = math.max(side and api.nvim_win_get_position(0)[1] or 0, math.min(row - 2, vim.o.lines - vim.o.cmdheight - height - 2))
+    -- Beside a tree that reaches the top it stays below the island.
+    config.row = math.max(side and api.nvim_win_get_position(0)[1] + 2 or 0, math.min(row - 2, vim.o.lines - vim.o.cmdheight - height - 2))
     config.col = side == "right" and room - width - 2 or side == "left" and vim.o.columns - room or col
   end
   local border, normal = round.border(width, outlined)
@@ -209,8 +211,8 @@ local function open_popup(title, width, height, opts)
   vim.bo[buf].filetype = "weld_explorer_popup"
   local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", config, border))
   vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s,FoldColumn:%s,FloatBorder:WeldOutline"):gsub("%%s", normal)
-  vim.wo[win].foldcolumn = tostring(PAD - 1) -- air at the left that stays when a long text scrolls
-  vim.wo[win].winbar = "%#WeldMuted#" .. (" "):rep(PAD - 1) .. fit(title, width - 2 * (PAD - 1)):gsub("%%", "%%%%")
+  vim.wo[win].foldcolumn = tostring(AIR) -- air at the left that stays when a long text scrolls
+  vim.wo[win].winbar = "%#WeldMuted#" .. (" "):rep(AIR) .. fit(title, width - 2 * AIR):gsub("%%", "%%%%")
   local closed = false
   local function close()
     if closed then
@@ -756,13 +758,30 @@ local function add_marks(right, marks)
   vim.list_extend(right, marks)
 end
 
+--- The lines that join a node to its parents, and the arrow of a directory: two cells per level.
+local function indent_component(node, room)
+  if node.level == 0 then
+    return ""
+  elseif node.type == "message" then
+    return (" "):rep(math.min(2 * node.level, math.max(room - 16, 0)))
+  end
+  local own = "  "
+  if node.has_children or node.type == "directory" then
+    own = (node.expanded and "\u{f47c}" or "\u{f460}") .. " "
+  elseif node.level > 1 then
+    own = node.last and "└ " or "│ "
+  end
+  local extra = 2 * node.level - math.max(room - 16, 2) -- the name is worth more than its depth
+  return (extra > 0 and fn.strcharpart(node.guides, extra) or node.guides) .. own
+end
+
 --- Chunks of a row, exactly `room` cells wide.
 local function render_node(S, node, room)
-  local level = math.max(node.level - 1, 0)
-  local indent = (" "):rep(math.min(2 * level, math.max(room - 16, 0))) -- the name is worth more than its depth
+  local indent = indent_component(node, room)
+  local indent_width = width_of(indent)
   if node.type == "message" then
-    local name = fit(node.name, room - #indent)
-    return { { indent }, { name, "WeldFaint" }, { (" "):rep(room - #indent - width_of(name)) } }
+    local name = fit(node.name, room - indent_width)
+    return { { indent }, { name, "WeldFaint" }, { (" "):rep(room - indent_width - width_of(name)) } }
   end
 
   local icon, icon_hl = icon_component(S, node)
@@ -798,7 +817,7 @@ local function render_node(S, node, room)
   end
   name = name:gsub("%c", " ")
 
-  local fixed, right_width = #indent + width_of(icon), 0
+  local fixed, right_width = indent_width + width_of(icon), 0
   for _, chunk in ipairs(right) do
     right_width = right_width + width_of(chunk[1])
   end
@@ -816,21 +835,35 @@ local function render_node(S, node, room)
     name = fit(indent .. icon .. name, room)
     return { { name, hl }, { (" "):rep(room - width_of(name)) } }
   end
-  local chunks = { { indent }, { icon, icon_hl }, { name, hl }, { suffix, "WeldFaint" }, { (" "):rep(free) } }
+  local chunks = { { indent, "WeldTreeGuide" }, { icon, icon_hl }, { name, hl }, { suffix, "WeldFaint" }, { (" "):rep(free) } }
   return vim.list_extend(chunks, right)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Panel: painted behind the rows, its first row in the window bar and its last one below the last node. When there
--- are more nodes than rows, the last row of the window is the end of the panel and the nodes scroll between both.
+-- Look: beside the code a flat sidebar that fills its side of the screen, elsewhere on the tone of the page
 ---------------------------------------------------------------------------------------------------
 
---- Free columns at each side of the panel. A separator beside the tree is one already.
-local function margins(S)
+local function tone_of(S)
   if S.position == "float" then
-    return 0, 0
+    return select(2, round.border(10))
   end
-  return S.position == "right" and 0 or 1, S.position == "left" and 0 or 1
+  return (S.position == "left" or S.position == "right") and "WeldPanel" or "Normal"
+end
+
+local HIDDEN = "CursorLine:WeldTreeNone,Visual:WeldTreeNone,WinSeparator:Normal"
+local TONED = { "Normal", "NormalNC", "NormalFloat", "WinBar", "WinBarNC", "StatusLine", "StatusLineNC", "EndOfBuffer" }
+
+--- Gives the whole window its tone. The separator stays on the tone of the page.
+local function dress(S)
+  local tone, groups = tone_of(S), { HIDDEN }
+  for _, name in ipairs(TONED) do
+    groups[#groups + 1] = name .. ":" .. tone
+  end
+  if S.position == "float" then
+    groups[#groups + 1] = "FloatBorder:WeldOutline"
+  end
+  vim.wo[S.win][0].winhighlight = table.concat(groups, ",")
+  panel.cover(S.win, { left = S.position == "right" })
 end
 
 --- Put the cursor on a node, scrolling like neo-tree: as much context as the tree allows.
@@ -840,7 +873,7 @@ local function focus_line(S, line, padding)
   line = math.max(1, math.min(line, count))
   pcall(api.nvim_win_set_cursor, S.win, { line, 0 })
   api.nvim_win_call(S.win, function()
-    local height = fn.winheight(0) - 1 -- without the end of the panel
+    local height = fn.winheight(0)
     local bottom = fn.line("w0") + height - padding
     if bottom <= line then
       vim.cmd("normal! " .. math.min(line + padding + 1, count) .. "zb")
@@ -851,84 +884,41 @@ local function focus_line(S, line, padding)
     end
     api.nvim_win_set_cursor(S.win, { line, 0 })
   end)
-  panel.settle(S.win)
 end
 
-local panels = {} ---@type table<integer, table> buffer -> state
-
-local function draw_panel(S, width, marks)
-  local left, right = margins(S)
-  local frame = round.frame(math.max(width - left - right, 4))
-  local top = (" "):rep(left)
-  for _, chunk in ipairs(frame.top) do
-    top = top .. "%#" .. chunk[2] .. "#" .. chunk[1]
-  end
-  if vim.wo[S.win].winbar ~= top then
-    vim.wo[S.win][0].winbar = top
-  end
-  table.insert(frame.bottom, 1, { (" "):rep(left) })
-  local filled = round.filled()
-  S.panel = {
-    marks = marks,
-    left = left,
-    bottom = vim.list_extend(vim.deepcopy(frame.bottom), { { (" "):rep(right) } }),
-    side = not filled and frame.side or nil,
-    edge = filled and "WeldPillEdge" or "WeldPillEdgeLoose",
-  }
-  panels[S.buf] = S
-  api.nvim_buf_set_extmark(S.buf, NS, #marks - 1, 0, { id = 1, virt_lines = { frame.bottom } })
-end
-
-local painted ---@type table the panel being drawn, with the rows that are special in this window
+local trees = {} ---@type table<integer, table> buffer -> state
+local painted ---@type {marks:table, first:integer, last:integer, row:string} the window being drawn
 
 -- Painted at redraw time and only on visible rows: a directory may hold tens of thousands.
 api.nvim_set_decoration_provider(NS, {
-  on_win = function(_, win, buf, top)
-    local S = panels[buf]
+  on_win = function(_, win, buf)
+    local S = trees[buf]
     if not S then
       return false
     end
-    painted = S.panel
-    local cursor, height = api.nvim_win_get_cursor(win)[1] - 1, api.nvim_win_get_height(win) - 1
-    painted.first, painted.last = cursor, cursor
-    local focus = api.nvim_get_current_win()
-    painted.calm = focus ~= win and not is_float(focus)
+    local first = api.nvim_win_get_cursor(win)[1] - 1
+    local last, focus = first, api.nvim_get_current_win()
     if focus == win and api.nvim_get_mode().mode:find("^[vV\22]") then
       local other = fn.line("v") - 1
-      painted.first, painted.last = math.min(cursor, other), math.max(cursor, other)
+      first, last = math.min(first, other), math.max(first, other)
     end
-    local last = top + height - 1
-    painted.rim = height > 2 and last < #painted.marks and last ~= cursor and last or nil
+    local calm = focus ~= win and not is_float(focus)
+    painted = { marks = S.marks, first = first, last = last, row = calm and "WeldTreeRowCalm" or "WeldTreeRow" }
     return true
   end,
   on_line = function(_, _, buf, row)
-    local panel = painted
-    local spans = panel.marks[row + 1]
+    local spans = painted.marks[row + 1]
     if not spans then
       return
     end
-    local function mark(col, opts)
-      opts.ephemeral = true
-      api.nvim_buf_set_extmark(buf, NS, row, col, opts)
+    local function mark(from, to, group, priority)
+      api.nvim_buf_set_extmark(buf, NS, row, from, { end_col = to, hl_group = group, priority = priority, ephemeral = true })
     end
-    if row == panel.rim then
-      return mark(0, { virt_text = panel.bottom, virt_text_pos = "overlay" })
-    end
-    local from, to = panel.left, spans.length
-    if panel.side then
-      mark(from, { virt_text = { panel.side }, virt_text_pos = "overlay" })
-      mark(to - 1, { virt_text = { panel.side }, virt_text_pos = "overlay" })
-    else
-      mark(from, { end_col = to, hl_group = "WeldPanel", priority = 1 })
-    end
-    if row >= panel.first and row <= panel.last then
-      local edge = panel.calm and "WeldTreeCalmEdge" or panel.edge
-      mark(from + 1, { virt_text = { { round.LEFT, edge } }, virt_text_pos = "overlay" })
-      mark(to - 2, { virt_text = { { round.RIGHT, edge } }, virt_text_pos = "overlay" })
-      mark(from + 2, { end_col = to - 2, hl_group = panel.calm and "WeldTreeCalm" or "WeldTreePill", priority = 2 })
+    if row >= painted.first and row <= painted.last then
+      mark(0, spans.length, painted.row, 2)
     end
     for i = 1, #spans, 3 do
-      mark(spans[i], { end_col = spans[i + 1], hl_group = spans[i + 2], priority = 3 })
+      mark(spans[i], spans[i + 1], spans[i + 2], 3)
     end
   end,
 })
@@ -950,8 +940,9 @@ local function draw(S)
     node.level = level
     flat[#flat + 1] = node
     if node.expanded then
-      for _, child in ipairs(node.children) do
-        child.parent_node = node
+      local guides = level == 0 and "" or level == 1 and "  " or node.guides .. (node.last and "  " or "│ ")
+      for i, child in ipairs(node.children) do
+        child.parent_node, child.guides, child.last = node, guides, i == #node.children
         walk(child, level + 1)
       end
     end
@@ -960,13 +951,11 @@ local function draw(S)
     walk(root, 0)
   end
 
-  local left, right = margins(S)
-  local outside = left + right + 2 * PAD
-  local before, after = (" "):rep(left + PAD), (" "):rep(PAD)
+  local outside, pad = 2 * PAD, (" "):rep(PAD)
   local function layout()
     local text, marks = {}, {}
     for row, node in ipairs(flat) do
-      local parts, spans, col = { before }, {}, #before
+      local parts, spans, col = { pad }, {}, PAD
       for _, chunk in ipairs(render_node(S, node, math.max(width - outside, 1))) do
         local length = #chunk[1]
         if length > 0 then
@@ -978,7 +967,7 @@ local function draw(S)
           col = col + length
         end
       end
-      parts[#parts + 1] = after
+      parts[#parts + 1] = pad
       text[row], marks[row], spans.length = table.concat(parts), spans, col + PAD
       S.nodes[row], S.lines[node.id] = node, row
     end
@@ -994,7 +983,9 @@ local function draw(S)
     end
   end
   if S.position == "float" then
-    api.nvim_win_set_height(S.win, math.max(3, math.min(#text + 2, math.floor(vim.o.lines * 0.8))))
+    api.nvim_win_set_config(S.win, vim.tbl_extend("force", (round.border(width)), {
+      height = math.max(1, math.min(#text, math.floor(vim.o.lines * 0.8) - 2)),
+    }))
   end
 
   local view = api.nvim_win_call(S.win, fn.winsaveview)
@@ -1002,8 +993,8 @@ local function draw(S)
   api.nvim_buf_set_lines(S.buf, 0, -1, false, text)
   vim.bo[S.buf].modifiable = false
   S.drawn_width = width
-  draw_panel(S, width, marks)
-  panel.cover(S.win, { left = S.position == "right" })
+  S.marks, trees[S.buf] = marks, S
+  dress(S)
 
   if S.saved_view then
     view, previous, S.saved_view = S.saved_view, nil, nil
@@ -1013,13 +1004,12 @@ local function draw(S)
     view.lnum = S.lines[previous.id]
   end
   view.lnum, view.col = math.min(view.lnum, #text), 0
+  view.topline = math.min(view.topline, math.max(#text - fn.winheight(S.win) + 1, 1)) -- no free rows below what fits
   api.nvim_win_call(S.win, function()
     fn.winrestview(view)
   end)
   if focus then
     focus_line(S, focus)
-  else
-    panel.settle(S.win)
   end
   S.focus = nil
 end
@@ -1251,10 +1241,6 @@ end
 -- Windows
 ---------------------------------------------------------------------------------------------------
 
-local WINHL = "CursorLine:WeldTreeNone,Visual:WeldTreeNone"
-for _, name in ipairs({ "NormalNC", "NormalFloat", "WinBar", "WinBarNC", "StatusLine", "StatusLineNC", "EndOfBuffer", "WinSeparator" }) do
-  WINHL = WINHL .. "," .. name .. ":Normal"
-end
 -- The tree brings no line of its own, whatever is around it.
 local BLANKS = "eob: ,stl: ,stlnc: ,vert: ,horiz: ,horizup: ,horizdown: ,vertleft: ,vertright: ,verthoriz: "
 
@@ -1271,10 +1257,8 @@ local function set_window_options(win)
     signcolumn = "no",
     statuscolumn = "",
     foldenable = false,
-    winhighlight = WINHL,
     fillchars = BLANKS,
     statusline = " ",
-    scrolloff = math.max(vim.o.scrolloff, 1), -- the last row is the end of the panel
   }) do
     vim.wo[win][0][name] = value
   end
@@ -1448,14 +1432,14 @@ local function show(S, enter)
     if not is_visible(S) then
       local vertical = S.position == "left" or S.position == "right"
       if S.position == "float" then
-        local width, height = math.floor(vim.o.columns * 0.5), math.floor(vim.o.lines * 0.8)
+        local width, height = math.floor(vim.o.columns * 0.5) - 2, math.floor(vim.o.lines * 0.8) - 2
         S.win = api.nvim_open_win(S.buf, true, {
           relative = "editor",
           width = width,
           height = height,
-          row = math.floor((vim.o.lines - height) / 2) - 1,
-          col = math.floor((vim.o.columns - width) / 2) - 1,
-          border = "none",
+          row = math.floor((vim.o.lines - height) / 2) - 2,
+          col = math.floor((vim.o.columns - width) / 2) - 2,
+          border = "rounded",
           zindex = 40,
         })
       else
@@ -1762,10 +1746,9 @@ local function reset_search(S, open_current)
   end
 end
 
---- Turns the root row, at the top of the panel, into a field.
+--- Turns the root row, at the top of the tree, into a field.
 local function open_field(S)
   return function(_, _, _, opts)
-    local left, right = margins(S)
     local buf = api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"
     vim.bo[buf].filetype = "weld_explorer_popup"
@@ -1773,14 +1756,14 @@ local function open_field(S)
       relative = "win",
       win = S.win,
       row = 0,
-      col = left + PAD,
-      width = math.max(api.nvim_win_get_width(S.win) - left - right - 2 * PAD, 1),
+      col = PAD,
+      width = math.max(api.nvim_win_get_width(S.win) - 2 * PAD, 1),
       height = 1,
       style = "minimal",
       border = "none",
       zindex = 50,
     })
-    vim.wo[win].winhighlight = "NormalFloat:" .. (round.filled() and "WeldPanel" or "Normal")
+    vim.wo[win].winhighlight = "NormalFloat:" .. tone_of(S)
     local function close()
       if api.nvim_win_is_valid(win) then
         api.nvim_win_close(win, true)
@@ -3137,28 +3120,12 @@ local function start()
       panel.hide_cursor(true)
     end
   end)
-  -- The pill gets calmer or comes back.
+  -- The row of the cursor gets calmer or comes back.
   on({ "WinEnter", "WinLeave" }, vim.schedule_wrap(function()
     for _, S in ipairs(visible_states()) do
       api.nvim__redraw({ win = S.win, valid = false })
     end
   end))
-  on("CursorMoved", function(ev)
-    if panels[ev.buf] and panels[ev.buf].win == api.nvim_get_current_win() then
-      panel.settle(panels[ev.buf].win)
-    end
-  end)
-  -- A scroll moves what is on the screen: one row was the end of the panel, another one is now.
-  on("WinScrolled", function()
-    for _, S in ipairs(visible_states()) do
-      if vim.v.event[tostring(S.win)] then
-        panel.settle(S.win)
-        for _, row in ipairs({ S.panel.rim or 0, fn.line("w0", S.win) + fn.winheight(S.win) - 2 }) do
-          api.nvim__redraw({ win = S.win, range = { row, row + 1 }, valid = false })
-        end
-      end
-    end
-  end)
   on("WinEnter", function(ev)
     local win, tab = api.nvim_get_current_win(), api.nvim_get_current_tabpage()
     if is_float(win) or vim.bo[ev.buf].filetype == FT then
@@ -3250,13 +3217,12 @@ local function start()
             S.width = width
           end
         end
-        panel.cover(S.win, { left = S.position == "right" })
+        dress(S)
         if S.drawn_width ~= api.nvim_win_get_width(S.win) then
           render(S)
         end
-        panel.settle(S.win)
         local line, top = api.nvim_win_get_cursor(S.win)[1], fn.line("w0", S.win)
-        if line < top or line > top + fn.winheight(S.win) - 2 then
+        if line < top or line > top + fn.winheight(S.win) - 1 then
           focus_line(S, line)
         end
       end

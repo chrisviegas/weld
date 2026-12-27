@@ -495,7 +495,7 @@ check("LSP progress ends and disappears", function()
   gone("weld_noice")
 end)
 
-check("mini notices stay right-aligned under a short tree and shift left when it grows", function()
+check("mini notices stay left of the tree and go back to the edge without it", function()
   local function mini_box()
     return lua([[
       for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -511,21 +511,11 @@ check("mini notices stay right-aligned under a short tree and shift left when it
     _G.tree_win = vim.api.nvim_get_current_win()
     _G.tree_buf = vim.api.nvim_get_current_buf()
     vim.bo[tree_buf].filetype = "weld_explorer"
-    vim.wo[tree_win].winbar = "TOP"
     vim.api.nvim_buf_set_lines(tree_buf, 0, -1, false, { "root", "a.lua", "b.lua" })
     vim.cmd("wincmd h")
     progress({ kind = "begin", title = "Checking", percentage = 25 })
   ]])
-  wait("aligned with the tree right edge", function()
-    local box = mini_box()
-    return type(box) == "table" and box.right == 99
-  end)
-  lua([[
-    local lines = {}
-    for i = 1, 40 do lines[i] = "file_" .. i .. ".lua" end
-    vim.api.nvim_buf_set_lines(tree_buf, 0, -1, false, lines)
-  ]])
-  wait("shifted left of the tall tree", function()
+  wait("left of the tree", function()
     local box = mini_box()
     return type(box) == "table" and box.right == 59
   end)

@@ -319,8 +319,8 @@ end
 
 local mini_edge ---@type integer? right column used by the visible mini window
 
-local function mini_right(row)
-  local right = round.right(row)
+local function mini_right()
+  local right = round.right()
   return right == vim.o.columns and math.max(1, right - 1) or right
 end
 
@@ -368,7 +368,7 @@ local function mini_draw()
   local height = math.min(#lines, 12)
   local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
   local row = bottom - height
-  local right = mini_right(row)
+  local right = mini_right()
   width = math.min(width, right)
   mini_edge = right
   show("mini", lines, {
@@ -409,7 +409,7 @@ local function mini_tick()
   elseif not changed and views.mini and views.mini.config then
     local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
     local row = bottom - views.mini.config.height
-    if row ~= views.mini.config.row or mini_right(row) ~= mini_edge then
+    if row ~= views.mini.config.row or mini_right() ~= mini_edge then
       changed = true
     end
   end

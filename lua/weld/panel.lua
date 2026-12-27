@@ -79,11 +79,12 @@ function M.cover(win, sides)
       end
     else
       -- Row 0 is the one below the window bar.
+      local top = vim.wo[win].winbar ~= "" and -1 or 0
       local height = api.nvim_win_get_height(win)
       local below = row + height + 1 < vim.o.lines - vim.o.cmdheight and 1 or 0 -- where the lines of a stack meet
-      local config = { relative = "win", win = win, row = -1, col = -1, width = 1, height = height + below }
+      local config = { relative = "win", win = win, row = top, col = -1, width = 1, height = height + below }
       if side == "above" then
-        config.row, config.col, config.width, config.height = -2, 0, api.nvim_win_get_width(win), 1
+        config.row, config.col, config.width, config.height = top - 1, 0, api.nvim_win_get_width(win), 1
       end
       if float then
         api.nvim_win_set_config(float, config)
@@ -271,7 +272,9 @@ function M.attach(win, position)
   vim.wo[win][0].winfixwidth = position ~= "bottom"
   M.arrange(win, position)
   M.refresh(win)
-  M.hide_cursor(panels[api.nvim_get_current_win()] ~= nil)
+  if panels[api.nvim_get_current_win()] then -- otherwise that window decides: the tree has none either
+    M.hide_cursor(true)
+  end
 end
 
 local function each(callback)

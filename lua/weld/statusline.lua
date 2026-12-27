@@ -486,6 +486,25 @@ local function veil(spans, from, to)
   return ret
 end
 
+--- Cells at the left and at the right of the top row above a tree at that side of the screen, the separator with them.
+local function sidebars()
+  local left, right = 0, 0
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_explorer" and vim.wo[win].winfixwidth then
+      local row, col = unpack(api.nvim_win_get_position(win))
+      local width = api.nvim_win_get_width(win)
+      if row == 1 and width < vim.o.columns and api.nvim_win_get_config(win).relative == "" then
+        if col == 0 then
+          left = width + 1
+        elseif col + width == vim.o.columns then
+          right = width + 1
+        end
+      end
+    end
+  end
+  return left, right
+end
+
 function M.render()
   local mode = MODES[api.nvim_get_mode().mode:sub(1, 1)] or "normal"
   local win = window()
@@ -581,19 +600,33 @@ function M.render()
   if away > 0 then
     width, island = away - 4, PAGE .. (" "):rep(away)
   end
+  local head_room, tail_room = sidebars()
   local before = start(width + 4)
+  if away < vim.o.columns then -- a prompt that takes the whole row leaves it blank
+    head_room = math.min(head_room, before)
+    tail_room = math.min(tail_room, vim.o.columns - before - width - 4)
+  end
+  --- The top row, with the trees reaching it.
+  local function whole(row)
+    local head = head_room > 0 and "%#WeldPanel#" .. (" "):rep(head_room - 1) .. PAGE .. " " or ""
+    return head .. row .. (tail_room > 0 and "%= %#WeldPanel#" .. (" "):rep(tail_room - 1) or "")
+  end
+  if away >= vim.o.columns then
+    under(nil)
+    return whole(PAGE)
+  end
   local number = api.nvim_tabpage_get_number(0)
   local last = #api.nvim_list_tabpages()
   -- the git page has its own names in the island: those of the other tabs would crowd it
-  local others, free = tabs(rooms and 0 or number - 1, 1, -1, before)
-  local after = tabs(number + 1, rooms and number or last, 1, room - width - before)
+  local others, free = tabs(rooms and 0 or number - 1, 1, -1, before - head_room)
+  local after = tabs(number + 1, rooms and number or last, 1, room - width - before - tail_room)
   local line = PAGE .. (" "):rep(free) .. others .. island .. PAGE .. after
   local tall = away == 0 and round.tall(width + 4, "WeldPanel")
   if not tall then
     if bubble.win or bubble.next then
       under(nil)
     end
-    return line
+    return whole(line)
   end
   local function chunk(part)
     return "%#" .. part[2] .. "#" .. part[1]
@@ -604,17 +637,17 @@ function M.render()
     return chunk(tall.right)
   end)
   -- as narrow as it can be: what is under a float does not always look the same through it
-  local col, span, bottom = 0, vim.o.columns, tall.bottom
+  local col, span, bottom = head_room, vim.o.columns - head_room - tail_room, tall.bottom
   local cover = folded()
   if others == "" and after == "" and #cover == 0 then
     col, span = before, width + 4
     bar = bar:sub(#PAGE + free + 1)
   else
-    bottom = vim.list_extend(vim.list_extend(veil(cover, 0, before), tall.bottom), veil(cover, before + width + 4, span))
+    bottom = vim.list_extend(vim.list_extend(veil(cover, col, before), tall.bottom), veil(cover, before + width + 4, col + span))
   end
-  local shown = bar .. before .. " " .. vim.o.columns .. tall.bottom[1][2] .. vim.inspect(cover)
+  local shown = bar .. before .. " " .. col .. " " .. span .. tall.bottom[1][2] .. vim.inspect(cover)
   under({ bar = bar, bottom = bottom, col = col, width = span, shown = shown })
-  return PAGE .. (" "):rep(before) .. table.concat(vim.tbl_map(chunk, tall.top))
+  return whole(PAGE .. (" "):rep(before - head_room) .. table.concat(vim.tbl_map(chunk, tall.top)) .. PAGE)
 end
 
 -- Air ---------------------------------------------------------------------------------------------
@@ -645,6 +678,7 @@ function M.air()
       local wo, buf = vim.wo[win], api.nvim_win_get_buf(win)
       local buftype = vim.bo[buf].buftype
       local text = buftype == "" or buftype == "help" or wo.diff or wo.scrollbind
+        or vim.bo[buf].filetype == "weld_explorer" and not wo.winfixwidth -- in the place of a file
       local top = vim.o.showtabline > 0 and api.nvim_win_get_position(win)[1] == 1
       local wants = text and top
       local from, to = wants and "" or M.AIR_BAR, wants and M.AIR_BAR or ""

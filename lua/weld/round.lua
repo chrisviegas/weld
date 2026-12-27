@@ -355,26 +355,14 @@ function M.ends(width)
   }
 end
 
---- The columns left of the tree when it is at the right: a panel over another one reads as a single odd shape.
---- With `row` (0-based screen row), ignores a tree whose painted panel ends above `row` with a row of air.
-function M.right(row)
+--- The columns left of the tree when it is at the right: a panel over it reads as a single odd shape.
+function M.right()
   local right = vim.o.columns
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    local pos = api.nvim_win_get_position(win)
-    local buf = api.nvim_win_get_buf(win)
-    local tree = vim.bo[buf].filetype == "weld_explorer"
-    if tree and pos[2] > 0 and api.nvim_win_get_config(win).relative == "" then
-      local hits = true
-      if row then
-        local height = api.nvim_win_get_height(win)
-        local top = math.max(1, vim.fn.line("w0", win))
-        local chrome = vim.wo[win].winbar ~= "" and 2 or 0 -- top winbar and bottom frame
-        local shown = math.min(height, api.nvim_buf_line_count(buf) - top + 1 + chrome)
-        hits = row <= pos[1] + shown
-      end
-      if hits then
-        right = math.min(right, pos[2] - 1)
-      end
+    local col = api.nvim_win_get_position(win)[2]
+    local tree = vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_explorer"
+    if tree and col > 0 and api.nvim_win_get_config(win).relative == "" then
+      right = math.min(right, col - 1)
     end
   end
   return right
