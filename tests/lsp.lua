@@ -167,6 +167,43 @@ local ok, err = xpcall(function()
   client:stop(true)
   assert(vim.wait(2000, function() return not has("gd") and not has("<leader>cr") end, 10), "keys leave with the client")
 
+  -- rust: the root is the workspace cargo reports, also for a dependency opened from it
+  local workspace = tmp .. "/rust"
+  local real_path, runs = vim.env.PATH, tmp .. "/cargo-runs"
+  executable("cargo/cargo", {
+    'echo run >> "' .. runs .. '"',
+    'case "$*" in *broken*) echo "bad manifest" >&2; exit 101 ;; esac',
+    [[echo '{"workspace_root":"]] .. workspace .. [["}']],
+  })
+  executable("cargo/rustc", { 'echo "' .. tmp .. '/sysroot"' })
+  vim.env.PATH = tmp .. "/cargo:" .. real_path
+  write("rust/Cargo.toml", { "[workspace]" })
+  write("rust/crates/a/Cargo.toml", { "[package]" })
+  write("broken/Cargo.toml", { "[" })
+  local rust = assert(loadfile("lsp/rust_analyzer.lua"))()
+  local function rust_root(path)
+    local buf = vim.fn.bufadd(write(path, { "" }))
+    local found
+    rust.root_dir(buf, function(dir) found = dir end)
+    vim.wait(2000, function() return found end, 10)
+    return found
+  end
+  eq(rust_root("rust/crates/a/src/lib.rs"), workspace, "the workspace, not the crate")
+  eq(rust_root("rust/crates/a/src/main.rs"), workspace, "same crate again")
+  eq(vim.fn.readfile(runs), { "run" }, "cargo runs once for a crate")
+  local rust_id = assert(vim.lsp.start({ name = "rust_analyzer", cmd = server, root_dir = workspace }))
+  assert(vim.wait(2000, function() return #vim.lsp.get_clients({ name = "rust_analyzer" }) > 0 end, 10), "server started")
+  local std = "sysroot/lib/rustlib/src/rust/library/"
+  write(std .. "core/Cargo.toml", { "[package]" })
+  eq(rust_root(std .. "core/src/lib.rs"), workspace, "the standard library joins the open workspace")
+  eq(vim.fn.readfile(runs), { "run" }, "cargo is not asked about a library")
+  vim.lsp.get_client_by_id(rust_id):stop(true)
+  local reported = #notes
+  rust.root_dir(vim.fn.bufadd(write("broken/src/lib.rs", { "" })), function() error("no root for a broken manifest") end)
+  assert(vim.wait(2000, function() return #notes > reported end, 10), "a broken manifest is reported")
+  assert(notes[#notes]:find("bad manifest", 1, true), "with the message of cargo")
+  vim.env.PATH = real_path
+
   -- virtual environments
   local path = vim.env.PATH
   local first = executable("repo/.venv/bin/python", {})
