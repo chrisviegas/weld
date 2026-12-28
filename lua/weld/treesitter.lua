@@ -7,7 +7,7 @@ local ENSURE_INSTALLED = {
   "bash", "c", "diff", "html", "javascript", "jsdoc", "json", "lua", "luadoc", "luap", "markdown", "markdown_inline",
   "printf", "python", "query", "regex", "toml", "tsx", "typescript", "vim", "vimdoc", "xml", "yaml",
   "dockerfile", "git_config", "gitcommit", "git_rebase", "gitignore", "gitattributes", "go", "gomod", "gowork", "gosum",
-  "json5", "ninja", "rst", "sql",
+  "json5", "ninja", "rst", "sql", "css", "scss",
 }
 
 -- Derived from nvim-treesitter (Apache-2.0): plugin/filetypes.lua
@@ -128,6 +128,9 @@ local function attach(buf)
   end
   if M.have(ft, "indents") then
     M.set_default("indentexpr", "v:lua.require'weld.treesitter'.indentexpr()")
+    if ft == "html" then
+      M.set_default("indentkeys", "o,O,!^F,0},0=</") -- the runtime's also move the line one is leaving
+    end
   end
   -- FileType may fire again after a server that provides folds attached
   local lsp = #vim.lsp.get_clients({ bufnr = buf, method = "textDocument/foldingRange" }) > 0
@@ -147,6 +150,24 @@ local function attach(buf)
             require("weld.treesitter.move").move(capture, dir == "Next", edge == "End")
           end, { buffer = buf, silent = true, desc = ("%s %s %s"):format(dir, name, edge) })
         end
+      end
+    end
+  end
+end
+
+-- Use parsers that were just installed in the buffers already open, for the languages inside them too
+function M.reload()
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and M.have(buf) then
+      if ts.highlighter.active[buf] then
+        ts.get_parser(buf):invalidate(true)
+        ts.stop(buf)
+        ts.start(buf)
+      else
+        local win = vim.fn.bufwinid(buf)
+        api[win == -1 and "nvim_buf_call" or "nvim_win_call"](win == -1 and buf or win, function()
+          attach(buf)
+        end)
       end
     end
   end
@@ -305,7 +326,7 @@ function M.setup()
   setup_bigfile()
   setup_commands()
 
-  for _, option in ipairs({ "indentexpr", "foldmethod", "foldexpr" }) do
+  for _, option in ipairs({ "indentexpr", "indentkeys", "foldmethod", "foldexpr" }) do
     globals[option] = vim.o[option]
   end
   -- Ours must run after the runtime's ftplugin and indent scripts

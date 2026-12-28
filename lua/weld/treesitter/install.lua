@@ -254,6 +254,9 @@ function M.install(langs, opts)
       left = left - 1
       if left == 0 then
         require("weld.treesitter").refresh()
+        if done > 0 then
+          require("weld.treesitter").reload()
+        end
         if #langs > 1 then
           log("info", nil, "Installed %d/%d languages", done, total)
         end

@@ -14,6 +14,7 @@ use mlua::prelude::*;
 use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::{read, write};
 use weld_core::complete;
+use weld_core::web;
 use weld_core::{
     DirEntryItem, FileEdits, GitStatusMap, GrepResult, LintRequest, LintResult,
     ReplaceApplyResult, ReplaceOptions, ReplacePreviewResult, TreeFindOptions, VERSION,
@@ -953,6 +954,16 @@ fn weld_nvim(lua: &Lua) -> LuaResult<LuaTable> {
                         .into_iter()
                         .map(str::to_string)
                         .collect::<Vec<_>>())
+                })
+            })?,
+        )?;
+
+        exports.set(
+            "web_position",
+            lua.create_function(|_, (text, offset, lang): (LuaString, usize, String)| {
+                guard_lua(|| {
+                    let found = web::position(&text.to_string_lossy(), offset, &lang);
+                    Ok((found.place.name(), found.inline))
                 })
             })?,
         )?;

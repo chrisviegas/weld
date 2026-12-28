@@ -116,7 +116,7 @@ Based on `lazyvim/config/options.lua`, `~/.config/nvim/lua/config/options.lua` a
 | **Go** | `gopls` | `goimports`, `gofumpt` | `golangci-lint` (`--allow-parallel-runners`) | `inlay_hints` off by default |
 | **Python** | `basedpyright` | `ruff_fix`, `ruff_format` | `ruff` (through LSP/CLI) | `venv-selector`, `inlay_hints` off |
 | **TS / JS / JSX / TSX** | `vtsls`, `eslint` | `prettier` | `eslint` | `inlay_hints` off; `nvim-ts-autotag` |
-| **HTML / CSS / Tailwind** | `html`, `cssls`, `emmet_language_server`, `tailwindcss` | `prettier` | — | `mini.hipatterns` for colors/Tailwind |
+| **HTML / CSS / Tailwind** | `html`, `cssls`, `emmet_language_server`, `tailwindcss` | `prettier` | — | `mini.hipatterns` for colors/Tailwind; typing follows VS Code instead of LazyVim (`lua/weld/web.lua`) |
 | **JSON / YAML / TOML** | `jsonls`, `yamlls`, `taplo` | `prettier` | — | SchemaStore schemas |
 | **Docker** | `dockerls`, `docker_compose_language_service` | — | `hadolint` | — |
 | **Markdown** | `marksman` | `prettier`, `markdownlint-cli2`, `markdown-toc` | `markdownlint-cli2` | `render-markdown` + preview |

@@ -21,6 +21,7 @@ pub mod snippets;
 pub mod store;
 pub mod theme;
 pub mod visuals;
+pub mod web;
 
 pub use complete::{CompletionEntry, CompletionMatch, Frecency};
 pub use explorer::{
