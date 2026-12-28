@@ -163,21 +163,20 @@ local function pixels(part, color, width, height, radius, inset)
   return table.concat(out)
 end
 
---- Cells of a corner or side: a list of rows, each a list of { text, group } chunks one cell wide.
+--- Cells that show an image `cols` x `rows` cells large, sent once for each `key`: a list of rows, each a list of
+--- { text, group } chunks one cell wide. `draw` gets its size in pixels and returns them as RGBA.
 ---@return table[]? nil when the terminal has no graphics
-local function piece(part, cols, rows, radius, inset, color)
+local function image(key, cols, rows, draw)
   if not terminal then
     return
   end
-  inset, color = inset or 0, color or api.nvim_get_hl(0, { name = "WeldPanel" }).bg
-  local key = ("%s:%d:%d:%g:%g:%d"):format(part, cols, rows, radius, inset, color)
   if images[key] then
     return images[key].cells
   end
   count = count % 0xff + 1
   local id = (uv.os_getpid() % 0xffff + 1) * 0x100 + count -- also the color of its cells
   local width, height = cols * terminal.width, rows * terminal.height
-  local data = vim.base64.encode(pixels(part, color, width, height, radius * terminal.height, inset * terminal.height))
+  local data = vim.base64.encode(draw(width, height))
   for from = 1, #data, 4096 do
     local head = from == 1
         and ("a=T,U=1,q=2,f=32,s=%d,v=%d,i=%d,c=%d,r=%d,"):format(width, height, id, cols, rows)
@@ -195,6 +194,25 @@ local function piece(part, cols, rows, radius, inset, color)
   end
   images[key] = { id = id, cells = cells }
   return cells
+end
+
+--- Cells of a corner or side, as `image` returns them.
+local function piece(part, cols, rows, radius, inset, color)
+  if not terminal then
+    return
+  end
+  inset, color = inset or 0, color or api.nvim_get_hl(0, { name = "WeldPanel" }).bg
+  local key = ("%s:%d:%d:%g:%g:%d"):format(part, cols, rows, radius, inset, color)
+  return image(key, cols, rows, function(width, height)
+    return pixels(part, color, width, height, radius * terminal.height, inset * terminal.height)
+  end)
+end
+
+--- A picture in a line of text, as chunks: up to 4 cells wide.
+---@return table[]? nil when the terminal has no graphics
+function M.picture(key, cols, draw)
+  local cells = image(key, cols, 1, draw)
+  return cells and cells[1]
 end
 
 --- Whether panels are filled; otherwise they are outlined and `WeldPanel` should not be painted.

@@ -263,6 +263,42 @@ local ok, err = xpcall(function()
   eq(has_marks(1), true, "bullet mark stays on cursor line")
   api.nvim_win_close(hwin, true)
 
+  -- a picture written inside the text leaves no hole: the Baseline icon is a dot in the color of its state
+  local picture = "(data:image/svg+xml;base64," .. string.rep("PHN2ZyB3", 200) .. ")"
+  local pbuf, pwin = vim.lsp.util.open_floating_preview({
+    "Sets the color", "", "![Baseline icon]" .. picture .. " _Widely available_", "", "![one](https://a.b/c.png) ![two]" .. picture,
+    "```css", "![Baseline icon](data:x)", "```",
+  }, "markdown", { focus_id = "weld_hover_picture" })
+  eq(api.nvim_buf_get_lines(pbuf, 2, 5, false), { "\u{25cf} _Widely available_", "", "![one](https://a.b/c.png) two" }, "no picture")
+  eq(api.nvim_buf_get_lines(pbuf, 6, 7, false), { "![Baseline icon](data:x)" }, "code is left alone")
+  local look_ns = api.nvim_get_namespaces().weld_baseline
+  eq(api.nvim_buf_get_extmarks(pbuf, look_ns, { 2, 0 }, { 2, -1 }, { details = true })[1][4].hl_group, "DiagnosticOk", "dot")
+  assert(api.nvim_win_get_width(pwin) < 60, "as wide as its text, not as the picture")
+  api.nvim_win_close(pwin, true)
+
+  -- lines break between words, which may take more rows than cutting them anywhere: the last one is on screen
+  local words = ("x"):rep(25) .. " "
+  local _, wwin = vim.lsp.util.open_floating_preview({ words:rep(6), "", "last" }, "markdown", {
+    focus_id = "weld_hover_words",
+    max_width = 40,
+  })
+  eq({ api.nvim_win_get_height(wwin), api.nvim_win_text_height(wwin, {}).all }, { 8, 8 }, "rows of a wrapped text")
+  api.nvim_win_close(wwin, true)
+
+  -- in a terminal with graphics it is the picture itself: straight shapes, the tones of the background, in the middle
+  local Baseline = require("weld.lsp.baseline")
+  local svg = '<svg viewBox="0 0 20 10"><style>.a { fill: #C4EED0; } @media (x) { .a { fill: #125225; } }</style>'
+    .. '<path d="M0 0L10 0L10 10L0 10Z" class="a"/><path d="M10 0L20 0L20 10L10 10Z" fill="#1EA446"/></svg>'
+  eq(Baseline._parse(svg, true).shapes[1].color, 0x125225, "dark tone")
+  eq(Baseline._parse(svg, false).shapes[1].color, 0xC4EED0, "light tone")
+  eq(Baseline._parse((svg:gsub("L20 0", "C20 0")), true), nil, "curves are not drawn")
+  local clear, dark, green = "\0\0\0\0", "\x12\x52\x25\xff", "\x1e\xa4\x46\xff"
+  eq(
+    Baseline._pixels(Baseline._parse(svg, true), 4, 4),
+    clear:rep(4) .. (dark:rep(2) .. green:rep(2)):rep(2) .. clear:rep(4),
+    "pixels"
+  )
+
   -- scrolling an LSP float never leaves empty rows below the last line (even with wrapped lines)
   local long_sig = "(method) def search(" .. string.rep('param: str = "default", ', 30) .. ") -> dict"
   local tall_lines = { "```python", long_sig, "```", "---", "Combined search method." }

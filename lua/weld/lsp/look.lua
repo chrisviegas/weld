@@ -2,6 +2,7 @@
 -- what weld and Neovim write between the code (hints, lenses, suggestions, labels, guides).
 local api, fn = vim.api, vim.fn
 local round = require("weld.round")
+local baseline = require("weld.lsp.baseline")
 local M = {}
 
 -- Tones -------------------------------------------------------------------------------------------
@@ -80,6 +81,9 @@ local function open_preview(contents, syntax, opts)
   right = at.col > right and vim.o.columns or right
   opts.max_width = math.max(1, math.min(opts.max_width or 120, right - 4))
 
+  if syntax == "markdown" then
+    contents = baseline.replace(contents)
+  end
   local buf, win = open(contents, syntax, opts)
   local lines, removed = api.nvim_buf_get_lines(buf, 0, -1, false), 0
   vim.bo[buf].modifiable = true
@@ -91,7 +95,9 @@ local function open_preview(contents, syntax, opts)
     end
   end
   vim.bo[buf].modifiable = false
-  if vim.bo[buf].filetype == "markdown" then -- the panel has its own air at the top and the bottom
+  if vim.bo[buf].filetype == "markdown" then
+    baseline.paint(buf)
+    -- the panel has its own air at the top and the bottom
     local last = api.nvim_buf_line_count(buf)
     for _, row in ipairs({ 1, last > 1 and last or nil }) do
       if api.nvim_buf_get_lines(buf, row - 1, row, false)[1]:find("^%s*```") then
@@ -106,7 +112,7 @@ local function open_preview(contents, syntax, opts)
   elseif vim.w[win].weld_look then
     return buf, win -- it was already open and now has the focus
   else
-    local width, extra = math.min(config.width + 2, right - 2), {}
+    local width, extra, room = math.min(config.width + 2, right - 2), {}, nil
     if (opts.relative or "cursor") == "cursor" and at.row > 0 then
       local above = config.anchor:sub(1, 1) == "S"
       extra = {
@@ -115,6 +121,7 @@ local function open_preview(contents, syntax, opts)
         row = above and at.row - 1 or at.row,
         col = math.max(0, math.min(at.col - 3, right - width - 2)), -- the text starts at the cursor
       }
+      room = (above and at.row - 1 or vim.o.lines - vim.o.cmdheight - at.row) - 2
     end
     extra.height = math.max(1, config.height - removed) + (title and 1 or 0)
     dress(win, width, extra)
@@ -123,6 +130,12 @@ local function open_preview(contents, syntax, opts)
     vim.wo[win].spell = false
     vim.wo[win].scrolloff = 0
     vim.wo[win].concealcursor = "nvic"
+    -- the original counts rows cut at any character, and lines break between words
+    local rows = api.nvim_win_text_height(win, {}).all + (title and 1 or 0)
+    rows = math.min(rows, room or 0, opts.max_height or rows)
+    if rows > extra.height then
+      api.nvim_win_set_height(win, rows)
+    end
   end
   if title then
     title = type(title) == "table" and vim.iter(title):map(function(chunk) return chunk[1] end):join("") or title
@@ -208,6 +221,7 @@ function M.setup()
     for _, win in ipairs(api.nvim_list_wins()) do
       if vim.w[win].weld_look then
         dress(win, api.nvim_win_get_width(win))
+        baseline.paint(api.nvim_win_get_buf(win))
       end
     end
   end, "WeldRound")

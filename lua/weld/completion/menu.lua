@@ -337,6 +337,7 @@ function M.show_docs(item)
   if type(doc) == "string" then doc = { kind = "plaintext", value = doc } end
   -- as noice.nvim: Neovim's own conversion puts blank lines between the @param entries
   local body = type(doc) == "table" and vim.split(doc.value or "", "\n") or {}
+  if type(doc) == "table" and doc.kind == "markdown" then body = require("weld.lsp.baseline").replace(body) end
   if type(doc) == "table" and doc.kind == "plaintext" and doc.value ~= "" then body = vim.list_extend(vim.list_extend({ "```" }, body), { "```" }) end
   if #body == 1 and body[1] == "" then body = {} end
   if #detail + #body == 0 then return M.close_docs() end
@@ -361,6 +362,7 @@ function M.show_docs(item)
     api.nvim_buf_clear_namespace(docs.buf, ns, 0, -1)
     if #detail > 0 then highlight(vim.bo.filetype, 0, #detail) end
     if #body > 0 then highlight("markdown", #lines - #body, #lines) end
+    require("weld.lsp.baseline").paint(docs.buf)
     for _, row in ipairs(fences) do
       api.nvim_buf_set_extmark(docs.buf, ns, #lines - #body + row - 1, 0, { conceal_lines = "" })
     end
