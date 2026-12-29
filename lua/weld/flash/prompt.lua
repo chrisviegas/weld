@@ -1,6 +1,5 @@
 -- Derived from flash.nvim (Apache-2.0, Folke Lemaitre)
 local Config = require("weld.flash.config")
-local round = require("weld.round")
 
 local M = {}
 
@@ -10,13 +9,12 @@ function M.visible()
   return M.win and vim.api.nvim_win_is_valid(M.win) and M.buf and vim.api.nvim_buf_is_valid(M.buf)
 end
 
---- Open the pill, or resize it, for a text `width` cells wide.
-function M.show(width)
-  local config = vim.tbl_extend("force", Config.prompt.win_config, { width = width })
+--- Open the prompt over the bar at the bottom.
+function M.show()
+  local config = vim.tbl_extend("force", Config.prompt.win_config, { width = vim.go.columns, col = 0 })
   if config.row < 0 then
     config.row = vim.go.lines + config.row
   end
-  config.col = math.max(0, math.floor((round.right() - width) / 2))
   if M.visible() then
     return vim.api.nvim_win_set_config(M.win, config)
   end
@@ -27,7 +25,7 @@ function M.show(width)
   vim.bo[M.buf].filetype = "flash_prompt"
   config.style, config.focusable, config.noautocmd = "minimal", false, true
   M.win = vim.api.nvim_open_win(M.buf, false, config)
-  vim.wo[M.win].winhighlight = "NormalFloat:Normal"
+  vim.wo[M.win].winhighlight = "NormalFloat:WeldPanel"
 end
 
 function M.hide()
@@ -58,16 +56,8 @@ function M.set(pattern, show)
     return
   end
 
-  table.insert(text, 1, { round.LEFT, "WeldPanelEdge" })
-  table.insert(text, 2, { " ", "WeldPanel" })
-  text[#text] = { pattern .. " ", "WeldPanel" }
-  text[#text + 1] = { round.RIGHT, "WeldPanelEdge" }
-  local width = 0
-  for _, item in ipairs(text) do
-    width = width + vim.fn.strdisplaywidth(item[1])
-    item[2] = item[2]:find("Edge$") and item[2] or { "WeldPanel", item[2] }
-  end
-  M.show(width)
+  table.insert(text, 1, { "   " })
+  M.show()
   vim.api.nvim_buf_set_extmark(M.buf, ns, 0, 0, { id = 1, virt_text = text, virt_text_pos = "overlay" })
 end
 

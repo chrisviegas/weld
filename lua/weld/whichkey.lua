@@ -725,7 +725,7 @@ local function show()
   cols[#cols + 1] = { key = "desc", width = 1 }
 
   -- One column at the bottom left, 60 cells wide at most with its border.
-  local columns, screen = round.right(), vim.o.lines - vim.o.cmdheight
+  local columns, screen = round.right(), round.bottom()
   columns = columns < 50 and vim.o.columns or columns
   local rows = layout(items, cols, math.min(columns, 60) - 6)
   local text_width = rows[1] and dw(table.concat(rows[1])) or 0

@@ -1,5 +1,5 @@
 -- Where the windows of a picker go. The rest of the picker only knows their names. Three forms:
---   page   covers the screen; the prompt is a field, results and preview are loose on the editor's own background
+--   page   covers the screen above the bar; the prompt is a field, results and preview are loose on the editor's own background
 --   split  a page inside a split window (`position`)
 --   panel  a rounded panel (`panel`), for menus and for pickers that show their items in the code behind it
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): layout.lua
@@ -154,7 +154,7 @@ end
 -- Rows and columns of the root and, relative to it, of the windows.
 function M:measure()
   local spec, at = self.opts.layout, {}
-  local columns, lines = vim.o.columns, vim.o.lines - vim.o.cmdheight
+  local columns, lines = vim.o.columns, R.bottom()
   local preview = self:needs_layout("preview")
   self.panel = spec.panel and not self.split and not self.opts.fullscreen
 
@@ -164,7 +164,7 @@ function M:measure()
     local around = 4 + (below > 0 and below + 1 or 0) -- the rims, the prompt and a blank row
     local height = fit(size(spec.height, lines), 1, math.max(lines - around, 1))
     at.root = {
-      row = spec.bottom and lines - height - around or math.min(2, lines - height - around),
+      row = spec.bottom and lines - height - around or spec.top or math.floor((lines - height - around) / 2),
       col = math.floor((columns - width) / 2),
       width = width,
       height = height + around,

@@ -189,7 +189,7 @@ local function open_popup(title, width, height, opts)
   local side, room = states_side()
   local outlined = side ~= nil and room < math.min(width + 2, 34)
   width = math.min(width, (side and not outlined and room or vim.o.columns) - 2)
-  height = math.min(height + 1, vim.o.lines - vim.o.cmdheight - 3) -- one row for the title
+  height = math.min(height + 1, round.bottom() - 2) -- one row for the title
   local config = {
     relative = outlined and "cursor" or "editor",
     row = 1,
@@ -201,8 +201,7 @@ local function open_popup(title, width, height, opts)
   }
   if not outlined then
     local row, col = fn.screenrow() - 1, fn.screencol() - 1
-    -- Beside a tree that reaches the top it stays below the island.
-    config.row = math.max(side and api.nvim_win_get_position(0)[1] + 2 or 0, math.min(row - 2, vim.o.lines - vim.o.cmdheight - height - 2))
+    config.row = math.max(0, math.min(row - 2, round.bottom() - height - 2))
     config.col = side == "right" and room - width - 2 or side == "left" and vim.o.columns - room or col
   end
   local border, normal = round.border(width, outlined)
@@ -851,7 +850,7 @@ local function tone_of(S)
 end
 
 local HIDDEN = "CursorLine:WeldTreeNone,Visual:WeldTreeNone,WinSeparator:Normal"
-local TONED = { "Normal", "NormalNC", "NormalFloat", "WinBar", "WinBarNC", "StatusLine", "StatusLineNC", "EndOfBuffer" }
+local TONED = { "Normal", "NormalNC", "NormalFloat", "WinBar", "WinBarNC", "EndOfBuffer" }
 
 --- Gives the whole window its tone. The separator stays on the tone of the page.
 local function dress(S)
@@ -1258,7 +1257,6 @@ local function set_window_options(win)
     statuscolumn = "",
     foldenable = false,
     fillchars = BLANKS,
-    statusline = " ",
   }) do
     vim.wo[win][0][name] = value
   end

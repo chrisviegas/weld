@@ -3,7 +3,7 @@
 -- detaches again, so Neovim's own command line is always one error away, never lost.
 local M = {}
 
-local round, island = require("weld.round"), require("weld.statusline")
+local round, prompts = require("weld.round"), require("weld.prompts")
 local api, fn, levels = vim.api, vim.fn, vim.log.levels
 local NS = api.nvim_create_namespace("weld_noice")
 
@@ -122,7 +122,7 @@ local function hide(name)
     return
   end
   views[name] = nil
-  island.leave(name)
+  prompts.leave(name)
   local function close()
     local ok = pcall(function()
       if view.win and api.nvim_win_is_valid(view.win) then
@@ -155,10 +155,12 @@ local function show(name, lines, config, opts)
   if view.win then
     if not vim.deep_equal(config, view.config) and config.relative then
       api.nvim_win_set_config(view.win, config)
+      round.behind(view.win)
     end
   else
     local win_config = vim.tbl_extend("force", { noautocmd = not opts.enter or nil }, config)
     view.win = api.nvim_open_win(view.buf, opts.enter or false, win_config)
+    round.behind(view.win)
     local wo = vim.tbl_extend("force", { wrap = false, foldenable = false, scrolloff = 0, sidescrolloff = 0 }, opts.wo)
     for option, value in pairs(wo) do
       api.nvim_set_option_value(option, value, { scope = "local", win = view.win })
@@ -193,7 +195,7 @@ local function show_cursor()
 end
 
 local function redraw()
-  api.nvim__redraw({ flush = true, tabline = true })
+  api.nvim__redraw({ flush = true, statusline = true })
   show_cursor()
 end
 
@@ -249,8 +251,8 @@ local function show_popup(lines)
   for _, line in ipairs(lines) do
     height = height + math.max(1, math.ceil(width_of({ line }) / width))
   end
-  height = math.min(height, 22, vim.o.lines - 3)
-  local config, tone = island.panel(width + 6, height, math.floor((vim.o.lines - height - 2) / 2))
+  height = math.min(height, 22, round.bottom() - 2)
+  local config, tone = prompts.panel(width + 6, height, math.floor((round.bottom() - height - 2) / 2))
   local view = show("popup", lines, config, {
     enter = true,
     wo = {
@@ -366,8 +368,7 @@ local function mini_draw()
     vim.list_extend(lines, bubbles)
   end
   local height = math.min(#lines, 12)
-  local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
-  local row = bottom - height
+  local row = round.bottom() - height
   local right = mini_right()
   width = math.min(width, right)
   mini_edge = right
@@ -407,8 +408,7 @@ local function mini_tick()
   if #mini == 0 then
     mini_timer:stop()
   elseif not changed and views.mini and views.mini.config then
-    local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus == 0 and 0 or 1)
-    local row = bottom - views.mini.config.height
+    local row = round.bottom() - views.mini.config.height
     if row ~= views.mini.config.row or mini_right() ~= mini_edge then
       changed = true
     end
@@ -490,7 +490,7 @@ local function cmdline_draw()
     return hide("cmdline")
   end
   local format, hidden
-  local lines, name = { { { island.FIELD, "WeldAccent" } } }, ""
+  local lines, name = { { { prompts.FIELD, "WeldAccent" } } }, ""
   if cmdline.prompt ~= "" then
     hidden = 0
     local prompt = cmdline.prompt
@@ -499,7 +499,7 @@ local function cmdline_draw()
     end
     to_lines({ { 0, prompt, api.nvim_get_hl_id_by_name("WeldMuted") } }, lines)
     for i = 2, #lines do
-      table.insert(lines[i], 1, { (" "):rep(fn.strdisplaywidth(island.FIELD)) })
+      table.insert(lines[i], 1, { (" "):rep(fn.strdisplaywidth(prompts.FIELD)) })
     end
   else
     format, hidden = format_of(cmdline)
@@ -511,41 +511,41 @@ local function cmdline_draw()
 
   local rename = format and format.rename
   local hint = name == "Command" -- says nothing once there is text
-  local width = math.max(rename and 32 or 60, width_of(lines) + island.AIR + (hint and 0 or #name + 2))
+  local width = math.max(rename and 32 or 60, width_of(lines) + prompts.AIR + (hint and 0 or #name + 2))
   local config, tone
   if #lines > 1 then
-    config, tone = island.cover("cmdline", width, math.min(#lines, vim.o.lines - 4))
+    config, tone = prompts.ask("cmdline", width, math.min(#lines, vim.o.lines - 4))
   elseif rename then
-    island.leave("cmdline")
-    config, tone = island.field(nil, width)
-    local above = fn.screenpos(0, fn.line("."), fn.col(".")).row > 4 -- never over the name, which changes meanwhile, or the island
-    config.relative, config.row, config.col = "cursor", above and -3 or 1, -1 - fn.strdisplaywidth(island.FIELD)
+    prompts.leave("cmdline")
+    config, tone = prompts.field(nil, width)
+    local above = fn.screenpos(0, fn.line("."), fn.col(".")).row > 3 -- never over the name, which changes meanwhile
+    config.relative, config.row, config.col = "cursor", above and -3 or 1, -1 - fn.strdisplaywidth(prompts.FIELD)
   elseif format and format.search then
-    island.leave("cmdline")
-    config, tone = island.field(nil, width)
-    config.row = vim.o.lines - 3
+    prompts.leave("cmdline")
+    config, tone = { relative = "editor", style = "minimal", border = "none", col = 0, height = 1 }, "WeldPanel"
+    config.row, config.width = vim.o.lines - 1, vim.o.columns
   else
-    config, tone = island.field("cmdline", width)
+    config, tone = prompts.field("cmdline", width)
   end
   config.focusable, config.zindex = false, 200
   config._cmdline_offset = fn.strdisplaywidth(line_text(lines[#lines]):sub(1, start)) - hidden
-  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all", sidescrolloff = island.SCROLL } })
+  local view = show("cmdline", lines, config, { wo = { eventignorewin = "all", sidescrolloff = prompts.SCROLL } })
   api.nvim_set_option_value(
     "winhighlight",
     ("Normal:%s,FloatBorder:WeldOutline,IncSearch:,CurSearch:,Search:"):format(tone),
     { scope = "local", win = view.win }
   )
   if #lines == 1 then
-    island.hold(view.buf, NS, config.width)
+    prompts.hold(view.buf, NS, config.width)
   end
   if hint and text == "" then
     api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, start, {
       virt_text = { { name, "WeldMuted" } },
       virt_text_pos = "overlay",
     })
-  elseif not hint and name ~= "" and width_of(lines) + #name + island.AIR < config.width then
+  elseif not hint and name ~= "" and width_of(lines) + #name + prompts.AIR < config.width then
     api.nvim_buf_set_extmark(view.buf, NS, #lines - 1, 0, {
-      virt_text = { { name .. (" "):rep(island.AIR), "WeldMuted" } },
+      virt_text = { { name .. (" "):rep(prompts.AIR), "WeldMuted" } },
       virt_text_pos = "right_align",
     })
   end
@@ -561,7 +561,7 @@ local function cmdline_draw()
   end
   local screen = fn.screenpos(view.win, #lines, start + 1)
   if screen.row > 0 then
-    position = { screen.row, screen.col - 2 - hidden, 2 }
+    position = { screen.row, screen.col - 2 - hidden, format and format.search and 0 or 2 }
     vim.g.ui_cmdline_pos = position
   end
   cursor = { win = view.win, row = #lines, col = start + math.max(0, cmdline.pos - hidden) }
@@ -622,7 +622,7 @@ local function confirm_draw(prompt)
   for _, line in ipairs(lines) do
     height = height + math.max(1, math.ceil((width_of({ line }) - 4) / math.max(width - 4, 1)))
   end
-  local config, tone = island.cover("confirm", width, math.min(height, vim.o.lines - 4))
+  local config, tone = prompts.ask("confirm", width, math.min(height, vim.o.lines - 4))
   config.focusable, config.zindex = false, 210
   local view = show("confirm", lines, config, {
     wo = {
@@ -642,7 +642,7 @@ end
 
 --- Screen {row, col} of the command line's text for a completion menu, with the meaning of blink's
 --- `vim.g.ui_cmdline_pos`: 1-based row, and the 0-based column left of the first character. Third, the rows to
---- leave free around that one: the edge of the field and one of air.
+--- leave free around that one: the edge of the field and one of air, or none where the search takes the place of the bar.
 ---@return integer[]?
 function M.cmdline_pos()
   return position
@@ -1022,7 +1022,7 @@ end
 
 -- Public API --------------------------------------------------------------------------------------
 
---- Partial command (showcmd) and mode message ("recording @q") for the island.
+--- Partial command (showcmd) and mode message ("recording @q") for the bar at the bottom.
 M.status = {
   command = function()
     return status.command

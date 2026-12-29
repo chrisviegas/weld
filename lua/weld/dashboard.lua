@@ -52,7 +52,7 @@ local ITEMS = {
 local startup_ms = 0
 
 local function size(win)
-  return { api.nvim_win_get_width(win), api.nvim_win_get_height(win) }
+  return { api.nvim_win_get_width(win), api.nvim_win_get_height(win) + (vim.o.laststatus > 0 and 1 or 0) }
 end
 
 -- Each row is a list of { text, highlight } chunks, at most WIDTH columns wide. `gap`: free rows between the actions.
@@ -290,14 +290,16 @@ function M.setup()
         return
       end
       -- Full screen while the dashboard is up, back to normal as soon as another window or buffer is used.
-      local saved = vim.o.showtabline
-      vim.o.showtabline = 0
+      local saved = { showtabline = vim.o.showtabline, laststatus = vim.o.laststatus }
+      vim.o.showtabline, vim.o.laststatus = 0, 0
       local restore = vim.schedule_wrap(function()
         local view = vim.fn.winsaveview()
-        if saved and vim.o.showtabline == 0 then
-          vim.o.showtabline = saved
+        for name, value in pairs(saved) do
+          if vim.o[name] == 0 then
+            vim.o[name] = value
+          end
         end
-        saved = nil
+        saved = {}
         vim.fn.winrestview(view)
       end)
       local win = api.nvim_get_current_win()

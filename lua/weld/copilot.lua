@@ -33,7 +33,7 @@ local statuses = {} ---@type table<integer, "ok" | "pending" | "error">
 
 local function redraw_status()
   vim.schedule(function()
-    pcall(vim.api.nvim__redraw, { tabline = true })
+    pcall(vim.api.nvim__redraw, { statusline = true })
   end)
 end
 

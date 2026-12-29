@@ -136,7 +136,6 @@ function Page:hints()
   if not valid(win) then
     return
   end
-  require("weld.statusline").air()
   local row = self:current()
   local kind = row and row.kind
   local item = row and row.item
@@ -173,7 +172,8 @@ function Page:hints()
     api.nvim_buf_set_extmark(buf, ns_foot, 1, span[1], { end_col = span[2], hl_group = span[3] })
   end
   local config = {
-    relative = "win", win = win, anchor = "SW", row = api.nvim_win_get_height(win), col = 0,
+    relative = "win", win = win, anchor = "SW", col = 0,
+    row = api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0), -- row 0 is the one below the window bar
     width = api.nvim_win_get_width(win), height = 2, focusable = false, zindex = 20,
   }
   if valid(self.foot) then
@@ -275,7 +275,7 @@ function Page:reload(at)
         if page == self and self.room == name then
           self:draw()
           self:preview(true)
-          vim.cmd.redrawtabline()
+          vim.cmd.redrawstatus()
         end
       end
       local data = room.load(self, partial)
@@ -287,7 +287,7 @@ function Page:reload(at)
         self:draw(at)
         self:preview(true)
       end
-      vim.cmd.redrawtabline()
+      vim.cmd.redrawstatus()
     until not self.again
   end, debug.traceback)
   self.loading = false
@@ -355,7 +355,7 @@ function Page:enter(name)
   end
   self.drill = nil
   self.room = name
-  vim.cmd.redrawtabline()
+  vim.cmd.redrawstatus()
   if self.data[name] ~= nil then
     self:draw()
     self:preview(true)
@@ -1118,8 +1118,8 @@ local function build(o)
   self.tab, self.pane.win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
   for name, value in pairs({
     number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", statuscolumn = "", colorcolumn = "", wrap = false,
-    list = true, spell = false, cursorline = false, foldenable = false, statusline = " ", fillchars = "eob: ,stl: ,stlnc: ,vert: ",
-    winhighlight = "WinBar:Normal,WinBarNC:Normal,StatusLine:Normal,StatusLineNC:Normal,"
+    list = true, spell = false, cursorline = false, foldenable = false, fillchars = "eob: ,horiz: ,vert: ",
+    winhighlight = "WinBar:Normal,WinBarNC:Normal,"
       .. "SnacksDiffAdd:WeldGitDiffAdd,SnacksDiffDelete:WeldGitDiffDelete",
     winbar = " ", listchars = "extends:\u{203a},precedes:\u{2039},tab:  ",
   }) do
@@ -1305,8 +1305,8 @@ function M.go_to(path)
   return false
 end
 
---- For the island: the rooms and the branch, when the page is on screen.
-function M.island()
+--- For the bar at the bottom: the rooms and the branch, when the page is on screen.
+function M.bar()
   local s = git.state
   if not visible() or not s then
     return

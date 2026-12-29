@@ -2,7 +2,7 @@
 local M = {}
 
 local api, levels = vim.api, vim.log.levels
-local round, island = require("weld.round"), require("weld.statusline")
+local round, prompts = require("weld.round"), require("weld.prompts")
 local NS, LOOK = api.nvim_create_namespace("weld_ui"), api.nvim_create_namespace("weld_ui_look")
 local leaving = false
 
@@ -13,7 +13,7 @@ end
 -- Notifier ----------------------------------------------------------------------------------------
 
 local TIMEOUT, REFRESH = 3000, 50
-local WIDTH, HEIGHT = 96, 0.6 -- at most, of the text and of the screen
+local MIN, WIDTH, HEIGHT = 40, 0.4, 0.6 -- cells at least, and shares of the screen at most
 
 local LEVELS = {
   [levels.TRACE] = { name = "Trace", icon = "\u{eda6}" },
@@ -39,6 +39,7 @@ local PLAIN = { Notify = true, Messages = true, Warning = true, Error = true } -
 ---@field text? integer width of the longest line
 ---@field sign? string
 ---@field source? string
+---@field top? integer the row it keeps while it is shown
 
 local queue = {} ---@type table<string|number, weld.Notif>
 local history = {} ---@type table<string|number, weld.Notif>
@@ -46,7 +47,6 @@ local next_id = 0
 local refresh_timer = assert(vim.uv.new_timer())
 local refreshing = false
 local stale, drawn = false, nil ---@type boolean, string? something changed; where the notices are now
-local panel = {} ---@type {win?: integer, buf?: integer} behind more than one line
 
 local function now()
   return vim.uv.hrtime() / 1e6
@@ -77,7 +77,7 @@ local function in_search()
   return kind == "/" or kind == "?"
 end
 
----@param notif weld.Notif|{win?: integer, buf?: integer}
+---@param notif weld.Notif
 local function close_notif(notif)
   local win, buf = notif.win, notif.buf
   notif.win, notif.buf = nil, nil
@@ -99,10 +99,6 @@ function M.hide(id)
       queue[key], stale = nil, true
       close_notif(notif)
     end
-  end
-  if not next(queue) then
-    close_notif(panel)
-    island.leave("notice")
   end
 end
 
@@ -171,11 +167,10 @@ local function open(notif, config, options)
 end
 
 --- The window of a notice. `head`: its source gets a row of its own above the text.
-local function show(notif, config, tone, head, edge)
+local function show(notif, config, tone, head)
   local group = "WeldNotice" .. LEVELS[notif.level].name
-  local air = edge and " " or ""
-  local sign = ("%%#%sSign#%s%s"):format(group, air, (notif.sign:gsub("%%", "%%%%")))
-  local blank = air .. (" "):rep(columns(notif.sign))
+  local sign = ("%%#%sSign# %s"):format(group, (notif.sign:gsub("%%", "%%%%")))
+  local blank = " " .. (" "):rep(columns(notif.sign))
   open(notif, config, {
     wrap = true,
     linebreak = true,
@@ -184,14 +179,14 @@ local function show(notif, config, tone, head, edge)
     statuscolumn = head and blank
       or ("%%{%%v:lnum==1&&v:virtnum==0?'%s':'%s'%%}"):format((sign:gsub("'", "''")), blank),
     winbar = head and sign .. "%#Bold#" .. notif.source:gsub("%%", "%%%%") .. "%#WeldMuted#%=" .. head or "",
-    winhighlight = ("Normal:%s,NormalNC:%s,LineNr:%s,CursorLineNr:%s,WinBar:%s,WinBarNC:%s,FloatBorder:%s,IncSearch:,CurSearch:,Search:"):format(
+    winhighlight = ("Normal:%s,NormalNC:%s,LineNr:%s,CursorLineNr:%s,WinBar:%s,WinBarNC:%s,FloatBorder:%sSign,IncSearch:,CurSearch:,Search:"):format(
       tone,
       tone,
       tone,
       tone,
       tone,
       tone,
-      edge or "Normal"
+      group
     ),
   })
   api.nvim_buf_clear_namespace(notif.buf, LOOK, 0, -1)
@@ -199,78 +194,66 @@ local function show(notif, config, tone, head, edge)
     api.nvim_buf_set_extmark(notif.buf, LOOK, 0, 0, {
       end_col = #notif.lines[1],
       hl_group = "Bold",
-      virt_text = notif.source ~= "" and { { notif.source .. air, "WeldMuted" } } or nil,
+      virt_text = notif.source ~= "" and { { notif.source .. " ", "WeldMuted" } } or nil,
       virt_text_pos = "right_align",
     })
   end
-  notif.shown = notif.shown or now()
 end
 
---- One short notice: the island says it.
-local function show_pill(notif)
-  local group = "WeldNotice" .. LEVELS[notif.level].name
-  local config = vim.tbl_extend("force", island.pill("notice", row_width(notif), group), { zindex = 100 })
-  show(notif, config, group, nil, group .. "Edge")
-  close_notif(panel)
-  redraw({ notif.win })
-end
-
---- More than that: a panel in its place, the newest first, as many as fit.
-local function show_panel(notifs, right)
-  local top = island.row("notice")
-  local room = math.min(WIDTH, math.max(right - 8, 20))
-  local width = 36
-  for _, notif in ipairs(notifs) do
-    local alone = #notif.lines == 1 and row_width(notif) <= room
-    width = math.max(width, alone and row_width(notif) or columns(notif.sign) + notif.text)
-  end
-  width = math.min(width, room)
-
-  local limit = math.max(3, math.min(math.floor(vim.o.lines * HEIGHT), vim.o.lines - top - 2))
-  local at, used, before = {}, 0, nil
-  local _, tone = round.border(width)
-  for _, notif in ipairs(notifs) do
-    local alone = #notif.lines == 1 and row_width(notif) <= width
-    local head = not alone and notif.source ~= "" and "" or nil
-    local place =
-      { relative = "editor", style = "minimal", border = "none", row = 0, col = 0, width = width, height = 2 }
-    place.zindex = 100
-    show(notif, place, tone, head)
-    local text = alone and 1 or api.nvim_win_text_height(notif.win, {}).all
-    local height = text + (head and 1 or 0)
-    local gap = used > 0 and (height > 1 or before > 1) and 1 or 0
-    local free = limit - used - gap
-    if height > free and free >= 3 then
-      show(notif, place, tone, ("%d more lines"):format(text - free + 1))
-      height = free
+--- The notices as cards at the top right, one below the other, as many as fit. Each keeps its row while it is shown,
+--- unless a worse one takes it.
+local function stack(notifs, right)
+  local top = #api.nvim_list_tabpages() > 1 and vim.o.showtabline > 0 and 1 or vim.o.showtabline == 2 and 1 or 0
+  local last = round.bottom()
+  local most = math.max(MIN, math.floor(vim.o.columns * WIDTH))
+  local taken, wins = {}, {}
+  --- First row from `from` on with `height` free ones.
+  local function find(height, from)
+    for row = from, last - height do
+      local free = true
+      for i = row, row + height - 1 do
+        free = free and not taken[i]
+      end
+      if free then
+        return row
+      end
     end
-    if height > free then -- comes back when there is room
+  end
+  for _, notif in ipairs(notifs) do
+    local alone = #notif.lines == 1 and row_width(notif) + 2 <= most
+    local width = alone and row_width(notif) or columns(notif.sign) + notif.text
+    width = math.min(math.max(width + 2, MIN), most, right - 2)
+    local head = not alone and notif.source ~= "" and "" or nil
+    local config, tone = round.border(width, false, "WeldNotice" .. LEVELS[notif.level].name)
+    config = vim.tbl_extend("error", config, {
+      relative = "editor", style = "minimal", row = 0, col = right - width - 2, width = width, height = 2, zindex = 100,
+    })
+    show(notif, config, tone, head)
+    local text = alone and 1 or api.nvim_win_text_height(notif.win, {}).all
+    local limit = math.max(3, math.floor(vim.o.lines * HEIGHT))
+    config.height = math.min(text + (head and 1 or 0), limit)
+    if config.height < text + (head and 1 or 0) then
+      show(notif, config, tone, ("%d more lines "):format(text - limit + 1))
+    end
+    notif.top = find(config.height + 2, notif.top or top)
+    if notif.top then
+      for i = notif.top, notif.top + config.height + 1 do
+        taken[i] = true
+      end
+      config.row = notif.top
+      api.nvim_win_set_config(notif.win, config)
+      round.behind(notif.win)
+      notif.shown = notif.shown or now()
+      wins[#wins + 1] = notif.win
+    else -- comes back when there is room
       notif.shown = nil
       close_notif(notif)
-    else
-      place.row, place.height = used + gap, height
-      at[#at + 1] = { notif = notif, place = place }
-      used, before = used + gap + height, height
     end
-  end
-
-  local config = island.cover("notice", width + 4, used)
-  if not (panel.buf and api.nvim_buf_is_valid(panel.buf)) then
-    panel.buf = api.nvim_create_buf(false, true)
-  end
-  open(panel, vim.tbl_extend("force", config, { focusable = false, zindex = 99 }), {
-    winhighlight = ("Normal:%s,FloatBorder:WeldOutline"):format(tone),
-  })
-  local wins = { panel.win }
-  for _, item in ipairs(at) do
-    item.place.row, item.place.col = config.row + 1 + item.place.row, config.col + 3
-    api.nvim_win_set_config(item.notif.win, item.place)
-    wins[#wins + 1] = item.notif.win
   end
   redraw(wins)
 end
 
---- Expire old notifications and show the others, the newest first.
+--- Expire old notifications and show the others, the worst first.
 local function process()
   local keep_all = vim.fn.getcmdpos() > 0
   local time, tab = now(), api.nvim_get_current_tabpage()
@@ -301,25 +284,19 @@ local function process()
   if #notifs == 0 then
     return
   end
-  if panel.win and not (api.nvim_win_is_valid(panel.win) and api.nvim_win_get_tabpage(panel.win) == tab) then
-    close_notif(panel)
-    stale = true
-  end
   local right = round.right()
-  right = right < 50 and vim.o.columns or right
-  local place = ("%d %d %d %d"):format(island.row("notice"), right, vim.o.columns, vim.o.lines)
+  right = (right < 50 or right == vim.o.columns) and vim.o.columns - 1 or right
+  local place = ("%d %d %d %d"):format(#api.nvim_list_tabpages(), right, vim.o.columns, vim.o.lines)
   if not stale and place == drawn then
     return
   end
   table.sort(notifs, function(a, b)
-    return a.added > b.added
+    if a.level ~= b.level then
+      return a.level > b.level
+    end
+    return a.added < b.added
   end)
-  local first = notifs[1]
-  if #notifs == 1 and #first.lines == 1 and row_width(first) <= vim.o.columns - 4 then
-    show_pill(first)
-  else
-    show_panel(notifs, right)
-  end
+  stack(notifs, right)
   stale, drawn = false, place
 end
 
@@ -395,7 +372,7 @@ function M.notify(msg, level, opts)
   end
   local old = queue[id]
   if old then
-    notif.added, notif.win, notif.buf = old.added, old.win, old.buf
+    notif.added, notif.win, notif.buf, notif.top = old.added, old.win, old.buf, old.top
     notif.shown, notif.dirty = old.shown and now(), true
   end
   stale = true
@@ -423,7 +400,6 @@ local function set_highlights()
     local tint = color and round.mix(c.panel, color, 0.18) or c.panel
     local group = "WeldNotice" .. level.name
     api.nvim_set_hl(0, group, { fg = c.text, bg = tint })
-    api.nvim_set_hl(0, group .. "Edge", { fg = tint })
     api.nvim_set_hl(0, group .. "Sign", { fg = color or c.muted })
   end
 end
@@ -463,26 +439,27 @@ function M.input(opts, on_confirm)
     return api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
   end
   local function config()
-    local width = columns(island.FIELD .. prompt) + 2 + vim.fn.strdisplaywidth(text()) + 1 + island.AIR
-    local ret, tone = island.field("input", math.max(60, width))
-    ret.zindex = math.max((api.nvim_win_get_config(parent).zindex or 50) + 1, 50)
+    local width = columns(prompts.FIELD .. prompt) + 2 + vim.fn.strdisplaywidth(text()) + 1 + prompts.AIR
+    local ret, tone = prompts.field("input", math.max(60, width))
+    ret.zindex = math.max((api.nvim_win_get_config(parent).zindex or 50) + 1, 101) -- over the notices
     return ret, tone
   end
 
   api.nvim_buf_set_lines(buf, 0, -1, false, { ((opts.default or ""):gsub("\n", " ")) })
   api.nvim_buf_set_extmark(buf, LOOK, 0, 0, {
-    virt_text = { { island.FIELD, "WeldAccent" }, { prompt .. (prompt ~= "" and "  " or ""), "WeldMuted" } },
+    virt_text = { { prompts.FIELD, "WeldAccent" }, { prompt .. (prompt ~= "" and "  " or ""), "WeldMuted" } },
     virt_text_pos = "inline",
     right_gravity = false,
   })
   local place, tone = config()
   local win = api.nvim_open_win(buf, true, place)
-  island.hold(buf, LOOK, place.width)
+  round.behind(win)
+  prompts.hold(buf, LOOK, place.width)
   set_options(win, {
     winhighlight = ("Normal:%s,FloatBorder:WeldOutline"):format(tone),
     cursorline = false,
     wrap = false,
-    sidescrolloff = island.SCROLL,
+    sidescrolloff = prompts.SCROLL,
   })
 
   local done = false
@@ -495,7 +472,7 @@ function M.input(opts, on_confirm)
       vim.fn.histadd("@", value)
     end
     input_state = nil
-    island.leave("input")
+    prompts.leave("input")
     vim.cmd.stopinsert()
     if api.nvim_win_is_valid(win) then
       api.nvim_win_close(win, true)
@@ -597,7 +574,8 @@ function M.input(opts, on_confirm)
         vim.bo[buf].modified = false
         place = config()
         api.nvim_win_set_config(win, place)
-        island.hold(buf, LOOK, place.width)
+        round.behind(win)
+        prompts.hold(buf, LOOK, place.width)
         vim.fn.winrestview({ leftcol = 0 })
       end
     end,

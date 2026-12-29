@@ -176,11 +176,11 @@ end
 local function room()
   if in_cmdline() then
     local row, _, rim = cmdline_position()
-    return row - rim, vim.o.lines - row - 1 - rim
+    return row - rim, round.bottom() - row - 1 - rim
   end
   local cursor = api.nvim_win_get_cursor(0)
   local row = fn.screenpos(0, cursor[1], cursor[2]).row
-  return row - 1, vim.o.lines - row
+  return row - 1, round.bottom() - row
 end
 
 local function place_docs()
@@ -221,7 +221,7 @@ local function place_docs()
   elseif side == "n" then
     row = (up and at.row - 1 or above) - height - 2
   else
-    row = up and vim.o.lines - below or at.row + at.height + 1
+    row = up and round.bottom() - below or at.row + at.height + 1
   end
   place(docs, row, col, width, height)
 end
@@ -245,7 +245,7 @@ function M.position()
     col = col + fn.virtcol({ cursor[1], ctx.start }) - fn.virtcol(cursor) - 6
   end
   col = math.max(0, math.min(col, menu.right - drawn.width - 2))
-  place(menu, down and vim.o.lines - below - 2 or above - height, col, drawn.width, height)
+  place(menu, down and round.bottom() - below - 2 or above - height, col, drawn.width, height)
   place_docs()
 end
 

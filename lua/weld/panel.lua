@@ -18,9 +18,8 @@ local OPTIONS = {
   signcolumn = "no",
   spell = false,
   statuscolumn = "%!v:lua.require'weld.panel'.column()",
-  statusline = " ",
   winfixheight = true,
-  winhighlight = "CursorLine:WeldPanelNone,WinBar:Normal,WinBarNC:Normal,StatusLine:Normal,StatusLineNC:Normal",
+  winhighlight = "CursorLine:WeldPanelNone,WinBar:Normal,WinBarNC:Normal",
   wrap = false,
 }
 
@@ -81,7 +80,7 @@ function M.cover(win, sides)
       -- Row 0 is the one below the window bar.
       local top = vim.wo[win].winbar ~= "" and -1 or 0
       local height = api.nvim_win_get_height(win)
-      local below = row + height + 1 < vim.o.lines - vim.o.cmdheight and 1 or 0 -- where the lines of a stack meet
+      local below = row + height + 1 < round.bottom() and 1 or 0 -- where the lines of a stack meet
       local config = { relative = "win", win = win, row = top, col = -1, width = 1, height = height + below }
       if side == "above" then
         config.row, config.col, config.width, config.height = top - 1, 0, api.nvim_win_get_width(win), 1
@@ -348,16 +347,16 @@ end))
 -- Floats ------------------------------------------------------------------------------------------
 
 local function float_config(opts)
-  local columns, lines = round.right(), vim.o.lines - vim.o.cmdheight
+  local columns, lines = round.right(), round.bottom()
   columns = columns < 50 and vim.o.columns or columns
-  local width, height = opts.size(columns - 4, lines - 4) -- the island, the rims and one free row stay out of it
+  local width, height = opts.size(columns - 4, lines - 4) -- the rims and a free row at each side stay out of it
   width, height = math.max(math.min(width, columns - 4), 10), math.max(math.min(height, lines - 4), 2)
   local border, tone = round.border(width)
   return vim.tbl_extend("force", {
     relative = "editor",
     width = width,
     height = height,
-    row = 1 + math.floor((lines - height - 3) / 2),
+    row = math.floor((lines - height - 2) / 2),
     col = math.floor((columns - width - 2) / 2),
     zindex = opts.zindex,
   }, border), tone
@@ -387,7 +386,7 @@ function M.title(text, hints)
   return ("  %%#WeldAccent#\u{25cf}%%* %%#WeldPanelName#%%<%s%%*%%=%s  "):format(text:gsub("%%", "%%%%"), table.concat(bar, "   "))
 end
 
---- Opens `buf` in a rounded panel, centred in the columns the tree leaves free and below the island.
+--- Opens `buf` in a rounded panel, centred in the columns the tree leaves free.
 --- opts: title, hints, size (function: free columns and rows -> width and height), air (cells at the left), zindex,
 --- minimal (no numbers and signs), still (a text to read: no cursor), gap (a free row below the title).
 function M.float(buf, opts)

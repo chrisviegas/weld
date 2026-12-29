@@ -119,13 +119,13 @@ local checks = {
     eq({ row(("n"):rep(30), "", 24) }, { "  " .. ("n"):rep(19) .. "…" })
   end,
 
-  function() -- the page covers the screen with a blank row between two results; a menu covers only what it needs
+  function() -- the page covers the screen with a blank row between two results, all but the bar; a menu covers only what it needs
     local s = ready(picker.autocmds())
     local list, root = s.picker.list, s.picker.layout.root.win
     local function size(win)
       return { api.nvim_win_get_width(win), api.nvim_win_get_height(win) }
     end
-    eq(size(root), { vim.o.columns, vim.o.lines - vim.o.cmdheight })
+    eq(size(root), { vim.o.columns, vim.o.lines - vim.o.cmdheight - 1 })
     list:move(10, true)
     vim.cmd.redraw()
     eq(fn.screenpos(list.win.win, 11, 1).row - fn.screenpos(list.win.win, 1, 1).row, 20 - 2 * (list.top - 1))

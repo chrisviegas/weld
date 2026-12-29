@@ -132,7 +132,7 @@ check("popup appears for <leader> and <Esc> closes it", function()
       end
     end
   ]])
-  assert(gap[1] == 1 and gap[2] == 1 and gap[3] <= 58, "not at the bottom left: " .. vim.inspect(gap))
+  assert(gap[1] == 1 and gap[2] == 2 and gap[3] <= 58, "not at the bottom left: " .. vim.inspect(gap))
   input("<Esc>")
   wait("closed", function()
     return floats("weld_whichkey") == ""
@@ -260,7 +260,7 @@ local function gone(ft)
   end)
 end
 
-check("the command line takes the place of the island, search stays at the bottom", function()
+check("the command line is at the top centre, the search takes the place of the bar", function()
   local function screen(row)
     return lua(
       [[local row = ...
@@ -272,43 +272,32 @@ check("the command line takes the place of the island, search stays at the botto
   end
   input(":")
   wait("the hint", function()
-    return screen(2):find("\u{25cf} Command", 1, true) ~= nil
+    return screen(4):find("\u{25cf} Command", 1, true) ~= nil
   end)
   input("lua vim.g.answer = 42")
   wait("popup", function()
     return floats("weld_noice"):find("vim.g.answer = 42", 1, true) ~= nil
   end)
   local pos = lua("return require('weld.noice').cmdline_pos()")
-  assert(pos[1] == 2 and pos[2] > 10 and pos[3] == 2, vim.inspect(pos))
-  assert(not screen(2):find("Command", 1, true), "the hint stays over the text")
-  local function away()
-    return not lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str"):find(
-      "a.txt",
-      1,
-      true
-    )
-  end
-  assert(away(), "the island shows beside the command line")
+  assert(pos[1] == 4 and pos[2] > 10 and pos[3] == 2, vim.inspect(pos))
+  assert(not screen(4):find("Command", 1, true), "the hint stays over the text")
+  assert(screen(30):find("● COMMAND", 1, true) and screen(30):find("a.txt", 1, true), "the bar stays: " .. screen(30))
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.g.answer") == 42)
-  wait("the island is back", function()
-    lua([[require("weld.ui").hide()]])
-    return not away()
-  end)
 
   input("/gamma")
   wait("search line", function()
     return floats("weld_noice"):find("gamma", 1, true) ~= nil
   end)
-  assert(lua("return require('weld.noice').cmdline_pos()")[1] == 29, "search is not at the bottom")
+  assert(screen(30):find("● gamma .*Search"), "the search is not in the place of the bar: " .. screen(30))
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.fn.line('.')") == 2)
 
   input(":" .. ("x"):rep(200))
   wait("a command longer than the screen keeps the dot and the air", function()
-    return screen(2):find("\u{25cf} x+    ") ~= nil
+    return screen(4):find("\u{25cf} x+    ") ~= nil
   end)
   input("<C-c>")
   gone("weld_noice")
@@ -386,24 +375,19 @@ check("messages become notifications, long ones a split", function()
   end)
 end)
 
-check("the island keeps its place and says only what matters", function()
-  local function island()
-    return lua([[
-      require("weld.ui").hide() -- a late notice of the checks before may stand on it
-      local text = vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str
-      local from, to = text:find("\u{e0b6}.*\u{e0b4}")
-      return { text = text:sub(from, to), at = vim.api.nvim_strwidth(text:sub(1, from - 1)), width = vim.api.nvim_strwidth(text:sub(from, to)) }
-    ]])
+check("the bar says what lualine does in LazyVim", function()
+  local function bar()
+    return lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = vim.o.columns }).str")
   end
   local function shows(text)
     return function()
-      return island().text:find(text, 1, true) ~= nil
+      return bar():find(text, 1, true) ~= nil
     end
   end
-  assert(lua("return vim.o.laststatus") == 0 and lua("return vim.o.showtabline") == 2)
-  local before = island()
-  assert(before.width == 40 and before.at == 30, vim.inspect(before))
-  assert(before.text:find("● a.txt", 1, true) and before.text:find("1:1", 1, true), before.text)
+  assert(lua("return vim.o.laststatus") == 3 and lua("return vim.o.showtabline") == 1)
+  local before = bar()
+  assert(before:find("^   ● NORMAL .*a%.txt.* Top   1:1 .*%d%d:%d%d   $"), before)
+  assert(vim.api.nvim_strwidth(before) == 100, "from side to side")
   input("qz")
   wait("recording", shows("recording @z"))
   input("q")
@@ -412,63 +396,61 @@ check("the island keeps its place and says only what matters", function()
   end)
   input("2d")
   wait("pending keys", shows("2d"))
-  local pending = island()
-  assert(pending.at == before.at and pending.width == before.width, vim.inspect(pending))
+  assert(shows("O-PENDING")(), bar())
   input("<Esc>")
   wait("keys gone", function()
-    return island().text == before.text
+    return not shows("2d")()
   end)
+  input("i")
+  wait("insert", shows("● INSERT"))
+  input("<Esc>")
+  wait("normal", shows("● NORMAL"))
+  input("G")
+  wait("the position follows the cursor", shows("Bot"))
+  input("gg")
+  lua([[vim.b.gitsigns_status_dict = { added = 3, changed = 0, removed = 12 }]])
+  assert(bar():find("\u{f0fe} 3 \u{f146} 12", 1, true), bar())
+  lua([[vim.b.gitsigns_status_dict = nil]])
 
   lua([[vim.fn.mkdir("x/deep", "p") vim.fn.mkdir("y/deep", "p")
     vim.cmd.edit("x/deep/a.txt") vim.cmd.tabedit("y/deep/a.txt") vim.cmd.tabedit("100\\%.txt")]])
-  assert(shows("● 100%.txt")(), island().text)
-  local all = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
-  assert(all:find("a.txt   a.txt   \u{e0b6}"), all)
-  lua(
-    [[vim.api.nvim_input_mouse("left", "press", "", 0, 0, (vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str:find("a.txt")))]]
-  )
+  assert(shows("100%.txt")(), bar())
+  local tabs = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
+  assert(tabs:find("^  a.txt    a.txt    100%%.txt  "), tabs)
+  lua([[vim.api.nvim_input_mouse("left", "press", "", 0, 0, 3)]])
   wait("a click on the first tab", function()
     return lua("return vim.fn.tabpagenr()") == 1
   end)
   lua("vim.cmd.tabnext(2)")
-  assert(shows("● y/deep/a.txt")(), island().text)
-  local group = lua([[return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true, highlights = true }).highlights]])
+  assert(shows("y/deep/a.txt")(), bar())
+  local group = lua([[return vim.api.nvim_eval_statusline(vim.o.statusline, { highlights = true }).highlights]])
   group = vim.tbl_map(function(part) return part.group end, group)
-  local muted = vim.fn.index(group, "WeldIslandMuted")
-  assert(muted >= 0 and group[muted + 3] == "WeldIslandName", "the path is muted, the name is not: " .. vim.inspect(group))
+  local name = vim.fn.index(group, "WeldBarName")
+  assert(name > 0 and group[name] == "WeldBarMuted", "the path is muted, the name is not: " .. vim.inspect(group))
   -- a long way loses its middle, but not what tells it from the others with the same name
   lua([[vim.fn.mkdir("p/one/b/c", "p") vim.fn.mkdir("p/two/b/c", "p") vim.cmd.edit("p/one/b/c/d.txt")]])
-  assert(shows("● p/…/c/d.txt")(), island().text)
+  assert(shows("p/…/c/d.txt")(), bar())
   lua([[vim.cmd.edit("p/two/b/c/d.txt")]])
-  assert(shows("● p/two/…/c/d.txt")(), island().text)
+  assert(shows("p/two/…/c/d.txt")(), bar())
   lua([[vim.cmd.cd("p/two")]])
-  wait("the path follows the working directory", shows("● b/c/d.txt"))
-  lua([[vim.cmd.cd("-") vim.o.columns = 38]])
-  wait("only what tells it apart where the path does not fit", shows("● two/…/d.txt"))
-  lua([[vim.o.columns = 100]])
+  wait("the path follows the working directory", shows(" b/c/d.txt"))
+  lua([[vim.cmd.cd("-")]])
   lua([[vim.cmd("silent! %bwipeout! | tabonly") vim.cmd.edit(...)]], file)
-  assert(shows("● a.txt")(), island().text)
+  assert(shows("a.txt")(), bar())
 
   lua("vim.cmd.help()")
-  assert(shows("● help help")(), island().text)
+  assert(shows("help help")(), bar())
   lua("vim.cmd.helpclose() vim.cmd.copen()")
-  assert(shows("● Quickfix")(), island().text)
+  assert(shows("Quickfix")(), bar())
   lua(
     "vim.cmd.cclose() _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = 'editor', row = 5, col = 5, width = 5, height = 5 })"
   )
-  assert(shows("● a.txt")(), "a small float took the island: " .. island().text)
+  assert(shows("a.txt")(), "a small float took the bar: " .. bar())
   lua("vim.api.nvim_win_close(_G.float, true)")
 
   lua([[vim.cmd("botright 40vnew") vim.bo.filetype = "weld_explorer"]])
-  local beside = island()
-  assert(beside.at + beside.width < 59, "the island touches the tree: " .. vim.inspect(beside))
+  assert(bar():find("● " .. lua([[return vim.fn.fnamemodify(vim.fn.getcwd(), ":~")]]), 1, true), "the folder of the tree: " .. bar())
   lua([[vim.cmd("bwipeout!")]])
-  assert(island().at == 30, "the island stays off the centre without the tree")
-
-  lua([[vim.o.columns = 40 vim.cmd.edit(("long"):rep(20) .. ".txt")]])
-  local narrow = island()
-  assert(narrow.width <= 40 and narrow.text:find("…", 1, true), vim.inspect(narrow))
-  lua([[vim.cmd("bwipeout!") vim.o.columns = 100 vim.cmd.edit(...)]], file)
 end)
 
 check("LSP progress ends and disappears", function()
@@ -546,7 +528,7 @@ check("an internal error gives the native command line back", function()
   end)
 end)
 
-check("a short notice stands on the island, more of them are a panel in its place", function()
+check("notices pile up at the top right, the worst first, and keep their row", function()
   local function rows()
     return lua([[
       local rows = {}
@@ -554,23 +536,27 @@ check("a short notice stands on the island, more of them are a panel in its plac
         local buf = vim.api.nvim_win_get_buf(win)
         if vim.bo[buf].filetype == "weld_notif" then
           local text = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-          rows[text] = vim.api.nvim_win_get_config(win).row
+          local config = vim.api.nvim_win_get_config(win)
+          rows[text] = { config.row, config.col + config.width + 2 }
         end
       end
       return rows
     ]])
   end
-  lua([[require("weld.ui").hide() vim.notify("saved", vim.log.levels.INFO, { title = "stylua" })]])
-  wait("on the island", function()
-    return rows().saved == 0
-  end)
-  lua([[vim.notify("first line\nsecond line", vim.log.levels.ERROR, { title = "Theme" })]])
-  wait("newest first", function()
-    local now = rows()
-    return now["first line"] and now["first line"] > 0 and now.saved > now["first line"]
-  end)
+  local function expect(what, want)
+    wait(what, function()
+      return vim.deep_equal(rows(), want)
+    end)
+  end
+  lua([[require("weld.ui").hide() vim.notify("saved", vim.log.levels.INFO, { title = "stylua", id = "saved" })]])
+  expect("at the top right, one free column", { saved = { 0, 99 } })
+  lua([[vim.notify("also", vim.log.levels.INFO)]])
+  expect("the next one below", { saved = { 0, 99 }, also = { 3, 99 } })
+  lua([[require("weld.ui").hide("saved")]])
+  expect("the others stay where they are", { also = { 3, 99 } })
+  lua([[vim.notify("first line\nsecond line", vim.log.levels.ERROR)]])
+  expect("the worst takes the first rows", { ["first line"] = { 0, 99 }, also = { 4, 99 } })
   lua([[require("weld.ui").hide()]])
-  assert(lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str"):find("a.txt", 1, true))
 end)
 
 -- notifications, input, select --------------------------------------------------------------------
@@ -664,65 +650,26 @@ end)
 vim.fn.jobstop(job)
 start("-c", clipboard, file)
 
-check("a blank row under the island, only on the windows of text at the top", function()
-  local function bars()
-    return lua([[
-      local ret = {}
-      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-        if vim.api.nvim_win_get_config(win).relative == "" then
-          ret[#ret + 1] = vim.wo[win].winbar == require("weld.statusline").AIR_BAR
-        end
-      end
-      return ret]])
-  end
-  local function expect(what, want)
-    wait(what, function()
-      return vim.deep_equal(bars(), want)
-    end)
-  end
+check("the text starts on the first row and the bar is the last one", function()
   wait("statusline", function()
     return lua("return package.loaded['weld.statusline'] ~= nil")
   end)
-  expect("one file", { true })
-  input(":vsplit<CR>")
-  expect("side by side", { true, true })
-  input(":only<CR>:belowright split<CR>")
-  expect("a split below has none", { true, false })
-  input(":only<CR>:set showtabline=0<CR>")
-  expect("no island", { false })
-  input(":set showtabline=2<CR>")
-  expect("the island is back", { true })
-end)
-
-check("with images the island is a bubble: the rest of it under the tabline, and air above the first line", function()
-  lua([[
-    local R = require("weld.round")
-    local filled, tall = R.filled, R.tall
-    _G.unstub = function() R.filled, R.tall = filled, tall end
-    R.filled = function() return true end
-    R.tall = function()
-      return { top = { { "T", "Normal" } }, bottom = { { "B", "Normal" } }, left = { "L", "Normal" }, right = { "R", "Normal" } }
-    end
-    require("weld.statusline").air()
-    vim.cmd.redrawtabline()]])
-  local function seen()
+  local function edges()
     return lua([[
-      for _, win in ipairs(vim.api.nvim_list_wins()) do
-        if vim.w[win].weld_island then
-          return { vim.wo[win].winbar:find("a.txt", 1, true) ~= nil, vim.fn.winsaveview().topfill }
-        end
-      end
-      return {}]])
+      local win = vim.api.nvim_get_current_win()
+      return { vim.api.nvim_win_get_position(win)[1], vim.wo[win].winbar, vim.api.nvim_win_get_height(win) }]])
   end
-  wait("the bubble", function()
-    return vim.deep_equal(seen(), { true, 1 })
+  wait("one row less than the screen", function()
+    return vim.deep_equal(edges(), { 0, "", 29 })
   end)
-  input(":set showtabline=0<CR>")
-  wait("gone with the island", function()
-    return vim.deep_equal(seen(), {})
+  input(":tabnew<CR>")
+  wait("a row for the tabs", function()
+    return vim.deep_equal(edges(), { 1, "", 28 })
   end)
-  input(":set showtabline=2<CR>")
-  lua("unstub() vim.cmd.redrawtabline()")
+  input(":tabclose<CR>")
+  wait("and back", function()
+    return vim.deep_equal(edges(), { 0, "", 29 })
+  end)
 end)
 
 check("half of the blank rows around the chosen item goes to its pill", function()

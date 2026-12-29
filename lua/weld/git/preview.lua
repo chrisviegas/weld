@@ -96,7 +96,7 @@ function M.close_popup(id)
   end
 end
 
---- Open a cursor popup of captured lines; `line_hl` colours whole lines. o: title, hints; at = "top" is out of the island
+--- Open a cursor popup of captured lines; `line_hl` colours whole lines. o: title, hints; at = "top" is at the top centre
 function M.popup(lines, id, o)
   lines = vim.list_extend({ { text = "" } }, lines) -- air below the title
   local source = api.nvim_get_current_buf()

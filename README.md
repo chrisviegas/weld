@@ -13,7 +13,7 @@ with a look of its own that follows the active theme.
 
 [Install](#install) · [Screens](#screens) · [Git](#git) · [Themes](#themes) · [Performance](#performance) · [Shortcuts](#shortcuts) · [Inside](#inside)
 
-<img src="docs/images/hero.webp" alt="weld with a Rust file open, the status pill at the top and the file tree at the right" width="100%">
+<img src="docs/images/hero.webp" alt="weld with a Rust file open, the status bar at the bottom and the file tree at the right" width="100%">
 
 </div>
 
@@ -22,7 +22,7 @@ with a look of its own that follows the active theme.
 - **No plugin manager.** Nothing to sync, nothing that breaks on its own after an update. One `git pull` updates everything together.
 - **The same fingers.** LazyVim's shortcuts, commands and behavior, checked against the real one.
 - **Fast where it hurt.** The tree opens 4× faster, file search filters 3.6× faster, and a 45,000-line file no longer stalls. [See the numbers](#performance).
-- **Calm.** One pill at the top, round panels, no lines and boxes everywhere. Colors come from whatever theme is active.
+- **Calm.** One flat bar at the bottom, round panels, no lines and boxes everywhere. Colors come from whatever theme is active.
 - **Leaves your setup alone.** Clone it, run one script, and get a `weld` command next to the `nvim` you already have.
 
 <div align="center">

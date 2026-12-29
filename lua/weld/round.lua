@@ -100,7 +100,6 @@ function M.apply()
     WeldPanel = { fg = c.text, bg = c.panel, blend = 0 },
     WeldPanelEdge = { fg = c.panel, blend = 0 }, -- the ends of a pill of the panel's tone
     WeldClear = { bg = c.bg, blend = 100 }, -- what is behind a float with 'winblend' shows through
-    WeldCover = { bg = c.bg, blend = 0 }, -- and this hides it
     WeldPill = { bg = c.pill },
     WeldPillEdge = { fg = c.pill, bg = c.panel }, -- on a panel
     WeldPillEdgeLoose = { fg = c.pill }, -- on the page
@@ -267,8 +266,14 @@ function M.around(width, group)
 end
 
 --- First and last row of a panel `width` cells wide, as chunks, and the chunk of its sides on the rows in between.
-function M.frame(width)
-  local tl = piece("tl", 2, 1, 1)
+--- group: whose background it has, when it is not the panel's
+function M.frame(width, group)
+  group = group or "WeldPanel"
+  local color = api.nvim_get_hl(0, { name = group, link = false }).bg
+  local function corner(name)
+    return piece(name, 2, 1, 1, 0, color)
+  end
+  local tl = corner("tl")
   if not tl then
     local line = ("─"):rep(width - 2)
     return {
@@ -277,22 +282,23 @@ function M.frame(width)
       side = { "│", "WeldOutline" },
     }
   end
-  local fill = { (" "):rep(width - 4), "WeldPanel" }
-  local tr, bl, br = piece("tr", 2, 1, 1)[1], piece("bl", 2, 1, 1)[1], piece("br", 2, 1, 1)[1]
+  local fill = { (" "):rep(width - 4), group }
+  local tr, bl, br = corner("tr")[1], corner("bl")[1], corner("br")[1]
   return {
     top = { tl[1][1], tl[1][2], fill, tr[1], tr[2] },
     bottom = { bl[1], bl[2], fill, br[1], br[2] },
-    side = { " ", "WeldPanel" },
+    side = { " ", group },
   }
 end
 
 --- What makes a float `width` cells wide a rounded panel, as keys of its config, and the group for its text. A corner
---- is two cells and a border one: the others are in the title and the footer. `outlined` as in terminals without images.
-function M.border(width, outlined)
+--- is two cells and a border one: the others are in the title and the footer. `outlined` as in terminals without images,
+--- `group` as in `M.frame`.
+function M.border(width, outlined, group)
   if outlined or not terminal then
     return { border = "rounded" }, "Normal"
   end
-  local frame = M.frame(width + 2)
+  local frame = M.frame(width + 2, group)
   local first, last = table.remove(frame.top, 1), table.remove(frame.top)
   local start, stop = table.remove(frame.bottom, 1), table.remove(frame.bottom)
   local side = frame.side
@@ -300,10 +306,10 @@ function M.border(width, outlined)
     border = { first, side, last, side, stop, side, start, side },
     title = frame.top,
     footer = frame.bottom,
-  }, "WeldPanel"
+  }, group or "WeldPanel"
 end
 
---- Give the corners of a float made with `M.border` the background that is under each of their cells: a cell has one,
+--- Give the corners of a float made with `M.border`, or `M.ends` too, the background that is under each of their cells: a cell has one,
 --- and without it the outside of the curve is the page's.
 --- shortcut: grid 1 holds only the splits, so a float over a float shows what the splits have there; taken when the
 --- float is placed, not when what is under it changes.
@@ -328,12 +334,16 @@ function M.behind(win)
   end
   local right, bottom = left + config.width + 1, top + config.height + 1
   for _, edge in ipairs({ { title, top, 1, 3 }, { footer, bottom, 7, 5 } }) do
-    local chunks, row = edge[1], edge[2]
+    local row, col = edge[2], left + 1
     paint(border[edge[3]], row, left)
-    paint(chunks[1], row, left + 1)
-    paint(chunks[#chunks], row, right - 1)
+    for _, chunk in ipairs(edge[1]) do
+      paint(chunk, row, col)
+      col = col + api.nvim_strwidth(chunk[1])
+    end
     paint(border[edge[4]], row, right)
   end
+  paint(border[8], top + 1, left) -- the ends of a field
+  paint(border[4], top + 1, right)
   api.nvim_win_set_config(win, { border = border, title = title, footer = footer })
 end
 
@@ -371,6 +381,11 @@ function M.ends(width)
     title = edge(1),
     footer = edge(3),
   }
+end
+
+--- The rows of the screen above the bar at the bottom.
+function M.bottom()
+  return vim.o.lines - vim.o.cmdheight - (vim.o.laststatus > 0 and 1 or 0)
 end
 
 --- The columns left of the tree when it is at the right: a panel over it reads as a single odd shape.

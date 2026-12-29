@@ -54,8 +54,8 @@ check("rust_core_bridge", function()
   assert(res.ok and #res.matches > 0 and res.matches[1].end_column > res.matches[1].column, "grep match invalid")
 end)
 
--- 2. Omarchy Rust theme, transparency, statuscolumn & island
-check("theme_island_statuscolumn", function()
+-- 2. Omarchy Rust theme, transparency, statuscolumn & bar
+check("theme_bar_statuscolumn", function()
   assert(vim.g.colors_name, "no colorscheme")
   local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
   assert(normal.bg == nil, "Normal should stay transparent")
@@ -64,9 +64,9 @@ check("theme_island_statuscolumn", function()
 
   vim.cmd.edit(root .. "/lua/weld/init.lua")
   local rendered = require("weld.statusline").render():gsub("%%#.-#", "")
-  assert(rendered:find("● lua/weld/init.lua", 1, true) and rendered:find(branch:sub(1, 20), 1, true), "island incomplete: " .. rendered)
-  local mode_hl = api.nvim_get_hl(0, { name = "WeldIslandnormal", link = false })
-  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "island colors missing")
+  assert(rendered:find("● NORMAL", 1, true) and rendered:find("lua/weld/init.lua", 1, true) and rendered:find(branch:sub(1, 20), 1, true), "bar incomplete: " .. rendered)
+  local mode_hl = api.nvim_get_hl(0, { name = "WeldBarnormal", link = false })
+  assert(mode_hl.bg ~= nil and mode_hl.fg ~= nil, "bar colors missing")
   assert(vim.wo.statuscolumn ~= "", "statuscolumn should be active on normal file")
 end)
 

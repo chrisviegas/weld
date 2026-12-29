@@ -251,7 +251,7 @@ function tests.explorer_fills_the_right_side()
   end
   local panel, chosen = group("WeldPanel"), group("WeldTreeRow")
   local function filled(what, current)
-    for line = 0, height do -- 0 is above the window, in the row of the island
+    for line = 1, height do
       local text, tone = screen(line)
       eq(line == current and chosen or panel, tone, ("%s: row %d: %s"):format(what, line, text))
     end
@@ -440,6 +440,32 @@ function tests.trouble_lists_and_jumps()
     end
   end)
   trouble.close()
+end
+
+function tests.trouble_symbols_in_the_statusline()
+  vim.cmd.edit("symbols.txt")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "start", "function M.run()", "  return 1", "end", "" })
+  local range = { start = { line = 1, character = 0 }, ["end"] = { line = 3, character = 3 } }
+  local client = language_server({ documentSymbolProvider = true }, {
+    ["textDocument/documentSymbol"] = function()
+      return { { name = "M.run", kind = 12, range = range, selectionRange = range } }
+    end,
+  })
+  local trouble = require("weld.trouble")
+  local function shows_symbol(row)
+    api.nvim_win_set_cursor(0, { row, 0 })
+    api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+    return function()
+      return trouble.statusline():find("M.run", 1, true) ~= nil
+    end
+  end
+  wait("the symbol under the cursor", shows_symbol(3))
+  local shown = shows_symbol(5)
+  wait("no symbol there", function()
+    return not shown()
+  end)
+  client:stop(true)
+  vim.cmd("bwipeout!")
 end
 
 function tests.todo_marks_comments_only()

@@ -38,7 +38,7 @@ end
 
 --- The repository on the page, or else that of the current file.
 local function here()
-  return require("weld.git.home").island() and require("weld.neogit.git").state.root or require("weld.root").git()
+  return require("weld.git.home").bar() and require("weld.neogit.git").state.root or require("weld.root").git()
 end
 
 --- Open the page. o: cwd (the repository of the current file by default), room, file (show only its commits),

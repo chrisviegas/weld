@@ -253,7 +253,7 @@ L.select = {
 
 L.vscode = {
   hidden = { "preview" },
-  layout = { panel = true, below = true, width = 0.4, min_width = 80, height = 0.4 },
+  layout = { panel = true, top = 1, below = true, width = 0.4, min_width = 80, height = 0.4 },
 }
 
 L.left = L.sidebar

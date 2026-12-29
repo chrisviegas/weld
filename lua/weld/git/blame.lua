@@ -314,10 +314,7 @@ function M.buffer(s, opts)
   wo.foldenable, wo.number, wo.relativenumber, wo.spell, wo.wrap, wo.list = false, false, false, false, false, false
   wo.scrollbind, wo.winfixwidth = true, true
   wo.fillchars = "eob: ,vert: " -- the column of ages separates the windows
-  local air = require("weld.statusline").AIR_BAR
-  if vim.wo[win].winbar == air then
-    wo.winbar = air
-  elseif vim.wo[win].winbar ~= "" and wo.winbar == "" then
+  if vim.wo[win].winbar ~= "" and wo.winbar == "" then
     -- Keep the lines of both windows level.
     wo.winbar = vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":."):gsub("%%", "%%%%")
   end

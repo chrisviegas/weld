@@ -121,7 +121,7 @@ local function open_preview(contents, syntax, opts)
         row = above and at.row - 1 or at.row,
         col = math.max(0, math.min(at.col - 3, right - width - 2)), -- the text starts at the cursor
       }
-      room = (above and at.row - 1 or vim.o.lines - vim.o.cmdheight - at.row) - 2
+      room = (above and at.row - 1 or round.bottom() - at.row) - 2
     end
     extra.height = math.max(1, config.height - removed) + (title and 1 or 0)
     dress(win, width, extra)

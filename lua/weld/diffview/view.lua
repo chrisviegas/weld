@@ -159,11 +159,11 @@ function View:acquire()
       for name in pairs(diff_options) do
         saved[name] = api.nvim_get_option_value(name, { win = win })
       end
-      for _, name in ipairs({ "winbar", "statusline" }) do
+      for _, name in ipairs({ "winbar", "fillchars" }) do
         saved[name] = api.nvim_get_option_value(name, { win = win, scope = "local" })
       end
       if self.side == "below" then
-        set_options(win, { statusline = " " }) -- no line above a panel
+        set_options(win, { fillchars = vim.go.fillchars .. ",horiz: ,horizup: ,horizdown: " }) -- no line above a panel
       end
       if self.entry.kind ~= "none" then
         set_options(win, diff_options)
@@ -544,7 +544,7 @@ local function go_to_file(how)
       for name in pairs(diff_options) do
         vim.cmd("setlocal " .. name .. "<")
       end
-      vim.cmd("setlocal winbar< statusline<")
+      vim.cmd("setlocal winbar< fillchars<")
     else
       vim.cmd.tabedit(vim.fn.fnameescape(path))
     end

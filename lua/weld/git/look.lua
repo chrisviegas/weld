@@ -159,7 +159,7 @@ end
 --- Config and tone for `o`. `o.width` and `o.height` are those of the text; the air at the sides and the title are added.
 local function config(o)
   local left, right = columns()
-  local screen = vim.o.lines - vim.o.cmdheight
+  local screen = round.bottom()
   local hints = 0
   for _, hint in ipairs(o.hints or {}) do
     hints = hints + width_of(hint[1] .. hint[2]) + 4
@@ -168,7 +168,8 @@ local function config(o)
   local height = math.max(1, math.min(o.height + 1, screen - 2))
   local border, tone = round.border(width)
   local ret = vim.tbl_extend("error", border, {
-    relative = "editor", style = "minimal", width = width, height = height, zindex = o.zindex or 50, row = 0,
+    relative = "editor", style = "minimal", width = width, height = height, zindex = o.zindex or 50,
+    row = math.max(0, math.min(2, screen - height - 2)), -- where the prompts stand
     col = math.max(left, math.min(math.floor((vim.o.columns - width - 2) / 2), right - width - 2)),
   })
   local row, col = unpack(o.cursor)
@@ -182,7 +183,7 @@ local function config(o)
       ret.height = math.max(1, math.min(height, below - 2))
     end
     ret.col = math.min(0, right - col - width - 2)
-  elseif row < height + 2 and col >= ret.col and col < ret.col + width + 2 then
+  elseif row >= ret.row and row < ret.row + height + 2 and col >= ret.col and col < ret.col + width + 2 then
     ret.row = math.max(0, screen - height - 2) -- the cursor stays in sight
   end
   return ret, tone
@@ -252,7 +253,7 @@ function M.hide_cursor(buf, group)
   vim.schedule(sync)
 end
 
---- Open a rounded panel: out of the island, or at = "cursor". o: title, hints {{key, word}}, width, height, zindex,
+--- Open a rounded panel: at the top centre, or at = "cursor". o: title, hints {{key, word}}, width, height, zindex,
 --- pill(row): whether a row is one to choose; the pill then is the cursor
 function M.float(buf, enter, o)
   o.cursor = { fn.screenrow() - 1, fn.screencol() - 1 }
@@ -299,7 +300,7 @@ end
 M.sheets = {}
 
 local WINHL = "CursorLine:WeldGitNone,Visual:WeldGitNone,Folded:WeldGitNone"
-for _, name in ipairs({ "NormalNC", "WinBar", "WinBarNC", "StatusLine", "StatusLineNC", "EndOfBuffer", "WinSeparator" }) do
+for _, name in ipairs({ "NormalNC", "WinBar", "WinBarNC", "EndOfBuffer", "WinSeparator" }) do
   WINHL = WINHL .. "," .. name .. ":Normal"
 end
 
@@ -343,7 +344,7 @@ function M.dress(sheet, win)
     number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", statuscolumn = "", colorcolumn = "",
     wrap = false, list = false, spell = false, diff = false, scrollbind = false, cursorbind = false,
     cursorline = true, cursorlineopt = "line", -- unseen: it makes Neovim draw the rows the cursor leaves and enters
-    winfixwidth = true, winfixheight = true, winhighlight = WINHL, statusline = " ",
+    winfixwidth = true, winfixheight = true, winhighlight = WINHL,
     fillchars = "eob: ,fold: ,stl: ,stlnc: ,vert: ,vertleft: ,vertright: ,verthoriz: ,horiz: ,horizup: ,horizdown: ",
     scrolloff = math.max(vim.o.scrolloff, 1), -- the last row is the end of the panel
   }) do
@@ -385,7 +386,7 @@ function M.draw(sheet, rows)
     if not (rows[1] and rows[1].rim) then
       table.insert(rows, 1, { plain = true, rim = true })
     end
-    local over = round.filled() and 3 or 2 -- the bar, the end below and the air above, under the island's bubble
+    local over = 2 -- the window bar and the end below
     for i = #rows + 1, api.nvim_win_get_height(win) - over do
       rows[i] = { plain = true, filler = true }
     end

@@ -180,10 +180,11 @@ function M:toggle_help()
       { "  " },
     })
   end
-  local height = math.min(rows + 2, vim.o.lines - vim.o.cmdheight)
+  local bottom = require("weld.round").bottom()
+  local height = math.min(rows + 2, bottom)
   local win = M.new({
     minimal = true,
-    row = vim.o.lines - vim.o.cmdheight - height,
+    row = bottom - height,
     col = 1,
     width = width,
     height = height,

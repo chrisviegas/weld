@@ -17,10 +17,8 @@ local skipped = {
   ["n <Space>gL"] = "the commits are a list of the git page, on gl",
 }
 
--- The island instead of a statusline, and the thin cursor of a field in the command line
+-- The thin cursor of a field in the command line
 local changed = {
-  laststatus = "0",
-  showtabline = "2",
   guicursor = "n-v-c-sm:block,i-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor,c:ver25",
 }
 
