@@ -48,57 +48,35 @@ function M.jump(item, cmd)
   end
 end
 
-local function relative(file)
-  return vim.fs.relpath(vim.fn.getcwd(), file) or vim.fn.fnamemodify(file, ":~")
-end
-
--- `items` are quickfix-like; `kind` and `name` make a symbol row, otherwise a file row is drawn.
+-- `items` are quickfix-like; `kind` and `name` make a symbol row, otherwise the line itself is shown.
 local function pick(title, items)
-  local icons = require("weld.icons")
-  local rows = vim.tbl_map(function(item)
-    local file = relative(item.filename)
-    local place = (":%d:%d"):format(item.lnum, item.col)
-    local chunks
-    if item.name then
-      local icon, hl = icons.lsp_kind(item.kind)
-      chunks = { { icon .. " ", hl }, { item.name .. "  " }, { file, "SnacksPickerDir" }, { place, "LineNr" } }
-    else
-      local icon, hl = icons.file(file)
-      local dir, base = file:match("^(.*/)([^/]*)$")
-      chunks = { { icon .. " ", hl }, { dir or "", "SnacksPickerDir" }, { base or file }, { place, "LineNr" } }
-      chunks[#chunks + 1] = { "  " .. vim.trim(item.text or "") }
-    end
-    local display, highlights = "", {}
-    for _, chunk in ipairs(chunks) do
-      if chunk[2] and chunk[1] ~= "" then
-        highlights[#highlights + 1] = { #display, #display + #chunk[1], chunk[2] }
-      end
-      display = display .. chunk[1]
-    end
-    display = display:gsub("[\r\n]", " ")
-    local offset = #chunks[1][1]
-    return {
-      text = display:sub(offset + 1),
-      display = display,
-      match_offset = offset,
-      highlights = highlights,
-      path = item.filename,
-      bufnr = vim.fn.bufloaded(item.filename) == 1 and vim.fn.bufnr(item.filename) or nil,
-      line = item.lnum,
-      col = item.col,
-      end_col = item.end_lnum == item.lnum and item.end_col or nil,
-      data = { line_text = item.text, item = item },
-    }
-  end, items)
-  require("weld.picker.ui").open({
+  local symbols = items[1].name ~= nil
+  require("weld.picker.session").open({
+    source = title,
     title = title,
-    root = vim.fn.getcwd(),
-    mode = "static",
-    on_open = function(session)
-      session:set_items(rows)
-    end,
-    on_confirm = function(row, cmd)
-      M.jump(row.data.item, cmd)
+    format = symbols and "lsp_symbol" or "file",
+    workspace = symbols or nil,
+    items = vim.tbl_map(function(item)
+      return {
+        text = item.filename .. " " .. (item.name or item.text or ""),
+        name = item.name,
+        lsp_kind = item.kind,
+        file = item.filename,
+        buf = vim.fn.bufloaded(item.filename) == 1 and vim.fn.bufnr(item.filename) or nil,
+        pos = { item.lnum, item.col - 1 },
+        end_pos = item.end_lnum and { item.end_lnum, item.end_col - 1 } or nil,
+        line = item.text,
+        location = item,
+      }
+    end, items),
+    confirm = function(picker, item, action)
+      picker:norm(function()
+        picker:close()
+        if item then
+          local commands = { split = "split", vsplit = "vsplit", tab = "tabedit" }
+          M.jump(item.location, commands[action.cmd])
+        end
+      end)
     end,
   })
 end

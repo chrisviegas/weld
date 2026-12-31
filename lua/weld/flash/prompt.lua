@@ -10,16 +10,6 @@ function M.visible()
 end
 
 function M.show()
-  if M.visible() then
-    return
-  end
-  require("weld.flash.highlight")
-
-  M.buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[M.buf].buftype = "nofile"
-  vim.bo[M.buf].bufhidden = "wipe"
-  vim.bo[M.buf].filetype = "flash_prompt"
-
   local config = vim.deepcopy(Config.prompt.win_config)
 
   if config.width <= 1 then
@@ -37,9 +27,19 @@ function M.show()
   config = vim.tbl_extend("force", config, {
     style = "minimal",
     focusable = false,
-    noautocmd = true,
   })
 
+  if M.visible() then -- the screen may have another size
+    return vim.api.nvim_win_set_config(M.win, config)
+  end
+  require("weld.flash.highlight")
+
+  M.buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[M.buf].buftype = "nofile"
+  vim.bo[M.buf].bufhidden = "wipe"
+  vim.bo[M.buf].filetype = "flash_prompt"
+
+  config.noautocmd = true
   M.win = vim.api.nvim_open_win(M.buf, false, config)
   vim.wo[M.win].winhighlight = "Normal:FlashPrompt"
 end

@@ -146,6 +146,17 @@ mkdir -p "%s/tar/$name" && tar -czf "$out" -C '%s/tar' "$name"]]):format(dir, di
   eq(url, read(dir .. "/downloads"), "nothing is downloaded again")
 end
 
+tests["another copy of the queries does not repeat those of a base language"] = function()
+  for _, lang in ipairs({ "ecma", "typescript" }) do
+    write(shared .. "/queries/" .. lang .. "/highlights.scm", (read(root .. "/queries/" .. lang .. "/highlights.scm")))
+  end
+  eq({ "ecma", "typescript" }, weld(false, [[
+    return vim.tbl_map(function(file)
+      return vim.fs.basename(vim.fs.dirname(file))
+    end, vim.treesitter.query.get_files("typescript", "highlights"))
+  ]]), "files")
+end
+
 local failed = 0
 for name, fn in vim.spairs(tests) do
   vim.fn.delete(dir, "rf")

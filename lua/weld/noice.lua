@@ -480,7 +480,7 @@ local function cmdline_draw()
       title_pos = title ~= "" and "center" or nil,
     }
     if rename then
-      config.relative, config.row, config.col = "cursor", -3, -2
+      config.relative, config.row, config.col = "cursor", -4, -2
     end
   end
   config = vim.tbl_extend("keep", config, {

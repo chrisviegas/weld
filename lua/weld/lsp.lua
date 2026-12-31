@@ -111,11 +111,8 @@ local function vtsls_command(title, command, arguments)
   end
 end
 
--- noice's "hover" view: no border, at most 20 rows, set off by blank columns.
-local DOCS = { border = { "", "", "", " ", "", "", "", " " }, max_height = 20, max_width = 120 }
-
 local function signature_help()
-  lsp.buf.signature_help(DOCS)
+  lsp.buf.signature_help()
 end
 
 -- { lhs, rhs, desc, mode?, has? = method(s), server?, enabled?, nowait?, expr? }; the first match for a key wins.
@@ -169,7 +166,7 @@ local KEYS = {
   {
     "K",
     function()
-      lsp.buf.hover(DOCS)
+      lsp.buf.hover()
     end,
     "Hover",
   },

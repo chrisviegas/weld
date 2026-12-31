@@ -495,7 +495,8 @@ function Listener:enable()
   assert(not self.enabled, "already enabled")
   self.enabled = true
   self.augroup = vim.api.nvim_create_augroup("weld_scope_" .. self.id, { clear = true })
-  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+  -- FileType: the scope of a file that opens is only known with its language
+  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "FileType" }, {
     group = self.augroup,
     callback = function(ev)
       for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do

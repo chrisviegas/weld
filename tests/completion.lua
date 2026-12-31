@@ -78,6 +78,9 @@ local function run()
         elseif method == "completionItem/resolve" then
           if params.label == "commit" then params.additionalTextEdits = { edit(0, 0, 0, "local commit = 1\n") } end
           params.documentation = "docs of " .. params.label
+          if params.label:match("^compute") then
+            params.documentation = { kind = "markdown", value = "docs of compute\n\n\n\nmore\n---\n```lua\nlocal a\n\n\n```" }
+          end
           return params
         end
       end
@@ -129,6 +132,23 @@ local function run()
     local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
     return vim.iter(lines):any(function(line) return line:match("^docs of") ~= nil end)
   end)]])
+  -- Blank lines one at a time, a line for a rule (as text it makes a heading of the line above), no row for a fence.
+  eq(lua([[
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      local buf = vim.api.nvim_win_get_buf(win)
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      if (lines[1] or ""):match("^docs of") then
+        local ruled, hidden = {}, {}
+        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+          if mark[4].virt_text then table.insert(ruled, mark[2]) end
+          if mark[4].conceal_lines then table.insert(hidden, mark[2]) end
+        end
+        return vim.inspect({ lines, ruled, hidden, vim.api.nvim_win_get_height(win) }, { newline = "", indent = "" })
+      end
+    end
+  ]]), vim.inspect({
+    { "docs of compute", "", "more", "", "```lua", "local a", "", "", "```" }, { 3 }, { 4, 8 }, 7,
+  }, { newline = "", indent = "" }), "documentation")
 
   -- Command line: nothing preselected, <Tab> inserts, options and Lua fields keep their prefix.
   typing("text", "", ":set numberw{menu}")

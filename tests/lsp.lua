@@ -213,25 +213,61 @@ local ok, err = xpcall(function()
   require("weld.venv").activate({ python = second, type = "venv" }, source)
   eq(vim.env.PATH, tmp .. "/other/bin:" .. path, "the previous environment leaves PATH")
 
-  -- focused markdown floats stay rendered under the cursor (no raw &nbsp;, \_ or markdown markers)
+  -- diagnostics: stay at the end of the line even once the cursor rests there
+  vim.cmd.enew()
+  api.nvim_buf_set_lines(0, 0, -1, false, { "one", "  two", "three" })
+  local ns = api.nvim_create_namespace("weld_test")
+  vim.diagnostic.set(ns, 0, { { lnum = 1, col = 2, message = "wrong\nhere", code = "E1", severity = 1 } })
+  local function marks(space, key)
+    local found = api.nvim_buf_get_extmarks(0, space, 0, -1, { details = true })
+    return vim.iter(found):map(function(mark) return mark[4][key] end):totable()
+  end
+  local at_end = vim.diagnostic.get_namespace(ns).user_data.virt_text_ns
+  local text = marks(at_end, "virt_text")
+  eq(#text, 1, "text at the end of the line")
+  api.nvim_win_set_cursor(0, { 2, 0 })
+  vim.cmd.doautocmd("CursorHold")
+  eq(marks(at_end, "virt_text"), text, "stays at the end of the line when the cursor rests")
+  local virt_lines = vim.iter(vim.tbl_values(api.nvim_get_namespaces())):map(function(space)
+    return #marks(space, "virt_lines")
+  end):fold(0, function(a, b) return a + b end)
+  eq(virt_lines, 0, "no virtual lines below the cursor line")
+
+  -- docs: fences go, blank lines come one at a time, a rule is a line across; asking again moves into the float
+  local float_ns = api.nvim_get_namespaces().weld_lsp_float
+  local function lines_of(win) return api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, -1, false) end
+  local doc_opts = { focus_id = "weld_test" }
+  local doc = { "```lua", "local a = 1", "```", "---", "alpha &lt;b&gt;", "", "", "beta", "```", "&lt;", "```", "" }
+  local dbuf, dwin = vim.lsp.util.open_floating_preview(doc, "markdown", doc_opts)
+  eq(lines_of(dwin), { "local a = 1", "", "alpha <b>", "", "beta", "", "&lt;" }, "text")
+  local rule = api.nvim_buf_get_extmarks(dbuf, float_ns, { 1, 0 }, { 1, -1 }, { details = true })[1][4]
+  eq(rule.virt_text[1][1], ("─"):rep(11), "a rule as wide as the text")
+  local code = vim.iter(api.nvim_buf_get_extmarks(dbuf, float_ns, { 0, 0 }, { 0, 4 }, { details = true }))
+  assert(code:any(function(mark) return mark[4].hl_group == "@keyword.lua" end), "code in its language")
+  eq({ api.nvim_win_get_width(dwin), api.nvim_win_get_height(dwin) }, { 13, 7 }, "text and a blank column at each side")
+  local _, again = vim.lsp.util.open_floating_preview({ "x" }, "markdown", doc_opts)
+  eq({ again, api.nvim_win_get_width(dwin) }, { api.nvim_get_current_win(), 13 }, "focused, not grown")
+  api.nvim_win_close(dwin, true)
+
+  -- focused docs stay rendered under the cursor (no raw &nbsp;, \_ or markdown markers), and `K` follows a link
   local hover_opts = { focus_id = "weld_hover_conceal" }
-  local hover_lines = { "&nbsp;&nbsp;dotenv\\_path: `io.StringIO`", "- item" }
+  local hover_lines = { "&nbsp;&nbsp;dotenv\\_path: `io.StringIO`", "[docs](https://a.b)" }
   local hbuf, hwin = vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
   vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
-  local md_ns = api.nvim_get_namespaces().weld_markdown
-  local function has_marks(row)
-    return md_ns and #api.nvim_buf_get_extmarks(hbuf, md_ns, { row, 0 }, { row, -1 }, {}) > 0
-  end
-  assert(vim.wait(2000, function() return has_marks(0) and has_marks(1) end, 20), "hover rendered")
-  api.nvim_win_set_cursor(hwin, { 1, 0 })
-  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
-  vim.wait(100)
-  eq({ vim.wo[hwin].conceallevel, vim.wo[hwin].concealcursor }, { 2, "nvic" }, "hover conceal options")
-  eq(has_marks(0), true, "inline code mark stays on cursor line")
-  api.nvim_win_set_cursor(hwin, { 2, 0 })
-  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
-  vim.wait(100)
-  eq(has_marks(1), true, "bullet mark stays on cursor line")
+  eq(api.nvim_buf_get_lines(hbuf, 0, 1, false), { "  dotenv\\_path: `io.StringIO`" }, "entities")
+  eq({ vim.wo[hwin].conceallevel, vim.wo[hwin].concealcursor }, { 3, "nvic" }, "hover conceal options")
+  local hidden = vim.iter(api.nvim_buf_get_extmarks(hbuf, float_ns, { 0, 0 }, { 0, -1 }, { details = true }))
+    :filter(function(mark) return mark[4].conceal == "" end)
+    :map(function(mark) return lines_of(hwin)[1]:sub(mark[3] + 1, mark[4].end_col) end)
+    :totable()
+  eq(hidden, { "\\", "`", "`" }, "only the marks are hidden")
+  local opened
+  local ui_open = vim.ui.open
+  vim.ui.open = function(url) opened = url end
+  api.nvim_win_set_cursor(hwin, { 2, 2 })
+  vim.api.nvim_feedkeys("K", "x", false)
+  vim.ui.open = ui_open
+  eq(opened, "https://a.b", "link")
   api.nvim_win_close(hwin, true)
 
   -- a picture written inside the text leaves no hole: the Baseline icon is a dot in the color of its state
@@ -247,6 +283,85 @@ local ok, err = xpcall(function()
   assert(api.nvim_win_get_width(pwin) < 60, "as wide as its text, not as the picture")
   api.nvim_win_close(pwin, true)
 
+  -- lines break between words, which may take more rows than cutting them anywhere: the last one is on screen
+  local words = ("x"):rep(25) .. " "
+  local wopts = { focus_id = "weld_hover_words", max_width = 40 }
+  local _, wwin = vim.lsp.util.open_floating_preview({ words:rep(6), "", "last" }, "markdown", wopts)
+  eq({ api.nvim_win_get_height(wwin), api.nvim_win_text_height(wwin, {}).all }, { 8, 8 }, "rows of a wrapped text")
+  api.nvim_win_close(wwin, true)
+
+  -- the float stays on the screen: it moves left only as far as it needs, and goes above when there is no room below
+  vim.cmd.enew()
+  api.nvim_buf_set_lines(0, 0, -1, false, vim.fn["repeat"]({ ("y"):rep(150) }, 60))
+  api.nvim_win_set_cursor(0, { 1, 145 })
+  local wins = #api.nvim_list_wins()
+  local ten = vim.fn["repeat"]({ ("z"):rep(30), "" }, 10)
+  local _, ewin = vim.lsp.util.open_floating_preview(ten, "markdown", { focus_id = "weld_edge" })
+  local function box(win)
+    local at = api.nvim_win_get_position(win)
+    return at[1], at[2], at[1] + api.nvim_win_get_height(win), at[2] + api.nvim_win_get_width(win) + 2
+  end
+  local function cursor_row() return vim.fn.screenpos(0, vim.fn.line("."), vim.fn.col(".")).row end
+  local top, left, bottom, right = box(ewin)
+  eq({ top, right }, { cursor_row(), vim.o.columns }, "below the cursor, against the right edge")
+  vim.cmd("normal! Gzb")
+  vim.cmd.redraw()
+  api.nvim_win_close(ewin, true)
+  _, ewin = vim.lsp.util.open_floating_preview(ten, "markdown", { focus_id = "weld_edge" })
+  top, left, bottom, right = box(ewin)
+  eq(bottom, cursor_row() - 1, "above the cursor")
+  api.nvim_win_close(ewin, true)
+  eq(#api.nvim_list_wins(), wins, "no window of a closed float stays")
+
+  -- a long doc has a scrollbar, which goes away with it
+  local _, lwin = vim.lsp.util.open_floating_preview(vim.fn.map(vim.fn.range(1, 60), '"- " . v:val'), "markdown", { focus_id = "weld_long" })
+  eq({ api.nvim_win_get_height(lwin), #api.nvim_list_wins() }, { 20, wins + 3 }, "at most 20 rows, a bar and its thumb")
+  api.nvim_win_close(lwin, true)
+  eq(#api.nvim_list_wins(), wins, "no scrollbar without its float")
+
+  -- signature help: every signature, with the active parameter marked
+  local signature_server = vim.lsp.start({
+    name = "weld_signature",
+    cmd = function()
+      return {
+        request = function(method, _, callback)
+          local result = {}
+          if method == "initialize" then
+            result = { capabilities = { signatureHelpProvider = { triggerCharacters = { "(", "," } } } }
+          elseif method == "textDocument/signatureHelp" then
+            result = {
+              signatures = {
+                { label = "add(a: int, dd: int)", parameters = { { label = "a: int" }, { label = "dd: int", documentation = "Second." } } },
+                { label = "add(d: str)", documentation = "Text." },
+              },
+              activeSignature = 0,
+              activeParameter = 1,
+            }
+          end
+          vim.schedule(function() callback(nil, result) end)
+          return true, 1
+        end,
+        notify = function() return true end,
+        is_closing = function() return false end,
+        terminate = function() end,
+      }
+    end,
+  }, { bufnr = 0 })
+  assert(vim.wait(2000, function() return #vim.lsp.get_clients({ bufnr = 0, id = signature_server }) > 0 end, 10), "server")
+  api.nvim_buf_set_lines(0, 0, -1, false, { "add" })
+  local function signature_win()
+    return vim.iter(api.nvim_list_wins()):find(function(win) return vim.w[win]["textDocument/signatureHelp"] ~= nil end)
+  end
+  api.nvim_win_set_cursor(0, { 1, 2 })
+  vim.lsp.buf.signature_help()
+  assert(vim.wait(2000, function() return signature_win() ~= nil end, 10), "signature on demand")
+  eq(lines_of(signature_win()), { "add(a: int, dd: int)", "", "- `[dd: int]` Second.", "", "", "add(d: str)", "", "Text." }, "signatures")
+  local active = vim.iter(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(signature_win()), float_ns, 0, -1, { details = true }))
+    :find(function(mark) return mark[4].hl_group == "LspSignatureActiveParameter" end)
+  eq({ active[2], active[3], active[4].end_col }, { 0, 12, 19 }, "active parameter")
+  api.nvim_win_close(signature_win(), true)
+  vim.lsp.get_client_by_id(signature_server):stop(true)
+  vim.cmd("bwipeout!")
 
   -- scrolling an LSP float never leaves empty rows below the last line (even with wrapped lines)
   local long_sig = "(method) def search(" .. string.rep('param: str = "default", ', 30) .. ") -> dict"

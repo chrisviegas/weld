@@ -306,6 +306,14 @@ function M.setup()
     },
   })
 
+  -- Another copy of the queries in the runtime path (nvim-treesitter's) names the same base language again, and Neovim
+  -- would run the patterns of that one twice.
+  local get_files = ts.query.get_files
+  ---@diagnostic disable-next-line: duplicate-set-field
+  ts.query.get_files = function(...)
+    return vim.list.unique(get_files(...))
+  end
+
   -- Predicates used by the vendored queries
   for name, any in pairs({ ["kind-eq?"] = false, ["any-kind-eq?"] = true }) do
     ts.query.add_predicate(name, function(match, _, _, pred)

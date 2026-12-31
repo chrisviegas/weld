@@ -2,6 +2,7 @@
 -- The completion floats: the menu, its documentation and their scrollbars.
 local M = {}
 local api, fn = vim.api, vim.fn
+local screen = require("weld.lsp.float")
 local ns = api.nvim_create_namespace("weld_completion")
 local Kinds = vim.lsp.protocol.CompletionItemKind
 local PADDED = { " ", "", "", " ", "", "", " ", " " }
@@ -261,31 +262,35 @@ end
 local function room()
   if in_cmdline() then
     local row = cmdline_position()
-    return row, vim.o.lines - row - 1
+    return row, screen.bottom() - row - 1
   end
   local cursor = api.nvim_win_get_cursor(0)
   local row = fn.screenpos(0, cursor[1], cursor[2]).row
-  return row - 1, vim.o.lines - row
+  return row - 1, screen.bottom() - row
 end
 
 local function place_docs()
   if not is_open(docs) or not is_open(menu) then return end
   local width = 10
   for _, line in ipairs(api.nvim_buf_get_lines(docs.buf, 0, -1, false)) do width = math.max(width, api.nvim_strwidth(line)) end
-  api.nvim_win_set_width(docs.win, math.min(width, DOCS_WIDTH))
-  api.nvim_win_set_height(docs.win, math.min(api.nvim_win_text_height(docs.win, {}).all, DOCS_HEIGHT))
+  -- A narrower window wraps more, so its height comes after its width.
+  local function fit(columns)
+    api.nvim_win_set_width(docs.win, columns)
+    api.nvim_win_set_height(docs.win, math.min(api.nvim_win_text_height(docs.win, {}).all, DOCS_HEIGHT))
+  end
+  fit(math.min(width, DOCS_WIDTH))
 
   local config = api.nvim_win_get_config(menu.win)
   local origin = config.relative == "win" and api.nvim_win_get_position(config.win) or { 0, 0 }
   local menu_width, menu_height, _, menu_right = measure(menu)
   local row = config.row + origin[1]
-  local col = math.min(config.col + origin[2], vim.o.columns - config.width)
+  local col = math.max(0, math.min(config.col + origin[2], vim.o.columns - config.width))
   local above, below = room()
   local up = row < above
   local space = {
-    n = { up and row or above, vim.o.columns - col },
-    s = { up and below or vim.o.lines - menu_height - row, vim.o.columns - col },
-    e = { up and above or below, vim.o.columns - col - menu_width },
+    n = { up and row or above, menu.right - col },
+    s = { up and below or screen.bottom() - menu_height - row, menu.right - col },
+    e = { up and above or below, menu.right - col - menu_width },
     w = { up and above or below, col },
   }
   local docs_width, docs_height, left, right = measure(docs)
@@ -296,9 +301,13 @@ local function place_docs()
       or math.min(docs_height, space[dir][1], space[dir][2])
     if not best or score > best then side, best = dir, score end
   end
-  local height = math.min(docs_height, space[side][1])
   width = math.min(docs_width, space[side][2]) - left - right
-  if height <= 0 or width <= 0 then return close_float(docs) end
+  if space[side][1] <= 0 or width <= 0 then return close_float(docs) end
+  if width < docs_width - left - right then
+    fit(width)
+    docs_height = api.nvim_win_get_height(docs.win)
+  end
+  local height = math.min(docs_height, space[side][1])
   local beside = up and height > menu_height and menu_height - height or 0
   api.nvim_win_set_config(docs.win, {
     relative = "win", win = menu.win, width = width, height = height,
@@ -325,6 +334,10 @@ function M.position()
     local row, col = unpack(api.nvim_win_get_cursor(0))
     config.relative, config.row = "cursor", down and 1 or -height
     config.col = fn.virtcol({ row, ctx.start }) - fn.virtcol({ row, col }) - 4
+    local at = fn.screenpos(0, row, col + 1).col - 1
+    if at >= menu.right then menu.right = vim.o.columns end
+    local bar = #rows > height and 1 or 0
+    config.col = math.max(-at, math.min(config.col, menu.right - drawn.width - bar - at))
   end
   api.nvim_win_set_config(menu.win, config)
   scrollbar(menu)
@@ -362,6 +375,7 @@ function M.draw(ctx, items, show)
     menu.restore = { buf = api.nvim_get_current_buf(), flags = table.concat(flags) }
     vim.opt_local.formatoptions:remove(flags)
     open_float(menu)
+    menu.right = screen.right(0)
     M.select(selected)
   end
   M.position()
@@ -392,28 +406,6 @@ end
 
 -- Documentation --------------------------------------------------------------
 
---- Highlight part of the docs buffer as `filetype`; a highlighter would colour all of it as one language.
-local function highlight(filetype, first, last)
-  local lang = vim.treesitter.language.get_lang(filetype)
-  local ok, parser = pcall(vim.treesitter.get_parser, docs.buf, lang)
-  if not lang or not ok or not parser then return end
-  parser:parse({ first, last })
-  parser:for_each_tree(function(tree, language)
-    local query = vim.treesitter.query.get(language:lang(), "highlights")
-    if not query then return end
-    for capture, node, metadata in query:iter_captures(tree:root(), docs.buf, first, last) do
-      local name = query.captures[capture]
-      local range = vim.treesitter.get_range(node, docs.buf, metadata[capture])
-      api.nvim_buf_set_extmark(docs.buf, ns, range[1], range[2], {
-        end_line = range[4], end_col = range[5], strict = false,
-        hl_group = name:sub(1, 1) ~= "_" and ("@%s.%s"):format(name, language:lang()) or nil,
-        priority = tonumber(metadata.priority) or vim.hl.priorities.treesitter,
-        conceal = metadata.conceal or (metadata[capture] and metadata[capture].conceal),
-      })
-    end
-  end)
-end
-
 function M.show_docs(item)
   if not is_open(menu) then return end
   local detail = type(item.detail) == "string" and vim.split(item.detail, "[\r\n]+", { trimempty = true }) or {}
@@ -429,18 +421,37 @@ function M.show_docs(item)
     docs.item = item
     -- The documentation may start with its own separator.
     if #detail > 0 and #body > 1 and (body[1] == "---" or body[1] == "***") then table.remove(body, 1) end
+    -- Blank lines come one at a time, fences take no row, and any other separator is one too: as text, it would make a
+    -- heading of the paragraph above it.
+    local text, fences, rules, fenced = {}, {}, {}, false
+    for _, line in ipairs(body) do
+      local fence = line:find("^%s*```") ~= nil
+      if fence then fenced = not fenced end
+      local rule = not fenced and (line == "---" or line == "***")
+      if rule then line = "" end
+      if fenced or rule or line ~= "" or text[#text] ~= "" then text[#text + 1] = line end
+      if fence then fences[#fences + 1] = #text end
+      if rule then rules[#rules + 1] = #text end
+    end
+    body = text
     local lines = vim.list_extend({}, detail)
-    if #detail > 0 and #body > 0 then lines[#lines + 1] = "" end
+    if #detail > 0 and #body > 0 then
+      lines[#lines + 1] = ""
+      table.insert(rules, 0)
+    end
     vim.list_extend(lines, body)
     set_lines(docs, lines)
     api.nvim_buf_clear_namespace(docs.buf, ns, 0, -1)
-    if #detail > 0 then highlight(vim.bo.filetype, 0, #detail) end
-    if #detail > 0 and #body > 0 then
-      api.nvim_buf_set_extmark(docs.buf, ns, #detail, 0, {
+    if #detail > 0 then screen.highlight(docs.buf, ns, 0, #detail, vim.bo.filetype) end
+    if #body > 0 then screen.highlight(docs.buf, ns, #lines - #body, #lines, "markdown") end
+    for _, row in ipairs(rules) do
+      api.nvim_buf_set_extmark(docs.buf, ns, #lines - #body + row - 1, 0, {
         virt_text = { { ("─"):rep(DOCS_WIDTH), "BlinkCmpDocSeparator" } }, virt_text_pos = "overlay",
       })
     end
-    if #body > 0 then highlight("markdown", #lines - #body, #lines) end
+    for _, row in ipairs(fences) do
+      api.nvim_buf_set_extmark(docs.buf, ns, #lines - #body + row - 1, 0, { conceal_lines = "" })
+    end
     require("weld.lsp.baseline").paint(docs.buf)
   end
   open_float(docs)
