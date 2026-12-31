@@ -22,7 +22,7 @@ with the same look, the same keys and the active theme.
 - **No plugin manager.** Nothing to sync, nothing that breaks on its own after an update. One `git pull` updates everything together.
 - **The same fingers.** LazyVim's shortcuts, commands and behavior, checked against the real one.
 - **Fast where it hurt.** The tree opens 4× faster, file search filters 3.6× faster, and a 45,000-line file no longer stalls. [See the numbers](#performance).
-- **The same screen.** Drawn as LazyVim draws it, compared cell by cell with the real one. Colors come from whatever theme is active.
+- **The same screen.** Drawn as LazyVim draws it, compared cell by cell with the real one, with the file tree at the right and the shortcuts menu at the left. Colors come from whatever theme is active.
 - **Leaves your setup alone.** Clone it, run one script, and get a `weld` command next to the `nvim` you already have.
 
 <div align="center">
@@ -61,7 +61,7 @@ You also need a [Nerd Font](https://www.nerdfonts.com).
 <table>
 <tr>
 <td width="50%"><img src="docs/images/search.webp" alt="File search with a preview"><br><b>Find</b> <kbd>Space</kbd> <kbd>Space</kbd><br><sub>Files, text, symbols, Git and more, with a preview beside them.</sub></td>
-<td width="50%"><img src="docs/images/complete.webp" alt="Completion list with the documentation below it"><br><b>Complete</b><br><sub>LSP, snippets, paths and words, with their documentation.</sub></td>
+<td width="50%"><img src="docs/images/complete.webp" alt="Completion list with the documentation beside it"><br><b>Complete</b><br><sub>LSP, snippets, paths and words, with their documentation.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/images/hover.webp" alt="A function's documentation in a floating window"><br><b>Read</b> <kbd>K</kbd><br><sub>Types and documentation without leaving the line.</sub></td>
