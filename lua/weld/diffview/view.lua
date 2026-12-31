@@ -646,7 +646,7 @@ function M.commit_log(view)
         relative = "editor", width = width, height = height, style = "minimal", border = "single", zindex = 50,
         col = math.floor((vim.o.columns - width) / 2), row = math.floor((vim.o.lines - height) / 2),
       })
-      set_options(view.log_win, vim.tbl_extend("force", panel_options, { wrap = true, breakindent = true }))
+      set_options(view.log_win, vim.tbl_extend("force", panel_options, { wrap = true, breakindent = true, cursorline = false }))
     end
   end)
 end
@@ -850,16 +850,16 @@ function M.help(groups)
   for i, row in ipairs(rows) do
     rows[i] = row.title and centred(row.title, "Statement") or row
   end
-  local buf = M.panel_buffer("DiffviewHelpPanel", "DiffviewHelp")
+  local buf = M.panel_buffer("DiffviewPanel", "DiffviewHelp")
   vim.bo[buf].bufhidden = "wipe"
   M.draw(buf, rows)
-  local height = math.min(#rows, vim.o.lines - 3)
+  local height = math.min(#rows, vim.o.lines - 2)
   local previous = api.nvim_get_current_win()
   local win = api.nvim_open_win(buf, true, {
     relative = "editor", width = width, height = height, style = "minimal", border = "single", zindex = 50,
     col = math.floor((vim.o.columns - width) / 2), row = math.max(0, math.floor((vim.o.lines - #rows) / 2)),
   })
-  set_options(win, vim.tbl_extend("force", panel_options, { signcolumn = "no" }))
+  set_options(win, vim.tbl_extend("force", panel_options, { signcolumn = "no", cursorline = false }))
   local function close()
     if valid(win) then
       api.nvim_win_close(win, true)

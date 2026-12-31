@@ -2363,7 +2363,8 @@ function M.statusline(hl_group)
     breadcrumbs = { text = "" }
     breadcrumbs.section = new_section(opts, nil, function()
       breadcrumbs.stale = true
-      vim.cmd.redrawstatus()
+      -- Later: this can run inside nvim_win_call, where a redraw paints a window of another tab.
+      vim.schedule(vim.cmd.redrawstatus)
     end)
     breadcrumbs.section:listen()
     vim.schedule(function()

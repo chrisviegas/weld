@@ -82,7 +82,7 @@ end
 
 --- A commit of a log. o: graph, decorate
 local function commit_node(c, o)
-  local graph = o.graph and { { c.graph or "", "WeldMuted" } } or {}
+  local graph = o.graph and { { c.graph or "", "Include" } } or {}
   local date = M.date(c.rel_date)
   local lines = {
     ui.line(
@@ -93,11 +93,7 @@ local function commit_node(c, o)
         o.decorate and c.refs ~= "" and M.ref_segs(c.refs) or nil,
         { { c.subject } }
       ),
-      {
-        virt = {
-          { " " }, { M.clamp(c.author_name, 30 - math.max(10, #date)), "WeldMuted" }, { M.pad(date, 10), "NeogitSubtleText" }, { "  " },
-        },
-      }
+      { virt = { { " " }, { M.clamp(c.author_name, 30 - math.max(10, #date)), "NeogitGraphAuthor" }, { M.pad(date, 10), "Special" } } }
     ),
   }
   return ui.block(lines, { oid = c.oid })
@@ -106,7 +102,7 @@ end
 local function commit_nodes(commits, o)
   local width = commits[1] and #(commits[1].abbrev or "") + 1 or 0
   return vim.tbl_map(function(c)
-    return c.oid and commit_node(c, o) or ui.line({ { (" "):rep(width) }, { c.graph, "WeldMuted" } })
+    return c.oid and commit_node(c, o) or ui.line({ { (" "):rep(width) }, { c.graph, "Include" } })
   end, commits)
 end
 
@@ -162,12 +158,11 @@ local function commit_view_nodes(info, files)
     end, list)
   end
   return git.merge(
-    { ui.line({ { "Commit ", "NeogitCommitViewHeader" }, { info.arg, "NeogitObjectId" } }) },
+    { ui.line({ { "Commit " .. info.arg } }, { line_hl = "NeogitCommitViewHeader" }) },
     info.arg ~= info.oid and { ui.line({ { info.arg .. " " }, { info.oid, "NeogitObjectId" } }) } or { ui.blank() },
     M.person_lines(info),
     { ui.blank() },
-    lines({ info.description[1] }, "NeogitCommitViewHeader"),
-    lines(vim.list_slice(info.description, 2), "NeogitCommitViewDescription"),
+    lines(info.description, "NeogitCommitViewDescription"),
     { ui.blank() },
     lines(info.signature or {}),
     { ui.blank() },
@@ -479,43 +474,33 @@ function M.history()
   ui.open({
     name = "NeogitGitCommandHistory",
     kind = "popup",
-    title = "Git history",
-    hints = { { "tab", "output" }, { "esc", "close" } },
-    pill = function(view, row)
-      return view.folds[row] ~= nil
-    end,
     maps = {
       n = {
         q = ui.View.close, ["<esc>"] = ui.View.close, ["<tab>"] = ui.View.toggle, ["<c-k>"] = peek("k"), ["<c-j>"] = peek("j"),
       },
     },
     render = function()
-      local nodes = {}
+      local nodes, width = {}, vim.o.columns
       for _, h in ipairs(git.history) do
         if not h.hidden then
           local code = ("%3d"):format(h.code)
-          local info = ("%.0f ms  %s %d"):format(h.time, h.ok and "stdout" or "stderr", #(h.ok and h.stdout or h.stderr))
+          local info = ("(%3.3f ms) [%s %3d]"):format(h.time, h.ok and "stdout" or "stderr", #(h.ok and h.stdout or h.stderr))
           local lines = {
             ui.line({
               { code, h.ok and "NeogitCommandCodeNormal" or "NeogitCommandCodeError" },
-              { " " .. h.cmd },
-              { "   " .. info, "NeogitCommandTime" },
+              { " " .. h.cmd .. (" "):rep(width - #code - #h.cmd - #info - 5) },
+              { info, "NeogitCommandTime" },
             }),
           }
           for _, l in ipairs(git.merge(h.stdout, h.stderr)) do
-            lines[#lines + 1] = ui.line({ { "    " .. l, "NeogitCommandText" } })
+            lines[#lines + 1] = ui.line({ { "  | " .. l, "NeogitCommandText" } })
           end
           nodes[#nodes + 1] = ui.block(lines, { fold = "Command", folded = true })
         end
       end
-      if #nodes == 0 then
-        nodes[1] = ui.line({ { "No commands yet", "WeldFaint" } })
-      end
-      table.insert(nodes, 1, ui.blank())
       return nodes
     end,
   })
-  vim.cmd("normal! j")
 end
 
 return M

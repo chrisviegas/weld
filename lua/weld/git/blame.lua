@@ -130,7 +130,7 @@ end
 --- The hunk of the blamed commit that wrote the line, as popup lines.
 local function commit_hunk(s, info)
   if not info.previous_sha then
-    return { { text = "" }, { text = "File added in commit", marks = { { 0, 20, "WeldMuted" } } } }
+    return { { text = "File added in commit", line_hl = "Title" } }
   end
   local old = s.repo:blob(info.previous_sha .. ":" .. info.previous_filename, info.previous_filename) or { "" }
   local new = s.repo:blob(info.sha .. ":" .. info.filename, info.filename) or { "" }
@@ -154,10 +154,9 @@ local function commit_hunk(s, info)
   local title = ("Hunk %d of %d"):format(i, #hunks)
   local head = title .. " " .. hunk.head
   return vim.list_extend({
-    { text = "" },
     {
       text = head .. guess,
-      marks = { { 0, #title, "WeldGitTitle" }, { #title, #head, "WeldFaint" }, { #head, #head + #guess, "DiagnosticWarn" } },
+      marks = { { 0, #title, "Title" }, { #title, #head, "LineNr" }, { #head, #head + #guess, "WarningMsg" } },
     },
   }, require("weld.git.preview").hunk_lines(hunk, old, new, vim.bo[s.buf].filetype))
 end
@@ -178,20 +177,29 @@ function M.line(s, opts)
   local loading_win
   local loading = vim.defer_fn(function()
     if not stale() then
-      loading_win = preview.popup({ { text = "Loading…", marks = { { 0, 10, "WeldMuted" } } } }, "loading", {})
+      loading_win = preview.popup({ { text = "Loading...", line_hl = "Title" } }, "loading")
     end
   end, 1000)
-  local lines, title
+  local lines
   local info = M.info(s, lnum, { ignore_whitespace = opts.ignore_whitespace })
   if not info or info.sha == NOT_COMMITTED then
-    lines, title = {}, "Not committed yet"
+    lines = { { text = "Not Committed Yet", marks = { { 0, 17, "Label" } } } }
   else
-    local date = os.date("%Y-%m-%d %H:%M", info.author_time)
-    title = info.author
-    lines = { { text = info.abbrev_sha .. "  " .. date, marks = { { 0, #info.abbrev_sha + 2 + #date, "WeldMuted" } } } }
+    local author = info.author .. " "
+    local date = os.date("(%Y-%m-%d %H:%M)", info.author_time)
+    local at = #info.abbrev_sha + 1
+    lines = {
+      {
+        text = info.abbrev_sha .. " " .. author .. date .. ":",
+        marks = {
+          { 0, at - 1, "Directory" },
+          { at, at + #author, "MoreMsg" },
+          { at + #author, at + #author + #date, "Label" },
+        },
+      },
+    }
     if opts.full then
-      local message = (s.repo:git({ "show", "-s", "--format=%B", info.sha })):gsub("%s+$", "")
-      for _, l in ipairs(Repo.lines(message)) do
+      for _, l in ipairs(Repo.lines((s.repo:git({ "show", "-s", "--format=%B", info.sha })))) do
         lines[#lines + 1] = { text = l }
       end
       vim.list_extend(lines, commit_hunk(s, info))
@@ -206,20 +214,41 @@ function M.line(s, opts)
     pcall(api.nvim_win_close, loading_win, true)
   end
   if not stale() then
-    preview.popup(lines, "blame", { title = title })
+    preview.popup(lines, "blame")
   end
 end
 
 -- Buffer -------------------------------------------------------------------------------------
 
---- The newer a line, the nearer to the accent; the oldest fade into the page.
+local function hash_hl(sha)
+  local color, name = 0, ""
+  for _, at in ipairs({ 1, 3, 5 }) do
+    local digit = sha:sub(at, at)
+    local y = tonumber(digit, 16)
+    color = color * 0x100 + math.min(0xdf, 0x20 + math.floor((y * 0x10 + (15 - y)) * 0.75))
+    name = name .. digit
+  end
+  name = "GitSignsBlameColor." .. name
+  api.nvim_set_hl(0, name, { fg = color })
+  return name
+end
+
+--- Recent lines are yellow, then red, and the oldest blue; blended into the background.
 local function heat_hl(min_time, max_time, time)
   local range = math.max(max_time, time) - min_time
-  local step = range ~= 0 and math.floor(math.max(0, time - min_time) / range * 10) or 0
-  local round = require("weld.round")
-  local tones = round.colors()
-  local name = "GitSignsColorTemp" .. step
-  api.nvim_set_hl(0, name, { fg = round.mix(tones.bg, tones.accent, 0.1 + step * 0.09) })
+  local t = range ~= 0 and math.max(0, time - min_time) / range or 0
+  local stops = { { 0, 0, 255 }, { 255, 0, 0 }, { 255, 255, 0 } }
+  local i = math.min(math.floor(t / 0.5), 1)
+  local from, to, at = stops[i + 1], stops[i + 2], (t - i * 0.5) / 0.5
+  local bg = api.nvim_get_hl(0, { name = "Normal" }).bg or (vim.o.background == "light" and 0xffffff or 0)
+  local color = 0
+  for c = 1, 3 do
+    local value = math.floor(from[c] + (to[c] - from[c]) * at)
+    local base = bit.band(bit.rshift(bg, 24 - c * 8), 0xff)
+    color = color * 0x100 + math.floor(value + (base - value) * 0.5)
+  end
+  local name = ("GitSignsColorTemp.fg.%d"):format(color)
+  api.nvim_set_hl(0, name, { fg = color })
   return name
 end
 
@@ -235,23 +264,29 @@ local function render(s, entries, buf, win)
     author_width = math.max(author_width, vim.fn.strdisplaywidth(e.author))
   end
   local lines, marks, heads, width, run_length = {}, {}, {}, 0, 0
+  local hls = {} -- by commit: a call to Neovim for every line is what takes time in long files
   for i, e in ipairs(entries) do
-    local before = entries[i - 1]
+    local before, after = entries[i - 1], entries[i + 1]
+    local more = after and after.sha == e.sha
+    hls[e.sha] = hls[e.sha] or hash_hl(e.sha)
+    local hl = hls[e.sha]
     if before and before.sha == e.sha then
       run_length = run_length + 1
-      lines[i], marks[i] = "", {}
+      lines[i] = more and "│" or "┕"
+      marks[i] = { { 0, #lines[i], hl } }
       if run_length == 1 then
-        lines[i] = " " .. e.summary
-        marks[i][1] = { 1, #lines[i], "WeldMuted" }
+        marks[i][2] = { #lines[i] + 1, #lines[i] + 1 + #e.summary, "Comment" }
+        lines[i] = lines[i] .. " " .. e.summary
       end
     else
       run_length = 0
       heads[i] = true
-      lines[i] = (" %s %s%s %s"):format(
-        e.abbrev_sha, e.author, (" "):rep(author_width - vim.fn.strdisplaywidth(e.author)),
+      local graph = more and "┍" or "╺"
+      lines[i] = ("%s %s %s%s %s"):format(
+        graph, e.abbrev_sha, e.author, (" "):rep(author_width - vim.fn.strdisplaywidth(e.author)),
         os.date("%Y-%m-%d", e.author_time)
       )
-      marks[i] = { { 1, 1 + #e.abbrev_sha, e.sha == NOT_COMMITTED and "WeldFaint" or "WeldAccent" }, { #lines[i] - 10, #lines[i], "WeldFaint" } }
+      marks[i] = { { 0, #graph, hl }, { #graph + 1, #graph + 1 + #e.abbrev_sha, hl } }
       width = math.max(width, vim.fn.strdisplaywidth(lines[i]))
     end
   end
@@ -313,7 +348,6 @@ function M.buffer(s, opts)
   wo.foldcolumn, wo.signcolumn, wo.statuscolumn = "0", "no", ""
   wo.foldenable, wo.number, wo.relativenumber, wo.spell, wo.wrap, wo.list = false, false, false, false, false, false
   wo.scrollbind, wo.winfixwidth = true, true
-  wo.fillchars = "eob: ,vert: " -- the column of ages separates the windows
   if vim.wo[win].winbar ~= "" and wo.winbar == "" then
     -- Keep the lines of both windows level.
     wo.winbar = vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":."):gsub("%%", "%%%%")
@@ -414,11 +448,14 @@ function M.buffer(s, opts)
     end
     -- A commit of one line has no second line for its summary; make room for it.
     if heads[lnum] and heads[lnum + 1] then
+      local hl = hash_hl(info.sha)
       api.nvim_buf_set_extmark(bbuf, ns_hl, lnum - 1, 0, {
-        virt_lines = { { { " " }, { info.summary, "WeldMuted" } } },
+        virt_text = { { "┍", hl } },
+        virt_text_pos = "overlay",
+        virt_lines = { { { "┕", hl }, { " " }, { info.summary, "Comment" } } },
       })
       api.nvim_buf_set_extmark(buf, ns_hl, lnum - 1, 0, {
-        virt_lines = { { { "" } } },
+        virt_lines = { { { (vim.opt.fillchars:get().diff or "-"):rep(1000), "Comment" } } },
         virt_lines_leftcol = true,
       })
     end

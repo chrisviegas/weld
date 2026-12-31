@@ -88,7 +88,7 @@ local function parse_changes(text)
         i = i + 1
       end
       file.path = tokens[i]
-      if not by_path[file.path] then
+      if file.path and not by_path[file.path] then -- git may have been stopped halfway
         by_path[file.path] = file
         files[#files + 1] = file
       end

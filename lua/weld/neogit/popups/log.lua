@@ -116,7 +116,7 @@ return function()
       popup.switch("R", "reflog", "List reflog", equal),
       "Formatting",
       popup.switch("g", "graph", "Show graph", {
-        internal = true, incompatible = { "reverse" }, dependent = { "color" },
+        on = true, internal = true, incompatible = { "reverse" }, dependent = { "color" },
       }),
       popup.switch("d", "decorate", "Show refnames", { on = true, internal = true }),
       popup.switch("S", "show-signature", "Show signatures", equal),
@@ -146,6 +146,9 @@ return function()
         { "L", "local branches", several({ "--branches" }) },
         { "b", "all branches", several({ "--branches", "--remotes" }) },
         { "a", "all references", several({ "--all" }) },
+        { "B", "matching branches" },
+        { "T", "matching tags" },
+        { "m", "merged" },
       },
       {
         "Reflog",
@@ -159,6 +162,7 @@ return function()
           return ask.pick(git.locals())
         end) },
       },
+      { "Other", { "s", "shortlog" } },
     },
     env = { files = #files > 0 and files or nil },
   })

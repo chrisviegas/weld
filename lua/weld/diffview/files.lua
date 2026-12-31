@@ -218,7 +218,10 @@ function Files:refresh(done)
       self.left = self.repo.head_oid
     end
     local before = self:files()
-    local changed = dv.files(self)
+    -- Not while the index is written here: a file on its way to the other section would be in none.
+    local changed = self.repo:lock(function()
+      return dv.files(self)
+    end)
     if #changed.conflicting > 0 then
       self.titles = dv.merge_titles(self.repo)
     end

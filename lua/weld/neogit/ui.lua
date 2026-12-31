@@ -7,8 +7,6 @@
 local M = {}
 
 local api = vim.api
-local look = require("weld.git.look")
-local round = require("weld.round")
 local ns = api.nvim_create_namespace("weld_neogit")
 local ns_context = api.nvim_create_namespace("weld_neogit_context")
 local ns_active = api.nvim_create_namespace("weld_neogit_active")
@@ -30,8 +28,8 @@ local splits = {
   vsplit_left = { split = "left" },
 }
 
---- Show a buffer as neogit's `kind`, and return the window. float: title, hints and pill of a panel over the others
-function M.window(buf, kind, float)
+--- Show a buffer as neogit's `kind`, and return the window.
+function M.window(buf, kind)
   local previous = api.nvim_get_current_win()
   if kind == "auto" then
     kind = vim.o.columns / 2 < 80 and "split" or "vsplit"
@@ -48,28 +46,40 @@ function M.window(buf, kind, float)
     win = api.nvim_get_current_win()
   elseif kind == "floating" then
     local width, height = math.floor(vim.o.columns * 0.8), math.floor(vim.o.lines * 0.7)
-    win = look.float(buf, true, vim.tbl_extend("error", { width = width, height = height }, float or {}))
+    win = api.nvim_open_win(buf, true, {
+      relative = "editor",
+      width = width,
+      height = height,
+      col = (vim.o.columns - width) / 2,
+      row = (vim.o.lines - height) / 2,
+      style = "minimal",
+      border = "rounded",
+    })
   elseif kind == "popup" or kind == "floating_console" then
-    win = look.float(buf, true, vim.tbl_extend("error", {
-      width = math.floor(vim.o.columns * 0.8),
+    win = api.nvim_open_win(buf, true, {
+      relative = "editor",
+      anchor = "SW",
+      width = vim.o.columns,
       height = math.max(1, math.floor(vim.o.lines * 0.3)),
-    }, float or {}))
+      col = 0,
+      row = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus > 0 and 1 or 0),
+      style = "minimal",
+      border = { "─", "─", "─", "", "", "", "", "" },
+      title = kind == "floating_console" and " Git Console " or nil,
+    })
   else
     win = api.nvim_open_win(buf, true, splits[kind] or splits.split)
   end
   vim.w[win].weld_neogit = { kind = kind, previous = previous }
   local wo = vim.wo[win][0]
-  local page = api.nvim_win_get_config(win).relative == ""
-  if page then
-    wo.winhighlight = table.concat({
-      "Normal:NeogitNormal", "Folded:NeogitFold", "SignColumn:NeogitSignColumn", "WinSeparator:NeogitWinSeparator",
-      "CursorLineNr:NeogitCursorLineNr", "CursorLine:NeogitCursorLine", "WinBar:NeogitNormal", "WinBarNC:NeogitNormal",
-    }, ",")
-    wo.statuscolumn = ""
-  end
+  wo.winhighlight = table.concat({
+    "Normal:NeogitNormal", "NormalFloat:NeogitNormalFloat", "FloatBorder:NeogitFloatBorder", "Folded:NeogitFold",
+    "SignColumn:NeogitSignColumn", "WinSeparator:NeogitWinSeparator", "CursorLineNr:NeogitCursorLineNr",
+    "CursorLine:NeogitCursorLine",
+  }, ",")
   wo.number, wo.relativenumber = false, false
-  wo.foldcolumn = "0"
-  wo.signcolumn = page and "yes" or "no"
+  wo.statuscolumn, wo.foldcolumn = "", "0"
+  wo.signcolumn = api.nvim_win_get_config(win).relative == "" and "yes" or "no"
   wo.foldenable, wo.foldlevel, wo.foldminlines, wo.foldtext, wo.foldmethod = true, 99, 0, "", "manual"
   wo.fillchars = "eob: ,fold: "
   wo.list, wo.wrap, wo.spell, wo.colorcolumn = false, false, false, ""
@@ -156,7 +166,9 @@ function M.overview(files, width)
   return vim.tbl_map(function(f)
     return M.line({
       { ("%-" .. (width or 0) .. "s"):format(f.path), "NeogitFilePath" },
-      { ("  %5s  "):format(f.changes), "NeogitSubtleText" },
+      { "  | " },
+      { ("%5s"):format(f.changes), "Number" },
+      { "  " },
       { f.insertions, "NeogitDiffAdditions" },
       { f.deletions, "NeogitDiffDeletions" },
     }, { file = vim.trim(f.path) })
@@ -245,7 +257,7 @@ end
 -- Views --------------------------------------------------------------------------------------
 
 --- Open a view. o: name, kind, maps {n = {}, v = {}}, render(view) → nodes, header, context
---- (highlight the hunk under the cursor), title, hints and pill (of a float), on_close, wipe on hide always.
+--- (highlight the hunk under the cursor), signs (fold markers), on_close, wipe on hide always.
 function M.open(o)
   local buf
   for _, b in ipairs(api.nvim_list_bufs()) do
@@ -264,9 +276,7 @@ function M.open(o)
   M.views[buf] = self
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = false
-  self.win = M.window(buf, o.kind, { title = o.title or o.header, hints = o.hints, pill = o.pill and function(row)
-    return o.pill(self, row)
-  end })
+  self.win = M.window(buf, o.kind)
   self.kind = vim.w[self.win].weld_neogit.kind
   if o.cwd then
     api.nvim_win_call(self.win, function()
@@ -275,13 +285,11 @@ function M.open(o)
   end
   api.nvim_buf_set_name(buf, o.name)
   local wo = vim.wo[self.win][0]
-  local page = api.nvim_win_get_config(self.win).relative == ""
-  if page then
-    wo.cursorline, wo.signcolumn = true, "no"
-    wo.statuscolumn = "%{%v:lua.require'weld.neogit.ui'.statuscolumn()%}"
+  if o.signs then
+    wo.statuscolumn = "%#NeogitSubtleText#%{v:lua.require'weld.neogit.ui'.fold_sign()} "
   end
-  if o.header and page then
-    local text = ("   " .. o.header):gsub("%%", "%%%%")
+  if o.header then
+    local text = (" " .. o.header):gsub("%%", "%%%%")
     text = text:gsub("<%a+>", "%%#NeogitFloatHeaderHighlight#%0%%#NeogitFloatHeader#")
     wo.winbar = "%#NeogitFloatHeader#" .. text
   end
@@ -368,44 +376,14 @@ function View:close()
   end
 end
 
---- Three cells at the left of a page: the mark of a closed section, and the end of the pill on the cursor's row.
-function M.statuscolumn()
+function M.fold_sign()
   local view = M.views[api.nvim_get_current_buf()]
-  local lnum = vim.v.lnum
-  if not view or vim.v.virtnum ~= 0 then
-    return "   "
+  local tag = view and vim.v.virtnum == 0 and view.folds[vim.v.lnum]
+  if tag ~= "Section" and tag ~= "Item" then
+    return " "
   end
-  local closed = view.folds[lnum] == "Section" and vim.fn.foldclosed(lnum) ~= -1
-  local mark = closed and "%#WeldFaint#›" or "%#NeogitNormal# "
-  local line = view.lines[lnum]
-  if vim.v.relnum == 0 and not (line and line.line_hl) then
-    return mark .. "%#WeldPanelEdge#" .. round.LEFT .. "%#NeogitCursorLine# "
-  end
-  return mark .. "%#NeogitNormal#  "
+  return vim.fn.foldclosed(vim.v.lnum) == -1 and "v" or ">"
 end
-
--- The other end of the pill.
-local pills, pill = api.nvim_create_namespace("weld_neogit_pill"), nil
-api.nvim_set_decoration_provider(pills, {
-  on_win = function(_, win, buf)
-    local view = M.views[buf]
-    if not view or view.win ~= win or api.nvim_win_get_config(win).relative ~= "" then
-      return false
-    end
-    -- The three cells of statuscolumn(), not `textoff`: that one is unset while folds change.
-    pill = { row = api.nvim_win_get_cursor(win)[1] - 1, col = api.nvim_win_get_width(win) - 3 - 1 }
-    local line = view.lines[pill.row + 1]
-    return line ~= nil and not line.line_hl
-  end,
-  on_line = function(_, _, buf, row)
-    if row == pill.row then
-      api.nvim_buf_set_extmark(buf, pills, row, 0, {
-        ephemeral = true, virt_text = { { round.RIGHT, "WeldPanelEdge" } }, virt_text_win_col = pill.col,
-        hl_mode = "replace", priority = 300,
-      })
-    end
-  end,
-})
 
 local function fold_keys(node, prefix, visit)
   if node.key then
@@ -491,7 +469,7 @@ function View:draw()
     api.nvim_buf_set_lines(self.buf, 0, -1, false, text)
     for _, m in ipairs(marks) do
       if m[3].end_row and m[3].end_row >= #text then
-        m[3].end_row, m[3].end_col = m[1], #text[m[1] + 1]
+        m[3].end_row, m[3].hl_group, m[3].hl_eol, m[3].line_hl_group = nil, nil, nil, m[3].hl_group
       end
       api.nvim_buf_set_extmark(self.buf, ns, m[1], m[2], m[3])
     end
@@ -528,9 +506,6 @@ function View:draw()
   end
   vim.bo[self.buf].modifiable, vim.bo[self.buf].readonly = false, true
   vim.bo[self.buf].modified = false
-  if self.o.pill and api.nvim_win_is_valid(self.win) then
-    look.move(self.win)
-  end
   if self.o.context then
     self:highlight_context()
   end

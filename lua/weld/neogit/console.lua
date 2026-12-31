@@ -27,9 +27,7 @@ function M:show()
   pcall(api.nvim_buf_set_name, self.buf, "NeogitConsole") -- taken when two commands show theirs
   vim.bo[self.buf].filetype = "NeogitConsole"
   vim.bo[self.buf].readonly = true
-  self.win = require("weld.neogit.ui").window(self.buf, "floating_console", {
-    title = "Git console", hints = { { "^c", "stop" }, { "esc", "close" } },
-  })
+  self.win = require("weld.neogit.ui").window(self.buf, "floating_console")
   self.chan = api.nvim_open_term(self.buf, {})
   api.nvim_chan_send(self.chan, table.concat(self.text))
   vim.schedule(function()

@@ -246,7 +246,7 @@ end
 local function notify(level)
   return function(msg)
     vim.schedule(function()
-      vim.notify(msg, level, { title = "Git", icon = "󰊢" })
+      vim.notify(msg, level, { title = "Neogit", icon = "󰊢" })
     end)
   end
 end

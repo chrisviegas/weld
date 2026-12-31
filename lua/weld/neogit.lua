@@ -38,7 +38,7 @@ end
 
 --- The repository on the page, or else that of the current file.
 local function here()
-  return require("weld.git.home").bar() and require("weld.neogit.git").state.root or require("weld.root").git()
+  return require("weld.git.home").shown() or require("weld.root").git()
 end
 
 --- Open the page. o: cwd (the repository of the current file by default), room, file (show only its commits),
@@ -104,7 +104,51 @@ local function complete(lead, line)
   return vim.list_extend(refs, vim.fn.getcompletion(lead, "file"))
 end
 
+local popups = {
+  "bisect", "branch", "branch_config", "cherry_pick", "commit", "diff", "fetch", "ignore", "log", "merge", "pull", "push",
+  "rebase", "remote", "remote_config", "reset", "revert", "stash", "tag", "worktree",
+}
+
+--- :Neogit [popup] [cwd=dir]: the page, or one of its menus.
+local function neogit(args)
+  local o, popup = {}, nil
+  for _, arg in ipairs(args.fargs) do
+    o.cwd = arg:match("^cwd=(.*)$") or o.cwd
+    if vim.tbl_contains(popups, arg) then
+      popup = arg
+    elseif not vim.startswith(arg, "cwd=") then
+      vim.notify(("Invalid popup %q"):format(arg), vim.log.levels.ERROR, { title = "Neogit" })
+      return
+    end
+  end
+  o.cwd = o.cwd or vim.uv.cwd()
+  if not popup then
+    return M.open(o)
+  end
+  prepare()
+  require("weld.git.repo").async(function()
+    if enter(vim.fs.normalize(vim.fn.fnamemodify(vim.fn.expand(o.cwd), ":p"))) then
+      require("weld.neogit.git").refresh()
+      require("weld.neogit.popups." .. popup)({})
+    end
+  end)
+end
+
+local function complete_neogit(lead)
+  if vim.startswith(lead, "cwd=") then
+    return vim.tbl_map(function(dir)
+      return "cwd=" .. dir
+    end, vim.fn.getcompletion(lead:sub(5), "dir"))
+  end
+  return vim.tbl_filter(function(value)
+    return vim.startswith(value, lead)
+  end, vim.list_extend({ "cwd=" }, popups))
+end
+
 function M.setup()
+  api.nvim_create_user_command("Neogit", neogit, { nargs = "*", desc = "Open Neogit", complete = complete_neogit })
+  vim.keymap.set("n", "<leader>gn", "<cmd>Neogit<cr>", { desc = "Neogit" })
+  vim.keymap.set("n", "<leader>gN", "<cmd>Neogit cwd=%:p:h<cr>", { desc = "Neogit (file dir)" })
   api.nvim_create_user_command("Git", command, { nargs = "*", desc = "The git page, or a git command", complete = complete })
   local function map(lhs, desc, o)
     vim.keymap.set("n", "<leader>g" .. lhs, function()

@@ -5,13 +5,34 @@ local M = {}
 local api = vim.api
 local git = require("weld.git")
 local Hunks = require("weld.git.hunks")
-local look = require("weld.git.look")
 
 local ns_inline = api.nvim_create_namespace("gitsigns_preview_inline")
 local ns_popup = api.nvim_create_namespace("gitsigns_popup")
 local inline -- {buf, win} of the inline preview
 
 -- Captured lines are {text = string, marks = {{start_col, end_col, hl, priority}}} ------------
+
+--- Add the colors of Vim's syntax files, for a language without a parser.
+local function add_syntax(lines, source, first, ft)
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, source)
+  api.nvim_buf_call(buf, function()
+    vim.bo.syntax = ft
+    for i, line in ipairs(lines) do
+      local from, last = 0, 0
+      for col = 0, #line.text do
+        local id = col < #line.text and vim.fn.synIDtrans(vim.fn.synID(first + i - 1, col + 1, 1)) or 0
+        if id ~= last then
+          if last ~= 0 then
+            table.insert(line.marks, { from, col, vim.fn.synIDattr(last, "name"), 50 })
+          end
+          from, last = col, id
+        end
+      end
+    end
+  end)
+  api.nvim_buf_delete(buf, { force = true })
+end
 
 --- Lines first..first+count-1 of a source text with tree-sitter highlights.
 function M.capture(source, first, count, ft)
@@ -22,6 +43,9 @@ function M.capture(source, first, count, ft)
   local lang = vim.treesitter.language.get_lang(ft or "")
   local ok, loaded = pcall(vim.treesitter.language.add, lang)
   if count == 0 or not ok or not loaded then
+    if count > 0 and (ft or "") ~= "" then
+      add_syntax(lines, source, first, ft)
+    end
     return lines
   end
   local text = table.concat(source, "\n")
@@ -96,9 +120,8 @@ function M.close_popup(id)
   end
 end
 
---- Open a cursor popup of captured lines; `line_hl` colours whole lines. o: title, hints; at = "top" is at the top centre
-function M.popup(lines, id, o)
-  lines = vim.list_extend({ { text = "" } }, lines) -- air below the title
+--- Open a cursor popup of captured lines; `line_hl` colours whole lines.
+function M.popup(lines, id)
   local source = api.nvim_get_current_buf()
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
@@ -126,22 +149,14 @@ function M.popup(lines, id, o)
       width = math.max(width, vim.fn.strdisplaywidth(l.text))
     end
   end)
-  local win = look.float(buf, false, vim.tbl_extend("keep", o, { at = "cursor", width = width, height = #lines }))
+  local config = { relative = "cursor", row = 0, col = 1, style = "minimal", border = "none", width = width + 1, height = #lines }
+  local win = api.nvim_open_win(buf, false, config)
   vim.w[win].gitsigns_preview = id
-  local columns = api.nvim_win_get_width(win) - 2 -- without the air at the left
-  for i, line in ipairs(lines) do
-    if line.line_hl and api.nvim_strwidth(line.text) <= columns - 2 then -- air at the right of a coloured line too
-      api.nvim_buf_set_extmark(buf, ns_popup, i - 1, 0, {
-        virt_text = { { "  ", vim.wo[win].winhighlight:match("Normal:(%w+)") } }, virt_text_win_col = columns - 2, priority = 2000,
-      })
-    end
-  end
+  vim.wo[win].signcolumn = "no"
   -- Wrapped lines need more rows.
   local rows = api.nvim_win_text_height(win, {}).all
-  if rows > #lines then
-    look.resize(win, { height = rows })
-  end
-  local config = api.nvim_win_get_config(win)
+  config.height = math.max(1, math.min(rows, vim.o.lines - vim.o.cmdheight))
+  api.nvim_win_set_height(win, config.height)
 
   local group = api.nvim_create_augroup("gitsigns_popup", {})
   local cursor = api.nvim_win_get_cursor(0)
@@ -161,7 +176,7 @@ function M.popup(lines, id, o)
     buffer = source,
     callback = function()
       if api.nvim_win_is_valid(win) and api.nvim_get_current_win() ~= win then
-        api.nvim_win_set_config(win, { relative = config.relative, row = config.row, col = config.col, anchor = config.anchor })
+        api.nvim_win_set_config(win, config)
       end
     end,
   })
@@ -257,7 +272,8 @@ function M.hunk(s)
   end
   old = git.to_buffer(s, old, old[#old] ~= "")
   new = git.to_buffer(s, new, new[#new] ~= "")
-  M.popup(M.hunk_lines(hunk, old, new, ft), "hunk", { title = ("Hunk %d of %d"):format(index, #all) })
+  local lines = { { text = ("Hunk %d of %d"):format(index, #all), line_hl = "Title" } }
+  M.popup(vim.list_extend(lines, M.hunk_lines(hunk, old, new, ft)), "hunk")
 end
 
 -- Inline -------------------------------------------------------------------------------------

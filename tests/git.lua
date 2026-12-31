@@ -33,15 +33,14 @@ end
 check("rows of a panel", function()
   local look = require("weld.git.look")
   local function text(row, room)
-    local chunks, from, to = look.layout(row, room)
-    local line = table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
+    local line = table.concat(vim.tbl_map(function(c) return c[1] end, look.layout(row, room)))
     eq(room, api.nvim_strwidth(line), line)
-    return line, line:sub((from or 0) + 1, to)
+    return line
   end
   local row = { { "* " }, { "new_name.lua", cut = "tail" }, { "  " }, { "lua/some/old", cut = "head" }, right = { { "+1 M" } } }
-  eq({ "* new_name.lua  lua/some/old    +1 M", "new_name.lua" }, { text(row, 36) })
-  eq({ "* new_name.lua  …e/old  +1 M", "new_name.lua" }, { text(row, 28) }) -- the last one gives way first
-  eq({ "* new_na…  …e/old  +1 M", "new_na…" }, { text(row, 23) })
+  eq("* new_name.lua  lua/some/old    +1 M", text(row, 36))
+  eq("* new_name.lua  …e/old  +1 M", text(row, 28)) -- the last one gives way first
+  eq("* new_na…  …e/old  +1 M", text(row, 23))
   text(row, 9)
   eq("", look.fit("long", 0))
 end)
@@ -351,7 +350,7 @@ check("blame", function()
   wait(function() return vim.bo.filetype == "gitsigns-blame" end)
   local text = api.nvim_buf_get_lines(0, 0, -1, true)
   eq(3, #text)
-  assert(text[1]:match("^ %x+ T +%d+%-%d+%-%d+$"), text[1])
+  assert(text[1]:match("^╺ %x+ T +%d+%-%d+%-%d+$"), text[1])
   assert(text[2]:find("Not Committed Yet"), text[2])
   vim.cmd.quit()
 end)
@@ -483,7 +482,7 @@ local function read(name)
   return s
 end
 local function porcelain()
-  return sh("status", "--porcelain")
+  return sh("--no-optional-locks", "status", "--porcelain") -- it must not hold the index while the editor writes it
 end
 
 --- Open the page on the repository.
@@ -581,7 +580,7 @@ check("the page is read once after an action here, and again after a change from
   before = refreshes
   sh("add", "g.txt")
   wait(function() return refreshes > before end, "refresh after git add outside")
-  wait(function() return text():find("Staged  2", 1, true) end, "g.txt is staged here too")
+  wait(function() return text():find("Staged (2)", 1, true) end, "g.txt is staged here too")
   eq("M  f.txt\nM  g.txt\n", porcelain())
 end)
 
@@ -792,7 +791,7 @@ check("the other lists of the page", function()
   assert(sh("stash", "list"):find("much later", 1, true), "renamed")
   on("much later")
   press("<cr>")
-  wait(function() return text():find("+1 -1", 1, true) end, "files of the stash")
+  wait(function() return text():find("a 1, 1", 1, true) end, "files of the stash")
   press("<c-o>")
   on("much later")
   change("x")
@@ -806,6 +805,40 @@ check("the other lists of the page", function()
   press("yy")
   press("q")
   wait(function() return not require("weld.git.home").is_open() end, "closed")
+end)
+
+check("the page shows its lists, the branch and the keys that matter", function()
+  status({ { "f.txt", lines(20), lines(20), two } })
+  local home = api.nvim_get_current_win()
+  local list = api.nvim_win_get_position(home)
+  eq(0, list[2], "the list is at the left")
+  assert(vim.wo[home].winbar:find("TabLineSel# Changes ", 1, true), vim.wo[home].winbar)
+  assert(text():find("Head:     " .. sh("rev-parse", "HEAD"):sub(1, 7) .. " main first", 1, true), text())
+  on("f.txt")
+  press("<tab>")
+  local pane = api.nvim_get_current_win()
+  assert(pane ~= home)
+  wait(function() return vim.wo[pane].winbar:find("stage hunk", 1, true) end, "keys of the diff")
+  press("<tab>")
+  wait(function() return not vim.wo[pane].winbar:find("stage hunk", 1, true) end, "keys of the list")
+  press("L")
+  assert(vim.wo[home].winbar:find("TabLineSel# Branches ", 1, true), vim.wo[home].winbar)
+  local columns = vim.o.columns
+  vim.o.columns = 90
+  wait(function() return api.nvim_win_get_position(home)[1] > api.nvim_win_get_position(pane)[1] end, "the list under the diff")
+  vim.o.columns = columns
+  wait(function() return api.nvim_win_get_position(home)[2] == 0 and api.nvim_win_get_position(pane)[2] > 0 end, "side by side")
+end)
+
+check(":Neogit opens the page or a menu", function()
+  commits("a")
+  vim.cmd("silent! tabonly! | silent! %bwipeout!")
+  vim.cmd("Neogit cwd=" .. dir)
+  wait(function() return vim.bo.filetype == "WeldGit" end, "page")
+  press("q")
+  vim.cmd("Neogit commit cwd=" .. dir)
+  wait(function() return vim.bo.filetype == "NeogitPopup" end, "menu")
+  press("<esc>")
 end)
 
 check("the page opens a file where its change is", function()
@@ -1053,10 +1086,13 @@ check("diffview lists the history while git is still reading it", function()
   vim.env.PATH = bin .. ":" .. path
   local ok, err = pcall(function()
     local v = view("DiffviewFileHistory", function(v) return v.updating and v.opened end)
-    local known = #v.commits
-    assert(known > 20 and known < 60, "commits so far: " .. known)
+    local known
+    wait(function()
+      known = #v.commits
+      return known > 20 and table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("File History (" .. known .. ") (Updating...)", 1, true)
+    end, "commits so far")
+    assert(known < 60, "commits so far: " .. known)
     eq({ "59\n", "60\n" }, { diff_text(v, "a"), diff_text(v, "b") })
-    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("File history  " .. known .. "  updating…", 1, true))
     -- What the user does meanwhile stays: the open file, the cursor and what the panel shows.
     press("<tab>")
     wait(function() return v.entry == v.commits[2].files[1] end, "second commit")

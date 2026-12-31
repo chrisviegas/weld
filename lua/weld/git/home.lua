@@ -1,4 +1,4 @@
--- The git page: a list at the right (changes, branches, commits...) and at the left the diff of what the cursor is on.
+-- The git page: a list at the left (changes, branches, commits...) and at the right the diff of what the cursor is on.
 -- Its keys speak Vim: motions, counts, V, yy, u, <c-r> and . do what they do anywhere else.
 local M = {}
 
@@ -15,7 +15,6 @@ local async = Repo.async
 local NARROW = 100 -- columns below which the list goes under the diff
 
 -- shortcut: one page at a time, as git.state follows one repository; keep a state per page if two are needed.
-local ns_foot = api.nvim_create_namespace("weld_git_home_foot")
 local page ---@type table?
 local saved = {} -- by worktree: the room and the rows of a page that was closed
 
@@ -114,23 +113,29 @@ end
 
 local HINTS = {
   file = { { "s", "stage" }, { "x", "discard" }, { "c", "commit" } },
-  conflict = { { "⏎", "solve" }, { "x", "take a side" }, { "s", "it is solved" } },
+  conflict = { { "<cr>", "solve" }, { "x", "take a side" }, { "s", "it is solved" } },
   staged = { { "u", "unstage" }, { "c", "commit" }, { "x", "discard" } },
-  drilled = { { "⏎", "open" }, { "^o", "back" } },
-  commit = { { "⏎", "files" }, { "J", "join" }, { "R", "reword" }, { "x", "drop" }, { "u", "undo" } },
-  branch = { { "⏎", "switch" }, { "R", "rename" }, { "x", "delete" }, { "b", "new" } },
-  remote = { { "⏎", "switch" }, { "x", "delete" } },
-  tag = { { "⏎", "switch" }, { "x", "delete" } },
-  stash = { { "⏎", "files" }, { "Z", "apply" }, { "R", "rename" }, { "x", "drop" } },
-  tree = { { "⏎", "go there" }, { "x", "remove" }, { "w", "new" } },
-  pr = { { "⏎", "review, merge" }, { "gx", "browser" } },
-  state = { { "⏎", "go on or abort" } },
-  diff = { { "s", "stage hunk" }, { "V s", "lines" }, { "x", "discard" }, { "tab", "back" } },
-  diff_staged = { { "u", "unstage hunk" }, { "V u", "lines" }, { "x", "discard" }, { "tab", "back" } },
-  reading = { { "}", "next hunk" }, { "⏎", "open" }, { "tab", "back" } },
+  drilled = { { "<cr>", "open" }, { "<c-o>", "back" } },
+  commit = { { "<cr>", "files" }, { "J", "join" }, { "R", "reword" }, { "x", "drop" }, { "u", "undo" } },
+  branch = { { "<cr>", "switch" }, { "R", "rename" }, { "x", "delete" }, { "b", "new" } },
+  remote = { { "<cr>", "switch" }, { "x", "delete" } },
+  tag = { { "<cr>", "switch" }, { "x", "delete" } },
+  stash = { { "<cr>", "files" }, { "Z", "apply" }, { "R", "rename" }, { "x", "drop" } },
+  tree = { { "<cr>", "go there" }, { "x", "remove" }, { "w", "new" } },
+  pr = { { "<cr>", "review, merge" }, { "gx", "browser" } },
+  state = { { "<cr>", "go on or abort" } },
+  diff = { { "s", "stage hunk" }, { "V s", "lines" }, { "x", "discard" }, { "<tab>", "back" } },
+  diff_staged = { { "u", "unstage hunk" }, { "V u", "lines" }, { "x", "discard" }, { "<tab>", "back" } },
+  reading = { { "}", "next hunk" }, { "<cr>", "open" }, { "<tab>", "back" } },
 }
 
---- The keys that matter now, as many as fit, in a quiet line at the bottom left of the page.
+local function set_winbar(win, text)
+  if valid(win) and vim.wo[win].winbar ~= text then
+    api.nvim_set_option_value("winbar", text, { win = win, scope = "local" })
+  end
+end
+
+--- The keys that matter now, as many as fit, over the diff.
 function Page:hints()
   local win = self.pane.win
   if not valid(win) then
@@ -147,43 +152,25 @@ function Page:hints()
   elseif kind == "head" then
     kind = ({ staged = "staged", changes = "file" })[row.head]
   end
-  local room = api.nvim_win_get_width(win) - 4
-  local text, spans = "  ", {}
-  local hints = {}
-  for _, hint in ipairs(vim.list_extend(vim.list_slice(HINTS[kind] or {}), { { "g?", "keys" } })) do
-    local used = look.width_of(hint[1] .. hint[2]) + 4
-    if used <= room or hint[1] == "g?" and #hints > 0 then
-      if used > room then
-        table.remove(hints)
-      end
-      hints[#hints + 1] = hint
-      room = room - used
+  local room, parts = api.nvim_win_get_width(win) - #"Hint: ", {}
+  for _, hint in ipairs(vim.list_extend({ { "?", "help" } }, HINTS[kind] or {})) do
+    room = room - #hint[1] - #hint[2] - 4
+    if room >= 0 then
+      parts[#parts + 1] = ("%%#NeogitPopupActionKey#%s%%* %s"):format(hint[1], hint[2])
     end
   end
-  for _, hint in ipairs(hints) do
-    spans[#spans + 1] = { #text, #text + #hint[1], "WeldMuted" }
-    text = text .. hint[1] .. " "
-    spans[#spans + 1] = { #text, #text + #hint[2], "WeldFaint" }
-    text = text .. hint[2] .. "   "
+  local help = table.remove(parts, 1) -- it stands last, but has its place first
+  parts[#parts + 1] = help
+  set_winbar(win, "%#NeogitSubtleText#Hint: %*" .. table.concat(parts, "%#NeogitSubtleText# | %*"))
+end
+
+--- The lists, over the one that is open.
+function Page:tabs()
+  local parts = {}
+  for _, name in ipairs(rooms.list) do
+    parts[#parts + 1] = ("%%#%s# %s "):format(name == self.room and "TabLineSel" or "TabLine", name)
   end
-  local buf = valid(self.foot) and api.nvim_win_get_buf(self.foot) or api.nvim_create_buf(false, true)
-  api.nvim_buf_set_lines(buf, 0, -1, false, { "", text })
-  for _, span in ipairs(spans) do
-    api.nvim_buf_set_extmark(buf, ns_foot, 1, span[1], { end_col = span[2], hl_group = span[3] })
-  end
-  local config = {
-    relative = "win", win = win, anchor = "SW", col = 0,
-    row = api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0), -- row 0 is the one below the window bar
-    width = api.nvim_win_get_width(win), height = 2, focusable = false, zindex = 20,
-  }
-  if valid(self.foot) then
-    api.nvim_win_set_config(self.foot, config)
-  else
-    vim.bo[buf].bufhidden = "wipe"
-    self.foot = api.nvim_open_win(buf, false, vim.tbl_extend("error", config, { style = "minimal", noautocmd = true }))
-    api.nvim_set_option_value("winhighlight", "NormalFloat:Normal", { win = self.foot })
-    api.nvim_set_option_value("winbar", "", { win = self.foot, scope = "local" })
-  end
+  set_winbar(self.win, table.concat(parts) .. "%#TabLineFill#")
 end
 
 --- Read and draw what the cursor is on; at once, or when it rests for a moment.
@@ -211,10 +198,10 @@ function Page:preview(at_once)
   end
 end
 
---- The same rows, for another width or other colors.
+--- The same rows, for another width.
 function Page:paint()
   if #self.rows > 0 then
-    look.draw(self.sheet, self.rows)
+    look.draw(self.list, self.win, self.rows)
     self:hints()
   end
 end
@@ -230,15 +217,16 @@ function Page:draw(at)
   if self.drill then
     self.rows = rooms.drill(self.drill)
   elseif data == nil then
-    self.rows = { { { room.slow and "Asking GitHub…" or "Reading…", "WeldFaint" }, plain = true } }
+    self.rows = { { { room.slow and "Asking GitHub…" or "Reading…", "NeogitSubtleText" } } }
   else
     self.rows = room.rows(data, self)
   end
-  look.draw(self.sheet, self.rows)
+  self.rows = vim.list_extend(rooms.header(), self.rows)
+  look.draw(self.list, self.win, self.rows)
+  self:tabs()
   local row = at and snap(self.rows, math.min(math.max(at, 1), #self.rows), 1) or place(self.rows, old, id)
   api.nvim_win_set_cursor(self.win, { row, 0 })
   self.last = row
-  look.settle(self.sheet)
   if self:current() and self:current().id then
     self.ids[self:where()] = self:current().id
   end
@@ -275,7 +263,6 @@ function Page:reload(at)
         if page == self and self.room == name then
           self:draw()
           self:preview(true)
-          vim.cmd.redrawstatus()
         end
       end
       local data = room.load(self, partial)
@@ -287,7 +274,6 @@ function Page:reload(at)
         self:draw(at)
         self:preview(true)
       end
-      vim.cmd.redrawstatus()
     until not self.again
   end, debug.traceback)
   self.loading = false
@@ -355,7 +341,7 @@ function Page:enter(name)
   end
   self.drill = nil
   self.room = name
-  vim.cmd.redrawstatus()
+  self:tabs()
   if self.data[name] ~= nil then
     self:draw()
     self:preview(true)
@@ -691,7 +677,7 @@ end
 local function copy(lines, kind)
   if #lines > 0 then
     fn.setreg(vim.v.register, table.concat(lines, "\n"), kind)
-    api.nvim_echo({ { #lines > 1 and #lines .. " lines copied" or "Copied " .. lines[1], "WeldMuted" } }, false, {})
+    api.nvim_echo({ { #lines > 1 and #lines .. " lines copied" or "Copied " .. lines[1] } }, false, {})
   end
 end
 
@@ -1074,23 +1060,33 @@ function Page:detach()
   end
 end
 
---- Put the list at the right, or under the diff where there is no room.
+local function set_options(win, more)
+  for name, value in pairs(vim.tbl_extend("error", {
+    number = false, relativenumber = false, foldcolumn = "0", statuscolumn = "", colorcolumn = "", list = false, spell = false,
+    cursorline = true, cursorlineopt = "line", foldenable = false,
+    winhighlight = "Normal:NeogitNormal,SignColumn:NeogitSignColumn,WinSeparator:NeogitWinSeparator,CursorLine:NeogitCursorLine,"
+      .. "WinBar:NeogitNormal,WinBarNC:NeogitNormal",
+  }, more)) do
+    api.nvim_set_option_value(name, value, { win = win, scope = "local" })
+  end
+end
+
+--- Put the list at the left, or under the diff where there is no room.
 function Page:layout()
-  local side = vim.o.columns < NARROW and "below" or "right"
-  local size = side == "right" and math.min(math.max(math.floor(vim.o.columns * 0.42), 50), 76) or math.floor(vim.o.lines * 0.45)
-  if self.sheet.side ~= side or not valid(self.win) then
-    self.sheet.side = side
+  local side = vim.o.columns < NARROW and "below" or "left"
+  if self.side ~= side or not valid(self.win) then
+    self.side = side
     if valid(self.win) then
       api.nvim_win_set_config(self.win, { split = side, win = self.pane.win })
     else
       self.win = api.nvim_open_win(self.list, true, { split = side, win = self.pane.win })
+      set_options(self.win, { wrap = false, signcolumn = "yes", winfixwidth = true, winfixheight = true })
     end
-    look.dress(self.sheet, self.win)
   end
-  if side == "right" then
-    api.nvim_win_set_width(self.win, size)
+  if side == "left" then
+    api.nvim_win_set_width(self.win, math.min(math.max(math.floor(vim.o.columns * 0.42), 50), 76))
   else
-    api.nvim_win_set_height(self.win, size)
+    api.nvim_win_set_height(self.win, math.floor(vim.o.lines * 0.45))
   end
 end
 
@@ -1116,19 +1112,10 @@ local function build(o)
     vim.cmd("tab sbuffer " .. pane_buf)
   end
   self.tab, self.pane.win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
-  for name, value in pairs({
-    number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", statuscolumn = "", colorcolumn = "", wrap = false,
-    list = true, spell = false, cursorline = false, foldenable = false, fillchars = "eob: ,horiz: ,vert: ",
-    winhighlight = "WinBar:Normal,WinBarNC:Normal,"
-      .. "SnacksDiffAdd:WeldGitDiffAdd,SnacksDiffDelete:WeldGitDiffDelete",
-    winbar = " ", listchars = "extends:\u{203a},precedes:\u{2039},tab:  ",
-  }) do
-    api.nvim_set_option_value(name, value, { win = self.pane.win, scope = "local" })
-  end
-  self.sheet = look.sheet(list, "right", function()
-    self:paint()
-  end)
-  self.sheet.side, self.sheet.page = nil, true
+  set_options(self.pane.win, { wrap = false, signcolumn = "no" })
+  -- a sign where a line goes on
+  api.nvim_set_option_value("listchars", "extends:\u{203a},precedes:\u{2039},tab:  ", { win = self.pane.win, scope = "local" })
+  api.nvim_set_option_value("list", true, { win = self.pane.win, scope = "local" })
   self:layout()
   list_maps(list)
   diff_maps(pane_buf)
@@ -1179,9 +1166,13 @@ local function build(o)
   on("VimResized", {}, vim.schedule_wrap(function()
     if page == self and valid(self.pane.win) then
       self:layout()
-      self:paint()
     end
   end))
+  on("WinResized", {}, function()
+    if vim.tbl_contains(vim.v.event.windows, self.win) then
+      self:paint()
+    end
+  end)
   on("WinClosed", {}, function(ev)
     local win = tonumber(ev.match)
     if win == self.win or win == self.pane.win then
@@ -1223,7 +1214,6 @@ function M.close(stay)
       pcall(api.nvim_win_close, win, true)
     end
   end
-  drop(self.foot)
   if self.alone and not stay then
     vim.cmd("confirm qall")
     return
@@ -1305,17 +1295,9 @@ function M.go_to(path)
   return false
 end
 
---- For the bar at the bottom: the rooms and the branch, when the page is on screen.
-function M.bar()
-  local s = git.state
-  if not visible() or not s then
-    return
-  end
-  local remote = s.push or s.upstream or {}
-  return {
-    rooms = rooms.list, room = page.room, branch = s.branch or s.oid and s.oid:sub(1, 7) or s.head or "",
-    ahead = #(remote.unmerged or {}), behind = #((s.upstream or {}).unpulled or {}),
-  }
+--- The root of the repository on screen.
+function M.shown()
+  return visible() and git.state and git.state.root or nil
 end
 
 return M

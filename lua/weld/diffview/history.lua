@@ -263,7 +263,7 @@ function History:refresh()
   self.updating = true
   self.single = is_single(self)
   self:render()
-  local stream, draw_at = {}, nil
+  local stream, draw_at, waiting = {}, nil, false
   self.reading = stream
   local function current()
     return self.reading == stream and api.nvim_tabpage_is_valid(self.tab)
@@ -279,6 +279,13 @@ function History:refresh()
     elseif start >= draw_at then
       self:render()
     else
+      if not waiting then
+        waiting = true -- git may have nothing more to say for a while
+        vim.defer_fn(function()
+          waiting = false
+          stream.on_commits(commits)
+        end, math.ceil((draw_at - start) / 1e6))
+      end
       return
     end
     -- A long list takes a while to draw: leave most of the time to the keys.
@@ -402,7 +409,7 @@ local function option_panel(view)
     end
     for _, s in ipairs(switches) do
       local name = s[2]:gsub("%-", "_")
-      add(s[1], s[3], "--" .. s[2], view.opts[name], function()
+      add(s[1], s[3], "--" .. s[2], view.opts[name] and (name ~= "follow" or view.single), function()
         view.opts[name] = not view.opts[name] or nil
         draw()
       end)

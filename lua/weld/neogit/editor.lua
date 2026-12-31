@@ -65,7 +65,7 @@ local function staged_diff()
   end
   local files, summary = git.parse_stat(stats)
   return git.merge(
-    { ui.line({ { "Staged changes", "NeogitSectionHeader" }, { "  " .. vim.trim(summary), "NeogitSubtleText" } }) },
+    { ui.line({ { "Staged Changes", "NeogitFloatHeaderHighlight" } }), ui.line({ { summary } }) },
     ui.overview(files),
     { ui.blank() },
     vim.tbl_map(ui.diff_node, diffs)
@@ -78,7 +78,8 @@ local function create(file, kind, ft)
   vim.fn.bufload(buf)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable, vim.bo[buf].readonly = true, false
-  local win = ui.window(buf, kind, { title = vim.fs.basename(file) == "TAG_EDITMSG" and "Tag message" or "Description" })
+  local win = ui.window(buf, kind)
+  vim.wo[win][0].colorcolumn = vim.go.colorcolumn
   vim.bo[buf].filetype = ft
   return buf, win
 end

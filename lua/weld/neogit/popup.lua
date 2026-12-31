@@ -3,14 +3,14 @@
 --
 -- open{ name, args = {...}, config = {...}, actions = {{...}, ...}, env, highlight, bold }
 --   args and config: heading strings, switch{}, option{} and variable{}
---   actions: columns of heading strings, {} (a gap) and { keys, description, fn(popup) }
+--   actions: columns of heading strings, {} (a gap) and { keys, description, fn(popup) };
+--     neogit lists some actions it doesn't have: those come without fn
 -- An action or argument that doesn't apply is false.
 local M = {}
 
 local api = vim.api
 local ask = require("weld.neogit.ask")
 local git = require("weld.neogit.git")
-local look = require("weld.git.look")
 local settings = require("weld.neogit.settings")
 local ui = require("weld.neogit.ui")
 local async = require("weld.git.repo").async
@@ -177,33 +177,24 @@ end
 -- Rendering ----------------------------------------------------------------------------------
 
 local function choices(item, prefix, suffix)
-  local segs, on = {}, false
+  local segs, on = { { "[", "NeogitPopupConfigDisabled" } }, false
   for _, o in ipairs(item.options) do
     if o.display ~= "" and (not o.condition or o.condition()) then
-      if #segs > 0 then
-        segs[#segs + 1] = { prefix and "|" or "  ", "NeogitPopupConfigDisabled" }
+      if #segs > 1 then
+        segs[#segs + 1] = { "|", "NeogitPopupConfigDisabled" }
       end
       local current = item.value == o.value
       on = on or current
       segs[#segs + 1] = { o.display, current and "NeogitPopupConfigEnabled" or "NeogitPopupConfigDisabled" }
     end
   end
+  segs[#segs + 1] = { "]", "NeogitPopupConfigDisabled" }
   local hl = on and "NeogitPopupConfigEnabled" or "NeogitPopupConfigDisabled"
   return git.merge(prefix and { { prefix, hl } }, segs, suffix and { { suffix, hl } })
 end
 
 function Popup:nodes()
-  local nodes = { ui.blank() }
-  local names, descriptions = 0, 0 -- the widest ones: what follows them is a column
-  for _, v in ipairs(self.config) do
-    names = math.max(names, type(v) == "table" and api.nvim_strwidth(v.name) or 0)
-  end
-  for _, arg in ipairs(self.args) do
-    descriptions = math.max(descriptions, type(arg) == "table" and api.nvim_strwidth(arg.description) or 0)
-  end
-  local function column(text, width)
-    return "  " .. text .. (" "):rep(width - api.nvim_strwidth(text) + 3)
-  end
+  local nodes = {}
   local function title(text)
     nodes[#nodes + 1] = ui.line({ { text, "NeogitPopupSectionTitle" } })
   end
@@ -221,7 +212,7 @@ function Popup:nodes()
         nodes[#nodes + 1] = ui.line(
           git.merge({
             { v.passive and " " or table.concat(vim.split(v.key, ""), " "), "NeogitPopupConfigKey" },
-            { column(v.name, names), "WeldMuted" },
+            { " " .. v.name .. " " },
           }, value),
           { arg = v }
         )
@@ -241,9 +232,8 @@ function Popup:nodes()
         title(arg)
       else
         local value
-        local on = arg.type == "switch" and arg.enabled or arg.type == "option" and (arg.value or "") ~= ""
         if arg.type == "option" then
-          local hl = on and "NeogitPopupOptionEnabled" or "NeogitPopupOptionDisabled"
+          local hl = (arg.value or "") ~= "" and "NeogitPopupOptionEnabled" or "NeogitPopupOptionDisabled"
           value = { { arg.prefix .. arg.cli .. arg.separator .. (arg.value or ""), hl } }
         elseif arg.options then
           value = choices(arg, arg.prefix, arg.suffix)
@@ -252,7 +242,7 @@ function Popup:nodes()
         end
         local key_hl = arg.type == "option" and "NeogitPopupOptionKey" or "NeogitPopupSwitchKey"
         nodes[#nodes + 1] = ui.line(
-          git.merge({ { arg.key_prefix .. arg.key, key_hl }, { column(arg.description, descriptions), not on and "WeldMuted" or nil } }, value),
+          git.merge({ { arg.key_prefix .. arg.key, key_hl }, { " " .. arg.description .. " (" } }, value, { { ")" } }),
           { arg = arg }
         )
       end
@@ -263,12 +253,6 @@ function Popup:nodes()
   local cells, widths, rows = {}, {}, 0
   for c, group in ipairs(self.actions) do
     cells[c], widths[c] = {}, 0
-    local keys = 0
-    for _, action in ipairs(group) do
-      if type(action) == "table" and action[1] then
-        keys = math.max(keys, api.nvim_strwidth(type(action[1]) == "table" and table.concat(action[1], ",") or action[1]))
-      end
-    end
     for r, action in ipairs(group) do
       local segs
       if type(action) == "string" then
@@ -277,12 +261,11 @@ function Popup:nodes()
         segs = {}
       else
         segs = {}
-        local pad = keys + 2
+        local off = not action[3] and "NeogitPopupActionDisabled" or nil
         for i, key in ipairs(type(action[1]) == "table" and action[1] or { action[1] }) do
-          vim.list_extend(segs, { { i > 1 and "," or "" }, { key, "NeogitPopupActionKey" } })
-          pad = pad - api.nvim_strwidth(key) - (i > 1 and 1 or 0)
+          vim.list_extend(segs, { { i > 1 and "," or "", off }, { key, "NeogitPopupActionKey" } })
         end
-        segs[#segs + 1] = { (" "):rep(pad) .. action[2] }
+        segs[#segs + 1] = { " " .. action[2], off }
       end
       local width = 0
       for _, s in ipairs(segs) do
@@ -298,7 +281,7 @@ function Popup:nodes()
     for c = 1, #cells do
       local cell = cells[c][r] or { segs = {}, width = 0 }
       vim.list_extend(segs, cell.segs)
-      segs[#segs + 1] = { (" "):rep(widths[c] - cell.width + (c == #cells and 0 or 4)) }
+      segs[#segs + 1] = { (" "):rep(widths[c] - cell.width + (c == #cells and 0 or c == 1 and 6 or 3)) }
     end
     nodes[#nodes + 1] = ui.line(segs)
   end
@@ -331,19 +314,6 @@ local function exclusive(fn)
   end)
 end
 
---- As wide and high as its text.
-function Popup:fit()
-  local width = 0
-  for _, line in ipairs(self.view.lines) do
-    local used = 0
-    for _, seg in ipairs(line.segs) do
-      used = used + api.nvim_strwidth(seg[1] or "")
-    end
-    width = math.max(width, used)
-  end
-  look.resize(self.view.win, { width = width, height = #self.view.lines + 1 })
-end
-
 function Popup:close()
   if self.view then
     local view = self.view
@@ -369,7 +339,6 @@ function Popup:change(arg)
     if self.view and self.view:valid() then
       self.view:focus()
       self.view:render()
-      self:fit()
     end
     if not ok then
       git.error(err)
@@ -418,6 +387,10 @@ function Popup:maps()
       if type(action) == "table" and action[1] then
         for _, key in ipairs(type(action[1]) == "table" and action[1] or { action[1] }) do
           maps[key] = function()
+            if not action[3] then
+              git.warn(action[2] .. " has not been implemented yet")
+              return
+            end
             self:close()
             exclusive(function()
               action[3](self)
@@ -460,11 +433,6 @@ function M.open(def)
     name = def.name,
     ft = "NeogitPopup",
     kind = "popup",
-    title = def.name:match("^Neogit(.-)Popup$"):gsub("(%l)(%u)", "%1 %2"),
-    hints = { { "esc", "close" } },
-    pill = function(row)
-      return self.view and self.view:get("arg", row) ~= nil
-    end,
     maps = { n = self:maps() },
     render = function()
       return self:nodes()
@@ -483,7 +451,8 @@ function M.open(def)
     end,
   })
   local win = self.view.win
-  self:fit()
+  api.nvim_win_set_height(win, math.min(#self.view.lines + 1, vim.o.lines - 4))
+  vim.wo[win][0].cursorline = false
   for _, name in ipairs(def.highlight or { git.state.branch or git.state.head }) do
     vim.fn.matchadd("NeogitPopupBranchName", name, 100, -1, { window = win })
   end

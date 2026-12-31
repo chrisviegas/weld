@@ -25,12 +25,15 @@ local function age(time)
 end
 
 local function head(id, text, count, more)
-  local row = { { text, "WeldGitTitle", cut = "tail" }, { count and count ~= 0 and "  " .. count or "", "WeldFaint" }, id = "#" .. id, kind = "head", head = id }
+  local row = {
+    { text, "NeogitSectionHeader", cut = "tail" }, { count and count ~= 0 and " (" .. count .. ")" or "", "NeogitSectionHeaderCount" },
+    id = "#" .. id, kind = "head", head = id,
+  }
   return vim.tbl_extend("error", row, more or {})
 end
 
 local function note(text, group)
-  return { { text, group or "WeldFaint", cut = "tail" } }
+  return { { text, group or "NeogitSubtleText", cut = "tail" } }
 end
 
 --- A group of rows under its title, with air above.
@@ -45,54 +48,54 @@ local function section(rows, title, list, empty)
   end
 end
 
-local function count(numbers)
-  return numbers and ("+%s -%s"):format(numbers[1], numbers[2]) or ""
-end
-
 --- item: {name, original_name, mode}; numbers: lines added and removed
 local function file_row(id, item, numbers)
   local path = item.name:gsub("/$", "")
   local folder = path ~= item.name
-  local icon, icon_hl = look.CLOSED, "WeldAccent"
+  local icon, icon_hl = "\u{e5ff}", "Directory"
   if not folder then
     icon, icon_hl = require("weld.icons").file(path)
   end
   local dir = vim.fs.dirname(path)
   local mode = git.is_unmerged(item.mode) and "!" or item.mode
-  local hl = look.status(mode == "!" and "U" or mode)
   local from = item.original_name and "← " .. item.original_name or dir ~= "." and dir or ""
   if item.submodule then
     from = item.submodule
   end
-  return {
-    { icon .. " ", icon_hl }, { vim.fs.basename(path), hl, cut = "tail" }, { "  " }, { from, "WeldFaint", cut = "head" },
-    right = { { count(numbers) .. "  ", "WeldFaint" }, { mode, hl } },
+  local row = {
+    { mode .. " ", look.status(mode) }, { icon .. " ", icon_hl }, { vim.fs.basename(path), cut = "tail" },
     id = id, kind = "file", item = item,
   }
+  if numbers then
+    vim.list_extend(row, {
+      { " " .. numbers[1], "NeogitDiffAdditions" }, { ", " }, { tostring(numbers[2]), "NeogitDiffDeletions" },
+    })
+  end
+  return vim.list_extend(row, { { " " }, { from, "NeogitSubtleText", cut = "head" } })
 end
 
 local function commit_row(c, unpushed)
   if not c.oid then
-    return { { (" "):rep(8) }, { c.graph, "WeldFaint" } }
+    return { { (" "):rep(8) }, { c.graph, "Include" } }
   end
-  local row = { { c.abbrev, "WeldFaint" }, { " " .. (c.graph or ""), "WeldFaint" }, id = c.oid, kind = "commit", oid = c.oid, commit = c }
-  row[#row + 1] = c.type and { c.type .. " ", "WeldMuted" } or nil
-  row[#row + 1] = { c.subject, cut = "tail" }
+  local row = { { c.abbrev .. " ", "NeogitObjectId" }, { c.graph or "", "Include" }, id = c.oid, kind = "commit", oid = c.oid, commit = c }
+  row[#row + 1] = (c.graph or "") ~= "" and { " " } or nil
   if (c.refs or "") ~= "" then
     -- The first name; the diff pane has them all.
-    row[#row + 1] = { "  " }
     local names = 0
     for _, seg in ipairs(require("weld.neogit.views").ref_segs(c.refs)) do
       if seg[1] == " " then
         names = names + 1
       elseif names == 0 then
-        seg.cut = "tail"
         row[#row + 1] = seg
       end
     end
-    row[#row + 1] = names > 1 and { " +" .. names - 1, "WeldFaint" } or nil
+    row[#row + 1] = names > 1 and { " +" .. names - 1, "NeogitSubtleText" } or nil
+    row[#row + 1] = { " " }
   end
-  row.right = { unpushed and unpushed[c.oid] and { "↑ ", "WeldAccent" } or { "" }, { c.rel or age(c.unix_date), "WeldFaint" } }
+  row[#row + 1] = c.type and { c.type .. " ", "NeogitSubtleText" } or nil
+  row[#row + 1] = { c.subject, cut = "tail" }
+  row.right = { unpushed and unpushed[c.oid] and { "↑ ", "NeogitGraphCyan" } or { "" }, { c.rel or age(c.unix_date), "Special" } }
   return row
 end
 
@@ -285,8 +288,8 @@ M.rooms.Changes = {
     local state = M.state_text()
     if state then
       rows[1] = {
-        { state.title, "WeldGitTitle" }, { "  " .. state.text, "WeldMuted", cut = "tail" },
-        right = { { "⏎", "WeldMuted" }, { " " .. state.hint, "WeldFaint" } }, id = "#state", kind = "state", popup = state.popup,
+        { state.title, "NeogitSectionHeader" }, { " " .. state.text, "NeogitBranch", cut = "tail" },
+        right = { { "<cr>", "NeogitPopupActionKey" }, { " " .. state.hint } }, id = "#state", kind = "state", popup = state.popup,
       }
     end
     local conflicts, changed, staged = {}, {}, {}
@@ -354,14 +357,12 @@ local function branch_row(b, kind, root)
   local elsewhere = b.tree and b.tree ~= root
   local track = (b.ahead and "↑" .. b.ahead or "") .. (b.ahead and b.behind and " " or "") .. (b.behind and "↓" .. b.behind or "")
   local row = {
-    { b.name, b.current and "WeldGitOpen" or nil, cut = "tail" },
-    { elsewhere and "  in " .. vim.fs.basename(b.tree) or b.gone and "  gone from the remote" or "", "WeldFaint", cut = "tail" },
-    right = { { track ~= "" and track .. "  " or "", "WeldAccent" }, { age(b.date), "WeldFaint" } },
+    { b.name, ({ branch = b.current and "NeogitBranchHead" or "NeogitBranch", remote = "NeogitRemote", tag = "NeogitTagName" })[kind], cut = "tail" },
+    { elsewhere and " in " .. vim.fs.basename(b.tree) or b.gone and " gone from the remote" or "", "NeogitSubtleText", cut = "tail" },
+    right = { { track ~= "" and track .. "  " or "", "NeogitGraphCyan" }, { age(b.date), "Special" } },
     id = kind .. ":" .. b.name, kind = kind, name = b.name, oid = b.oid, branch = b,
   }
-  if kind == "branch" then
-    table.insert(row, 1, { b.current and "● " or "○ ", b.current and "WeldAccent" or "WeldFaint" })
-  end
+  table.insert(row, 1, { b.current and "@ " or "  ", "NeogitGraphBoldPurple" })
   return row
 end
 
@@ -422,8 +423,8 @@ M.rooms.Stash = {
         on, text = s.message:match("^On ([^:]+): (.*)$")
       end
       return {
-        { text or s.message, cut = "tail" }, { on and "  " .. on or "", "WeldFaint", cut = "tail" },
-        right = { { age(s.date), "WeldFaint" } }, id = s.oid, kind = "stash", stash = s.stash, oid = s.oid, text = s.message,
+        { s.stash .. ": ", "NeogitSubtleText" }, { text or s.message, cut = "tail" }, { on and " " .. on or "", "NeogitBranch", cut = "tail" },
+        right = { { age(s.date), "Special" } }, id = s.oid, kind = "stash", stash = s.stash, oid = s.oid, text = s.message,
       }
     end, git.state.stashes), "Empty. Z z puts your changes away")
     return rows
@@ -442,9 +443,9 @@ M.rooms.Trees = {
       local n = t.changes and #t.changes
       local text = t.gone and "gone" or t.locked and "locked" or n and (n == 0 and "clean" or n == 1 and "1 change" or n .. " changes") or ""
       return {
-        { here and "● " or "○ ", here and "WeldAccent" or "WeldFaint" }, { vim.fs.basename(t.path), here and "WeldGitOpen" or nil, cut = "tail" },
-        { "  " .. branch, "WeldFaint", cut = "tail" },
-        right = { { text, n and n > 0 and "WeldGitModified" or "WeldFaint" } },
+        { here and "@ " or "  ", "NeogitGraphBoldPurple" }, { vim.fs.basename(t.path), cut = "tail" },
+        { " " .. branch, "NeogitBranch", cut = "tail" },
+        right = { { text, n and n > 0 and "NeogitChangeModified" or "NeogitSubtleText" } },
         id = t.path, kind = "tree", tree = t, name = branch,
       }
     end, data))
@@ -465,11 +466,11 @@ local function checks(rollup)
   if total == 0 then
     return { "" }
   elseif bad > 0 then
-    return { ("✗ %d of %d"):format(bad, total), "WeldGitDeleted" }
+    return { ("✗ %d of %d"):format(bad, total), "DiagnosticError" }
   elseif running > 0 then
-    return { "● running", "WeldGitModified" }
+    return { "running", "DiagnosticWarn" }
   end
-  return { "✓ " .. total, "WeldGitAdded" }
+  return { "✓ " .. total, "DiagnosticOk" }
 end
 
 M.rooms.PRs = {
@@ -480,7 +481,7 @@ M.rooms.PRs = {
   rows = function(data, page)
     local rows = {}
     if data.error then
-      section(rows, head("prs", "Pull requests"), { note("Could not read them", "WeldGitDeleted") })
+      section(rows, head("prs", "Pull requests"), { note("Could not read them", "DiagnosticError") })
       return rows
     end
     section(rows, head("prs", page.all and "Pull requests, closed too" or "Pull requests", #data.items), vim.tbl_map(function(item)
@@ -488,15 +489,37 @@ M.rooms.PRs = {
       local review = ({ APPROVED = "approved", CHANGES_REQUESTED = "changes requested" })[d.reviewDecision or ""]
         or (d.isDraft or item.state ~= "open") and item.status
       return {
-        { item.hash .. " ", d.isDraft and "WeldFaint" or "WeldAccent" }, { item.title, cut = "tail" },
-        { "  " .. d.author.login, "WeldFaint", cut = "tail" },
-        right = { { review and review .. "  " or "", "WeldFaint" }, checks(d.statusCheckRollup) },
+        { item.hash .. " ", d.isDraft and "NeogitSubtleText" or "NeogitRemote" }, { item.title, cut = "tail" },
+        { " " .. d.author.login, "NeogitGraphAuthor", cut = "tail" },
+        right = { { review and review .. "  " or "", "NeogitSubtleText" }, checks(d.statusCheckRollup) },
         id = item.hash, kind = "pr", pr = item, name = d.headRefName,
       }
     end, data.items), "None open")
     return rows
   end,
 }
+
+--- What stands over every list: the branch, and where it goes.
+function M.header()
+  local s = git.state
+  if not s.head then
+    return {} -- not read yet
+  end
+  local function line(label, hl, ref, oid, message)
+    return {
+      { ("%-10s"):format(label .. ":"), "NeogitStatusHEAD" }, { (oid or "0000000"):sub(1, 7) .. " ", "NeogitObjectId" }, { ref .. " ", hl },
+      { message or "(no commits)", cut = "tail" },
+    }
+  end
+  local rows = { line("Head", "NeogitBranch", s.head, s.oid, s.message) }
+  for _, r in ipairs({ { "Merge", s.upstream }, { "Push", s.push } }) do
+    if r[2] and r[2].ref and not s.detached then
+      rows[#rows + 1] = line(r[1], "NeogitRemote", r[2].ref, r[2].oid, r[2].message)
+    end
+  end
+  rows[#rows + 1] = {}
+  return rows
+end
 
 -- What the pane shows ----------------------------------------------------------------------------
 -- docs[kind](row, emit, page) runs in a task and may call emit(doc) more than once
@@ -526,21 +549,26 @@ function M.commit_doc(row)
   end
   patch = git.query({ "show", "--no-ext-diff", "--diff-merges=first-parent", "--format=", row.oid })
   c = c.body and c or git.log({ "--max-count=1", row.oid })[1] or c -- entries of the reflog have no more than a subject
-  local lines = {
-    { { "  " .. row.oid:sub(1, 10), "WeldFaint" }, { "  " .. (c.author_name or ""), "WeldMuted" }, { "  " .. (c.rel or age(c.unix_date)), "WeldFaint" } },
-  }
+  local lines = {}
   if (c.refs or "") ~= "" then
-    lines[1][#lines[1] + 1] = { "  " }
-    vim.list_extend(lines[1], require("weld.neogit.views").ref_segs(c.refs))
+    lines[1] = require("weld.neogit.views").ref_segs(c.refs)
   end
+  if c.author_name then
+    lines[#lines + 1] = { { "Author:     ", "NeogitSubtleText" }, { ("%s <%s>"):format(c.author_name, c.author_email or "") } }
+  end
+  vim.list_extend(lines, {
+    { { "Date:       ", "NeogitSubtleText" }, { c.author_date or c.rel or age(c.unix_date) } },
+    {},
+    { { c.subject, "NeogitCommitViewDescription" } },
+  })
   local message -- folded until asked for
   if (c.body or "") ~= "" then
     message = {}
     for _, line in ipairs(vim.split(c.body, "\n", { plain = true })) do
-      message[#message + 1] = { { "  " .. line } }
+      message[#message + 1] = { { line, "NeogitCommitViewDescription" } }
     end
   end
-  return keep(row.oid, { id = row.oid, title = c.subject, lines = lines, message = message, files = show.files(patch) })
+  return keep(row.oid, { id = row.oid, title = "Commit " .. row.oid, title_hl = "NeogitCommitViewHeader", lines = lines, message = message, files = show.files(patch) })
 end
 
 function docs.commit(row, emit)
@@ -558,7 +586,7 @@ function docs.file(row, emit)
   if item.name:sub(-1) == "/" then
     local names = git.query({ "ls-files", "--others", "--exclude-standard", "--", item.name })
     local lines = vim.tbl_map(function(name)
-      return { { "  " .. name, "WeldMuted" } }
+      return { { name } }
     end, vim.list_slice(names, 1, 500))
     return emit({ id = row.id, title = item.name, note = #names .. " new files", lines = lines })
   end
@@ -602,12 +630,12 @@ function docs.state(_, emit)
   for _, item in ipairs(items) do
     local current = item.state == "current"
     lines[#lines + 1] = {
-      { current and "  ● " or "    ", "WeldAccent" }, { ("%-8s"):format(item.action), "WeldMuted" }, { (item.oid or ""):sub(1, 7) .. " ", "WeldFaint" },
-      { item.subject or "", item.state == "done" and "WeldFaint" or current and "WeldGitTitle" or nil },
+      { current and "> " or "  " }, { ("%-6s "):format(item.action), item.state == "done" and "NeogitRebaseDone" or "NeogitGraphOrange" },
+      { (item.oid or ""):sub(1, 7) .. " ", "NeogitObjectId" }, { item.subject or "", item.state == "done" and "NeogitRebaseDone" or nil },
     }
   end
   if s.merge then
-    lines = { { { "  " .. s.merge.head:sub(1, 7) .. " ", "WeldFaint" }, { s.merge.subject or "" } } }
+    lines = { { { s.merge.head:sub(1, 7) .. " ", "NeogitObjectId" }, { s.merge.subject or "" } } }
   end
   emit({ id = "#state", title = M.state_text().title, lines = lines })
 end
@@ -616,7 +644,7 @@ local function log_lines(rev, cwd)
   local lines = git.query({ "log", "--max-count=100", "--format=%h%x1f%s%x1f%ct%x1f%an", rev, "--" }, { cwd = cwd })
   return vim.tbl_map(function(line)
     local short, subject, date, author = unpack(vim.split(line, "\31", { plain = true }))
-    return { { "  " .. short .. " ", "WeldFaint" }, { subject }, { "  " .. author .. ", " .. age(date), "WeldFaint" } }
+    return { { short .. " ", "NeogitObjectId" }, { subject }, { " " .. author, "NeogitGraphAuthor" }, { " " .. age(date), "Special" } }
   end, lines)
 end
 
@@ -634,7 +662,7 @@ function docs.tree(row, emit)
   end
   local lines = vim.tbl_map(function(line)
     local mode = vim.trim(line:sub(1, 2)):sub(1, 1)
-    return { { "  " .. mode .. " ", look.status(mode) }, { line:sub(4) } }
+    return { { mode .. " ", look.status(mode) }, { line:sub(4) } }
   end, vim.list_slice(t.changes or {}, 1, 200))
   if #lines > 0 then
     lines[#lines + 1] = {}
@@ -646,9 +674,6 @@ function docs.pr(row, emit)
   local gh, item = require("weld.picker.source.gh"), row.pr
   local function doc()
     local lines = vim.list_slice(gh.lines(item), 3) -- its title is above already
-    for i, line in ipairs(lines) do
-      lines[i] = #line > 0 and require("weld.picker.highlight").extend({ { "  " } }, line) or line
-    end
     return { id = row.id, title = item.hash .. " " .. item.title, lines = lines, files = item.files }
   end
   emit(doc())

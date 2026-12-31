@@ -63,6 +63,7 @@ return function(env)
           open({ env.item .. "..HEAD" })
         end },
         { "r", "range", range },
+        { "p", "paths" },
       },
       {
         "",

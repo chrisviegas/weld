@@ -43,6 +43,7 @@ function M.open(env)
         { "i", "index", function()
           git.stash({ "--staged" })
         end },
+        { "w", "worktree" },
         { "x", "keeping index", function()
           git.stash({ "--keep-index", "--", "." })
         end },
@@ -53,6 +54,13 @@ function M.open(env)
             git.stash(git.merge({ "push" }, p:arguments(), { "--" }, files))
           end
         end },
+      },
+      {
+        "Snapshot",
+        { "Z", "both" },
+        { "I", "index" },
+        { "W", "worktree" },
+        { "r", "to wip ref" },
       },
       {
         "Use",
@@ -67,10 +75,14 @@ function M.open(env)
         { "l", "List", function()
           require("weld.git.home").open({ room = "Stash" })
         end },
+        { "v", "Show" },
       },
       {
         "Transform",
+        { "b", "Branch" },
+        { "B", "Branch here" },
         { "m", "Rename", use(M.rename) },
+        { "f", "Format patch" },
       },
     },
     env = env,
