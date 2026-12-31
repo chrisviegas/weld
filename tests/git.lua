@@ -811,7 +811,7 @@ check("the page shows its lists, the branch and the keys that matter", function(
   status({ { "f.txt", lines(20), lines(20), two } })
   local home = api.nvim_get_current_win()
   local list = api.nvim_win_get_position(home)
-  eq(0, list[2], "the list is at the left")
+  assert(list[2] > 0 and list[2] + api.nvim_win_get_width(home) == vim.o.columns, "the list is at the right")
   assert(vim.wo[home].winbar:find("TabLineSel# Changes ", 1, true), vim.wo[home].winbar)
   assert(text():find("Head:     " .. sh("rev-parse", "HEAD"):sub(1, 7) .. " main first", 1, true), text())
   on("f.txt")

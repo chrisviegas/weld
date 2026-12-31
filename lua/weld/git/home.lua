@@ -1,4 +1,4 @@
--- The git page: a list at the left (changes, branches, commits...) and at the right the diff of what the cursor is on.
+-- The git page: a list at the right (changes, branches, commits...) and at the left the diff of what the cursor is on.
 -- Its keys speak Vim: motions, counts, V, yy, u, <c-r> and . do what they do anywhere else.
 local M = {}
 
@@ -1071,9 +1071,9 @@ local function set_options(win, more)
   end
 end
 
---- Put the list at the left, or under the diff where there is no room.
+--- Put the list at the right, or under the diff where there is no room.
 function Page:layout()
-  local side = vim.o.columns < NARROW and "below" or "left"
+  local side = vim.o.columns < NARROW and "below" or "right"
   if self.side ~= side or not valid(self.win) then
     self.side = side
     if valid(self.win) then
@@ -1083,7 +1083,7 @@ function Page:layout()
       set_options(self.win, { wrap = false, signcolumn = "yes", winfixwidth = true, winfixheight = true })
     end
   end
-  if side == "left" then
+  if side == "right" then
     api.nvim_win_set_width(self.win, math.min(math.max(math.floor(vim.o.columns * 0.42), 50), 76))
   else
     api.nvim_win_set_height(self.win, math.floor(vim.o.lines * 0.45))

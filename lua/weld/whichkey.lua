@@ -878,19 +878,9 @@ local function show()
     zindex = 1000,
     width = width - 2,
     height = height - 2,
-    col = math.max(0, columns - width - 1),
+    col = math.min(1, math.max(0, columns - width)), -- at the left, where the tree is not
     row = math.max(0, screen - height - vim.o.cmdheight - 1),
   }
-  local crow, ccol = vim.fn.screenrow(), vim.fn.screencol()
-  if
-    crow >= config.row
-    and crow <= config.row + config.height
-    and ccol >= config.col
-    and ccol <= config.col + config.width
-  then
-    config.row = crow + 1
-    config.height = math.max(screen - config.row, 4)
-  end
 
   local help = { { KEY_ICONS.Esc, " close" } }
   if node.parent then

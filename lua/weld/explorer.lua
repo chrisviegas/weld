@@ -350,7 +350,7 @@ local function get_state(source, win)
       name = source,
       tab = tab,
       target_win = win,
-      position = win and "current" or "left",
+      position = win and "current" or "right",
       dirs = {},
       dir_seq = {},
       seq = 0,
