@@ -5,7 +5,7 @@
 **All of Neovim, in one piece.**
 
 Everything LazyVim does with 65 plugins, in a Rust core with a Lua shell,<br>
-with a look of its own that follows the active theme.
+with the same look, the same keys and the active theme.
 
 ![Neovim 0.12+](https://img.shields.io/badge/Neovim-0.12+-7dbfa8?style=flat-square&logo=neovim&logoColor=white&labelColor=282828)
 ![Rust](https://img.shields.io/badge/core-Rust-d65d0e?style=flat-square&logo=rust&logoColor=white&labelColor=282828)
@@ -22,7 +22,7 @@ with a look of its own that follows the active theme.
 - **No plugin manager.** Nothing to sync, nothing that breaks on its own after an update. One `git pull` updates everything together.
 - **The same fingers.** LazyVim's shortcuts, commands and behavior, checked against the real one.
 - **Fast where it hurt.** The tree opens 4× faster, file search filters 3.6× faster, and a 45,000-line file no longer stalls. [See the numbers](#performance).
-- **Calm.** One flat bar at the bottom, round panels, no lines and boxes everywhere. Colors come from whatever theme is active.
+- **The same screen.** Drawn as LazyVim draws it, compared cell by cell with the real one. Colors come from whatever theme is active.
 - **Leaves your setup alone.** Clone it, run one script, and get a `weld` command next to the `nvim` you already have.
 
 <div align="center">
@@ -54,7 +54,7 @@ To make `nvim` itself open weld, use `--default`. The old configuration is kept 
 | Change something on this machine only | `~/.config/weld/init.lua`, below weld's line (with `--default`, `~/.config/nvim/init.lua`) |
 | Remove it | `rm -r ~/.config/weld ~/.local/{share,state}/weld ~/.cache/weld ~/.local/bin/weld ~/.local/bin/weld-git` |
 
-Round corners are drawn in terminals that support kitty graphics, such as Ghostty and kitty, tmux included. Elsewhere they become `╭ ╮` outlines. You also need a [Nerd Font](https://www.nerdfonts.com).
+You also need a [Nerd Font](https://www.nerdfonts.com).
 
 ## Screens
 
@@ -64,7 +64,7 @@ Round corners are drawn in terminals that support kitty graphics, such as Ghostt
 <td width="50%"><img src="docs/images/complete.webp" alt="Completion list with the documentation below it"><br><b>Complete</b><br><sub>LSP, snippets, paths and words, with their documentation.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/hover.webp" alt="A function's documentation in a round panel"><br><b>Read</b> <kbd>K</kbd><br><sub>Types and documentation without leaving the line.</sub></td>
+<td><img src="docs/images/hover.webp" alt="A function's documentation in a floating window"><br><b>Read</b> <kbd>K</kbd><br><sub>Types and documentation without leaving the line.</sub></td>
 <td><img src="docs/images/keys.webp" alt="Menu with the available shortcuts"><br><b>Remember</b> <kbd>Space</kbd><br><sub>Wait a moment and the menu shows what comes next.</sub></td>
 </tr>
 <tr>
@@ -91,7 +91,7 @@ Its keys are Vim's. Counts, <kbd>V</kbd>, <kbd>y</kbd> <kbd>y</kbd>, <kbd>.</kbd
 
 ## Themes
 
-No color is fixed: panels, pills and highlights are worked out from the active theme, dark or light. On [Omarchy](https://omarchy.org), changing the system theme changes the editor right away. Elsewhere, it follows your `:colorscheme`.
+No color is fixed: everything takes the highlights of the active theme, dark or light. On [Omarchy](https://omarchy.org), changing the system theme changes the editor right away. Elsewhere, it follows your `:colorscheme`.
 
 <table>
 <tr>
