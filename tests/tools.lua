@@ -357,6 +357,32 @@ function tests.trouble_lists_and_jumps()
   trouble.close()
 end
 
+function tests.trouble_ts_capture_priority()
+  write("t/call.lua", "tbl.fn()\n")
+  vim.cmd.edit("t/call.lua")
+  fn.setqflist({}, " ", {
+    items = { { filename = "t/call.lua", lnum = 1, col = 1, text = "tbl.fn()" } },
+  })
+  local trouble = require("weld.trouble")
+  trouble.open({ mode = "qflist", focus = true })
+  wait("highlighted item", function()
+    return row_of("tbl.fn()")
+  end)
+  local row = row_of("tbl.fn()") - 1
+  local ns = api.nvim_get_namespaces().weld_trouble
+  local prio = {}
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+    if mark[4].hl_group then
+      prio[mark[4].hl_group] = mark[4].priority
+    end
+  end
+  assert(
+    prio["@function.call.lua"] and prio["@variable.member.lua"] and prio["@function.call.lua"] > prio["@variable.member.lua"],
+    "later treesitter capture must win over earlier capture on the same span"
+  )
+  trouble.close()
+end
+
 function tests.trouble_symbols_in_the_statusline()
   vim.cmd.edit("symbols.txt")
   api.nvim_buf_set_lines(0, 0, -1, false, { "start", "function M.run()", "  return 1", "end", "" })

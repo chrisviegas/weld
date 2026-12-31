@@ -690,7 +690,7 @@ end
 
 local ts_cache = setmetatable({}, { __mode = "v" })
 
---- Highlight captures of a text fragment, per line: { { from, to, group, conceal }, ... }.
+--- Highlight captures of a text fragment, per line: { { from, to, group, conceal, priority }, ... }.
 local function ts_marks(text, lang)
   local key = lang .. "\0" .. text
   if ts_cache[key] then
@@ -705,13 +705,28 @@ local function ts_marks(text, lang)
       local name = query.captures[id]
       if name:sub(1, 1) ~= "_" then
         local first, from, last, to = node:range()
+        local base = tonumber(metadata[id] and metadata[id].priority or metadata.priority) or vim.hl.priorities.treesitter
         for row = first, math.min(last, #lines - 1) do
-          out[row + 1] = out[row + 1] or {}
-          table.insert(out[row + 1], {
-            row == first and from or 0,
-            math.min(row == last and to or math.huge, #lines[row + 1]),
+          local col_from = row == first and from or 0
+          local col_to = math.min(row == last and to or math.huge, #lines[row + 1])
+          local row_marks = out[row + 1]
+          if not row_marks then
+            row_marks = {}
+            out[row + 1] = row_marks
+          end
+          local bump = 0
+          for i = #row_marks, 1, -1 do
+            local prev = row_marks[i]
+            if prev[1] < col_to and prev[2] > col_from and math.floor(prev[5] / 32) == base then
+              bump = math.max(bump, prev[5] % 32 + 1)
+            end
+          end
+          table.insert(row_marks, {
+            col_from,
+            col_to,
             "@" .. name .. "." .. lang,
             metadata[id] and metadata[id].conceal or metadata.conceal,
+            math.min(65000, base * 32 + math.min(31, bump)),
           })
         end
       end
@@ -1512,7 +1527,7 @@ local function draw_segments(buf, lines, padding)
         marks[#marks + 1] = { row - 1, col, col + #segment[1], segment[2] }
       end
       for _, mark in ipairs(segment[3] or {}) do
-        marks[#marks + 1] = { row - 1, col + mark[1], col + mark[2], mark[3], mark[4] }
+        marks[#marks + 1] = { row - 1, col + mark[1], col + mark[2], mark[3], mark[4], mark[5] }
       end
       col = col + #segment[1]
     end
@@ -1523,7 +1538,13 @@ local function draw_segments(buf, lines, padding)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, NS, 0, -1)
   for _, mark in ipairs(marks) do
-    api.nvim_buf_set_extmark(buf, NS, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4], conceal = mark[5], strict = false })
+    api.nvim_buf_set_extmark(buf, NS, mark[1], mark[2], {
+      end_col = mark[3],
+      hl_group = mark[4],
+      conceal = mark[5],
+      priority = mark[6],
+      strict = false,
+    })
   end
 end
 
