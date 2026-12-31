@@ -25,11 +25,12 @@ local DIFF_SEPARATOR = " "
 local LONG_LINE = " ... (very long line, trimmed to " .. MAX_LINE .. " chars)"
 
 local INPUTS = {
-  { name = "search", label = "Search", lang = "regex", hint = [[e.g. foo   foo([a-z0-9]*)   fun\(]] },
-  { name = "replacement", label = "Replace", hint = "e.g. bar   ${1}_foo   $$MY_ENV_VAR " },
+  { name = "search", label = "Search", icon = " ", lang = "regex", hint = [[e.g. foo   foo([a-z0-9]*)   fun\(]] },
+  { name = "replacement", label = "Replace", icon = " ", hint = "e.g. bar   ${1}_foo   $$MY_ENV_VAR " },
   {
     name = "filesFilter",
     label = "Files Filter",
+    icon = " ",
     lang = "gitignore",
     trim = true,
     hint = "e.g. *.lua   *.{css,js}   **/docs/*.md   (specify one per line)",
@@ -37,6 +38,7 @@ local INPUTS = {
   {
     name = "flags",
     label = "Flags",
+    icon = "󰮚 ",
     lang = "bash",
     trim = true,
     hint = "e.g. --help --ignore-case (-i) --replace= (empty replace) --multiline (-U)",
@@ -44,13 +46,19 @@ local INPUTS = {
   {
     name = "paths",
     label = "Paths",
+    icon = " ",
     lang = "bash",
     trim = true,
     hint = [[e.g. /foo/bar   ../   ./hello\ world/   ./src/foo.lua   ~/.config]],
   },
 }
 
-local STATUS_HL = { error = "DiagnosticError", success = "WeldAccent", progress = "DiagnosticWarn" }
+local STATUS_ICONS = {
+  error = " ",
+  success = "󰗡 ",
+  progress = "󱑋 ",
+  ready = "󱩾 ",
+}
 
 local SIGNS = {
   changed = { sign_text = "┃", sign_hl_group = "GrugFarResultsChangeIndicator" },
@@ -60,31 +68,30 @@ local SIGNS = {
 }
 
 local HIGHLIGHTS = {
-  GrugFarHelpHeader = "WeldFaint",
-  GrugFarHelpHeaderKey = "WeldMuted",
-  GrugFarHelpWinActionText = "Bold",
-  GrugFarHelpWinActionKey = "WeldAccent",
-  GrugFarHelpWinActionDescription = "WeldMuted",
-  GrugFarInputLabel = "WeldMuted",
-  GrugFarInputPlaceholder = "WeldFaint",
-  GrugFarResultsHeader = "Bold",
-  GrugFarResultsStats = "WeldMuted",
-  GrugFarResultsActionMessage = "WeldMuted",
-  GrugFarResultsMatch = "WeldPanelPick",
+  GrugFarHelpHeader = "ModeMsg",
+  GrugFarHelpHeaderKey = "Identifier",
+  GrugFarHelpWinHeader = "Title",
+  GrugFarHelpWinActionPrefix = "Title",
+  GrugFarHelpWinActionText = "ModeMsg",
+  GrugFarHelpWinActionKey = "Identifier",
+  GrugFarHelpWinActionDescription = "NormalFloat",
+  GrugFarInputLabel = "Title",
+  GrugFarInputPlaceholder = "Comment",
+  GrugFarResultsHeader = "Comment",
+  GrugFarResultsStats = "Comment",
+  GrugFarResultsActionMessage = "ModeMsg",
+  GrugFarResultsMatch = "DiffText",
   GrugFarResultsMatchAdded = "DiffAdd",
   GrugFarResultsMatchRemoved = "DiffDelete",
-  GrugFarResultsPath = "Bold",
-  GrugFarResultsLineNr = "WeldFaint",
+  GrugFarResultsPath = "Underlined",
+  GrugFarResultsLineNr = "LineNr",
   GrugFarResultsCursorLineNo = "CursorLineNr",
-  GrugFarResultsDiffSeparatorIndicator = "WeldFaint",
-  GrugFarResultsCmdHeader = "Bold",
-  GrugFarResultsNumberLabel = "WeldFaint",
-  GrugFarResultsLongLineStr = "WeldFaint",
+  GrugFarResultsDiffSeparatorIndicator = "Normal",
+  GrugFarResultsCmdHeader = "Underlined",
+  GrugFarResultsNumberLabel = "Identifier",
+  GrugFarResultsLongLineStr = "Comment",
   GrugFarVisualBufrange = "Visual",
-  GrugFarCurrentMatch = "WeldPanelPick",
-  GrugFarResultsChangeIndicator = "Changed",
-  GrugFarResultsRemoveIndicator = "Removed",
-  GrugFarResultsAddIndicator = "Added",
+  GrugFarCurrentMatch = "DiffText",
 }
 
 -- Evaluate the replacement input for each match, instead of using it as text.
@@ -301,29 +308,41 @@ local function keys_line(s, actions)
   local width, line = 0, {}
   for i, action in ipairs(actions) do
     local key = key_label(action.key)
-    width = width + #action.text + #key + 1 + (i > 1 and 3 or 0)
+    width = width + #action.text + #key + 4 + (i > 1 and 3 or 0)
     if i > 1 and width > room then
-      line[#line + 1] = { " …", "WeldFaint" }
+      line[#line + 1] = { " ..." }
       break
     end
     if i > 1 then
       line[#line + 1] = { "   " }
     end
-    line[#line + 1] = { (i == 1 and " " or "") .. key .. " ", "GrugFarHelpHeaderKey" }
-    line[#line + 1] = { action.text:lower(), "GrugFarHelpHeader" }
+    line[#line + 1] = { " " .. action.text .. " ", "GrugFarHelpHeader" }
+    line[#line + 1] = { key, "GrugFarHelpHeaderKey" }
   end
   return line
 end
 
 local function render_header(s)
-  local engine = s.interpreter and "ripgrep, " .. s.interpreter or "ripgrep"
-  local line = { { " \u{25cf} ", STATUS_HL[s.status] or "WeldFaint" }, { engine, "GrugFarResultsHeader" } }
+  local engine = s.interpreter and "ripgrep | " .. s.interpreter or "ripgrep"
+  local lines = {
+    { { "", "Normal" } },
+    {
+      {
+        " " .. STATUS_ICONS[s.status or "ready"] .. " ⟪ " .. engine .. " "
+          .. (s.interpreter and "- normal mode search " or "") .. "⟫" .. ("─"):rep(400),
+        "GrugFarResultsHeader",
+      },
+    },
+  }
+  local info = {}
   if s.stats and s.stats.matches > 0 then
-    line[#line + 1] = { ("   %d matches in %d files"):format(s.stats.matches, s.stats.files), "GrugFarResultsStats" }
+    info[1] = { (" %d matches in %d files "):format(s.stats.matches, s.stats.files), "GrugFarResultsStats" }
   end
-  local lines = { { { "", "Normal" } }, line }
   if s.message then
-    lines[#lines + 1] = { { "   " .. s.message, "GrugFarResultsActionMessage" } }
+    info[#info + 1] = { "  " .. s.message, "GrugFarResultsActionMessage" }
+  end
+  if #info > 0 then
+    lines[#lines + 1] = info
   end
   lines[#lines + 1] = { { "", "Normal" } }
   s.marks.header = api.nvim_buf_set_extmark(s.buf, NS, header_row(s), 0, {
@@ -357,7 +376,7 @@ local function render_input(s, i)
     label = label .. " [" .. s.interpreter .. "]"
   end
   local virt_lines = i == 1 and { keys_line(s, M.actions), { { "" } } } or {}
-  virt_lines[#virt_lines + 1] = { { " " .. label, "GrugFarInputLabel" } }
+  virt_lines[#virt_lines + 1] = { { " " .. input.icon .. label .. ":", "GrugFarInputLabel" } }
   s.marks[input.name] = api.nvim_buf_set_extmark(s.buf, NS, first, 0, {
     id = s.marks[input.name],
     virt_lines = virt_lines,
@@ -571,7 +590,7 @@ local function append_files(s, files)
           {
             end_col = #line,
             invalidate = true,
-            virt_text = { { (" %d"):format(s.count), "GrugFarResultsNumberLabel" } },
+            virt_text = { { (" [%d]"):format(s.count), "GrugFarResultsNumberLabel" } },
             virt_text_pos = "right_align",
           },
         }
@@ -1245,17 +1264,15 @@ local function preview_location(s)
     return
   end
   local own = win_of(s)
-  local width = api.nvim_win_get_width(own) - 4
-  local border, tone = require("weld.round").border(width)
-  local win = api.nvim_open_win(0, true, vim.tbl_extend("force", {
+  local win = api.nvim_open_win(0, true, {
     relative = "win",
     win = own,
-    width = width,
+    width = api.nvim_win_get_width(own),
     height = math.max(1, math.floor(api.nvim_win_get_height(own) / 3)),
-    bufpos = { fn.line(".") - 1, 0 },
+    bufpos = { fn.line(".") - 1, fn.col(".") },
+    border = "rounded",
     style = "minimal",
-  }, border))
-  vim.wo[win].winhighlight = ("Normal:%s,FloatBorder:WeldOutline"):format(tone)
+  })
   local buf = loaded_buffer(absolute(s, loc.filename))
   if buf then
     api.nvim_win_set_buf(win, buf)
@@ -1727,16 +1744,21 @@ local function history_open(s)
   if not uv.fs_stat(history_path()) then
     bridge.store_write(history_path(), "\n")
   end
+  local own = win_of(s)
   local buf = fn.bufadd(history_path())
   fn.bufload(buf)
   vim.bo[buf].buflisted = false
-  local win = require("weld.panel").float(buf, {
-    title = "History",
-    hints = { { "enter", "pick" }, { ":q", "close" } },
-    minimal = true,
-    size = function(columns, lines)
-      return math.min(columns, 100), math.floor(lines * 0.66)
-    end,
+  local win = api.nvim_open_win(buf, true, {
+    relative = "win",
+    win = own,
+    row = 0,
+    col = 2,
+    width = api.nvim_win_get_width(own) - 2,
+    height = math.max(1, math.floor(api.nvim_win_get_height(own) * 0.66)),
+    footer = "   History (press <:q> or <:bd> to close)",
+    footer_pos = "center",
+    border = "rounded",
+    style = "minimal",
   })
   vim.bo[buf].filetype = "grug-far-history"
   api.nvim_create_autocmd("WinClosed", {
@@ -1768,8 +1790,9 @@ local function history_open(s)
     end
     help_mark = api.nvim_buf_set_extmark(buf, NS, 0, 0, {
       id = help_mark,
-      virt_text = { { "Edit and save as usual if you need to, but keep the format", "GrugFarHelpHeader" } },
+      virt_text = { { "(edit and save as usual if you need to, make sure to preserve format) ", "GrugFarHelpHeader" } },
       virt_text_pos = "overlay",
+      virt_lines = { keys_line(s, { { text = "Pick Entry", key = "<enter>" } }) },
     })
     api.nvim_buf_clear_namespace(buf, NS_RESULT, 0, -1)
     for i, line in ipairs(lines) do
@@ -1789,46 +1812,53 @@ end
 -- Actions
 ---------------------------------------------------------------------------------------------------
 
-local function help()
-  local texts, keys = 0, 0
+local function help(s)
+  local own = win_of(s)
+  local width = 0
   for _, action in ipairs(M.actions) do
-    texts, keys = math.max(texts, #action.text), math.max(keys, #key_label(action.key))
+    width = math.max(width, #action.text + #key_label(action.key))
   end
-  local lines, marks = { "" }, {}
-  local width = math.min(require("weld.round").right() - 4, 110)
-  local room = math.max(width - keys - texts - 10, 20)
-  for _, action in ipairs(M.actions) do
-    local key, rest = key_label(action.key), ""
-    marks[#marks + 1] = { #lines, 0, #key, "GrugFarHelpWinActionKey" }
-    marks[#marks + 1] = { #lines, keys + 3, keys + 3 + #action.text, "GrugFarHelpWinActionText" }
-    local before = ("%-" .. keys + 3 .. "s%-" .. texts + 3 .. "s"):format(key, action.text)
-    local function put()
-      marks[#marks + 1] = { #lines, #before, #before + #rest, "GrugFarHelpWinActionDescription" }
-      lines[#lines + 1] = before .. rest
-      before, rest = (" "):rep(#before), ""
-    end
-    for word in action.desc:gmatch("%S+") do
-      if #rest + #word > room then
-        put()
+  local lines, marks = {}, {}
+  local function add(segments)
+    local text = "  "
+    for _, segment in ipairs(segments) do
+      if segment[2] then
+        marks[#marks + 1] = { #lines, #text, #text + #segment[1], segment[2] }
       end
-      rest = rest .. (rest ~= "" and " " or "") .. word
+      text = text .. segment[1]
     end
-    put()
+    lines[#lines + 1] = text
+  end
+  add({ { "Actions:", "GrugFarHelpWinHeader" } })
+  for _, action in ipairs(M.actions) do
+    local key = key_label(action.key)
+    add({
+      { " - ", "GrugFarHelpWinActionPrefix" },
+      { action.text, "GrugFarHelpWinActionText" },
+      { " " },
+      { key, "GrugFarHelpWinActionKey" },
+      { (" "):rep(width - #action.text - #key + 3) },
+      { action.desc, "GrugFarHelpWinActionDescription" },
+    })
   end
   local buf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   for _, mark in ipairs(marks) do
     api.nvim_buf_set_extmark(buf, NS_RESULT, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
   end
-  local win = require("weld.panel").float(buf, {
-    title = "Search and replace",
-    hints = { { "q", "close" } },
-    minimal = true,
-    still = true,
-    size = function()
-      return width, #lines + 2
-    end,
+  local win = api.nvim_open_win(buf, true, {
+    relative = "win",
+    win = own,
+    row = 0,
+    col = 2,
+    width = api.nvim_win_get_width(own) - 2,
+    height = math.max(1, math.floor(api.nvim_win_get_height(own) / 2)),
+    footer = " 󰘥  Help (press <q> or <esc> to close)",
+    footer_pos = "center",
+    border = "rounded",
+    style = "minimal",
   })
+  vim.wo[win].wrap = true
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = false
   vim.bo[buf].filetype = "grug-far-help"
@@ -2220,7 +2250,6 @@ local function setup_window(win)
   local wo = vim.wo[win][0]
   wo.number = false
   wo.relativenumber = false
-  wo.colorcolumn = ""
   wo.wrap = true
   wo.breakindent = true
   wo.breakindentopt = "shift:6"
@@ -2279,6 +2308,9 @@ function M.open(opts)
   for name, link in pairs(HIGHLIGHTS) do
     api.nvim_set_hl(0, name, { link = link, default = true })
   end
+  api.nvim_set_hl(0, "GrugFarResultsChangeIndicator", { fg = "#d1242f", default = true })
+  api.nvim_set_hl(0, "GrugFarResultsRemoveIndicator", { fg = "#d1242f", default = true })
+  api.nvim_set_hl(0, "GrugFarResultsAddIndicator", { fg = "#055d20", default = true })
 
   local prev_win = api.nvim_get_current_win()
   vim.cmd(opts.command or "vsplit")

@@ -1,9 +1,9 @@
 (h1
-  (delimiter) @markup.heading.1.delimiter
+  (delimiter) @markup.heading.1
   (heading) @markup.heading.1)
 
 (h2
-  (delimiter) @markup.heading.2.delimiter
+  (delimiter) @markup.heading.2
   (heading) @markup.heading.2)
 
 (h3

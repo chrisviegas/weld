@@ -4,7 +4,6 @@ local M = {}
 
 local api = vim.api
 local dv = require("weld.diffview.git")
-local look = require("weld.git.look")
 local Repo = require("weld.git.repo")
 local async = Repo.async
 local ns = api.nvim_create_namespace("weld_diffview")
@@ -38,8 +37,7 @@ local layouts = {
 local diff_options = {
   diff = true, scrollbind = true, cursorbind = true, foldmethod = "diff", foldcolumn = "1", foldlevel = 0,
   foldenable = true, cursorline = true,
-  winhighlight = "DiffAdd:DiffviewDiffAdd,DiffDelete:DiffviewDiffDelete,DiffChange:DiffviewDiffChange,DiffText:DiffviewDiffText,"
-    .. "WinBar:WeldMuted,WinBarNC:WeldMuted",
+  winhighlight = "DiffAdd:DiffviewDiffAdd,DiffDelete:DiffviewDiffDelete,DiffChange:DiffviewDiffChange,DiffText:DiffviewDiffText",
 }
 
 local function set_options(win, options)
@@ -159,17 +157,12 @@ function View:acquire()
       for name in pairs(diff_options) do
         saved[name] = api.nvim_get_option_value(name, { win = win })
       end
-      for _, name in ipairs({ "winbar", "fillchars" }) do
-        saved[name] = api.nvim_get_option_value(name, { win = win, scope = "local" })
-      end
-      if self.side == "below" then
-        set_options(win, { fillchars = vim.go.fillchars .. ",horiz: ,horizup: ,horizdown: " }) -- no line above a panel
-      end
+      saved.winbar = api.nvim_get_option_value("winbar", { win = win, scope = "local" })
       if self.entry.kind ~= "none" then
         set_options(win, diff_options)
       end
       if self.entry.kind == "conflicting" then
-        set_options(win, { winbar = ((self.titles or {})[side] or ""):gsub("%%", "%%%%") .. "%<" })
+        set_options(win, { winbar = ((self.titles or {})[side] or ""):gsub("%%", "%%%%") })
       end
       if self.entry.folds then
         self:fold(win, self.entry.folds[side])
@@ -324,6 +317,14 @@ end
 
 -- Panel --------------------------------------------------------------------------------------
 
+local panel_options = {
+  relativenumber = false, number = false, list = false, winfixwidth = true, winfixheight = true, foldenable = false,
+  spell = false, wrap = false, signcolumn = "yes", colorcolumn = "", foldmethod = "manual", foldcolumn = "0",
+  scrollbind = false, cursorbind = false, diff = false, cursorline = true,
+  winhighlight = "EndOfBuffer:DiffviewEndOfBuffer,Normal:DiffviewNormal,CursorLine:DiffviewCursorLine,"
+    .. "WinSeparator:DiffviewWinSeparator,SignColumn:DiffviewNormal,StatusLine:DiffviewStatusLine,StatusLineNC:DiffviewStatusLineNC",
+}
+
 --- A scratch buffer for a panel.
 function M.panel_buffer(name, filetype)
   local buf = api.nvim_create_buf(false, true)
@@ -335,18 +336,21 @@ function M.panel_buffer(name, filetype)
   return buf
 end
 
+--- Open a panel as a split along an edge. size: columns on the left, rows at the bottom
+function M.panel_window(buf, side, size, focus)
+  -- Sized after the split, which first makes all windows equal.
+  local win = api.nvim_open_win(buf, focus, { win = -1, split = side })
+  if focus then
+    vim.cmd.wincmd("=")
+  end
+  api[side == "left" and "nvim_win_set_width" or "nvim_win_set_height"](win, size)
+  set_options(win, panel_options)
+  return win
+end
+
 function View:open_panel(focus)
   if not valid(self.panel.win) then
-    -- Sized after the split, which first makes all windows equal.
-    local win = api.nvim_open_win(self.panel.buf, false, { win = -1, split = self.side })
-    if self.side == "left" then
-      api.nvim_win_set_width(win, look.WIDTH)
-    else
-      api.nvim_win_set_height(win, 16)
-    end
-    self.panel.win = win
-    look.dress(self.panel.sheet, win)
-    self:render()
+    self.panel.win = M.panel_window(self.panel.buf, self.side, self.side == "left" and 35 or 16, false)
     if self.side == "left" and valid(self.wins.b) then
       api.nvim_win_call(self.wins.b, function()
         vim.cmd.wincmd("=")
@@ -412,10 +416,9 @@ function View:render()
   local win = valid(self.panel.win) and self.panel.win or nil
   local cursor = win and api.nvim_win_get_cursor(win)
   self.lines = self:panel_lines()
-  look.draw(self.panel.sheet, self.lines)
+  M.draw(self.panel.buf, self.lines)
   if cursor then
     api.nvim_win_set_cursor(win, { math.min(cursor[1], #self.lines), 0 })
-    look.settle(self.panel.sheet)
   end
 end
 
@@ -450,30 +453,48 @@ function View:reveal(item)
     for i, l in ipairs(self.lines) do
       if l.item == item then
         api.nvim_win_set_cursor(self.panel.win, { i, 0 })
-        look.settle(self.panel.sheet)
       end
     end
   end
 end
 
---- What stands at the right of a file: its counts and a mark for what happened to it, as in the explorer.
-function M.marks(file)
-  local right = {}
-  if file.adds then
-    right[1] = { ("+%s -%s  "):format(file.adds, file.dels), "WeldFaint" }
+--- "~/a/long/path" → "…/long/path"
+function M.shorten(path, width)
+  if vim.fn.strdisplaywidth(path) <= width then
+    return path
   end
-  local mark = file.kind == "conflicting" and "!" or file.status
-  right[#right + 1] = { mark, look.status(mark == "!" and "U" or mark) }
-  return right
+  local tail
+  for i = 1, #path do
+    if path:sub(i, i) == "/" and vim.fn.strdisplaywidth(path:sub(i)) + 1 <= width then
+      tail = path:sub(i)
+      break
+    end
+  end
+  return "…" .. (tail or vim.fn.strcharpart(path, vim.fn.strchars(path) - width + 1))
 end
 
---- Icon and name of a file.
-function M.name(file, active)
+local status_hl = {
+  A = "Added", ["?"] = "Untracked", M = "Modified", R = "Renamed", C = "Copied", T = "TypeChange", U = "Unmerged",
+  X = "Unknown", D = "Deleted", B = "Broken",
+}
+
+function M.status_hl(status)
+  return "DiffviewStatus" .. (status_hl[status] or "Unknown")
+end
+
+--- Icon, name and counts of a file.
+function View:file_segments(file, active)
   local icon, icon_hl = require("weld.icons").file(file.path)
-  return {
+  local segs = {
     { icon .. " ", icon_hl },
-    { vim.fs.basename(file.path), active and "WeldGitOpen" or look.status(file.kind == "conflicting" and "U" or file.status), cut = "tail" },
+    { vim.fs.basename(file.path), active and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName" },
   }
+  if file.adds then
+    vim.list_extend(segs, {
+      { " " .. file.adds, "DiffviewFilePanelInsertions" }, { ", " }, { tostring(file.dels), "DiffviewFilePanelDeletions" },
+    })
+  end
+  return segs
 end
 
 -- Keys ---------------------------------------------------------------------------------------
@@ -544,7 +565,7 @@ local function go_to_file(how)
       for name in pairs(diff_options) do
         vim.cmd("setlocal " .. name .. "<")
       end
-      vim.cmd("setlocal winbar< fillchars<")
+      vim.cmd("setlocal winbar<")
     else
       vim.cmd.tabedit(vim.fn.fnameescape(path))
     end
@@ -611,22 +632,21 @@ function M.commit_log(view)
       dv.notify("No log content available for these changes.")
       return
     end
-    local buf, lines = M.panel_buffer("commit_log", "git"), Repo.lines(out)
+    local buf = M.panel_buffer("commit_log", "git")
     vim.bo[buf].bufhidden = "wipe"
-    local width = 60
-    M.draw(buf, vim.list_extend({ {} }, vim.tbl_map(function(l)
-      width = math.max(width, api.nvim_strwidth(l))
+    M.draw(buf, vim.tbl_map(function(l)
       return { { l } }
-    end, lines)))
+    end, Repo.lines(out)))
     if valid(view.log_win) then
       api.nvim_win_set_buf(view.log_win, buf)
       api.nvim_set_current_win(view.log_win)
     else
-      view.log_win = look.float(buf, true, {
-        width = math.min(width, 96), height = math.min(#lines + 2, 24), title = "Commit log", hints = { { ":q", "close" } },
+      local width, height = math.min(100, vim.o.columns), math.min(24, vim.o.lines)
+      view.log_win = api.nvim_open_win(buf, true, {
+        relative = "editor", width = width, height = height, style = "minimal", border = "single", zindex = 50,
+        col = math.floor((vim.o.columns - width) / 2), row = math.floor((vim.o.lines - height) / 2),
       })
-      api.nvim_win_set_cursor(view.log_win, { 2, 0 }) -- below the air
-      set_options(view.log_win, { wrap = true, breakindent = true, foldenable = false, spell = false })
+      set_options(view.log_win, vim.tbl_extend("force", panel_options, { wrap = true, breakindent = true }))
     end
   end)
 end
@@ -809,7 +829,7 @@ local base = { "nx", "1do", take("d"), "Obtain the diff hunk from the BASE versi
 
 --- A window over the others with the keys of some groups {title, keys}; <cr> presses one.
 function M.help(groups)
-  local width, rows = 0, {}
+  local width, rows = 50, {}
   for _, group in ipairs(groups) do
     local keys = vim.tbl_filter(function(k)
       return k[1]:find("n") ~= nil
@@ -817,22 +837,29 @@ function M.help(groups)
     table.sort(keys, function(x, y)
       return x[4] < y[4]
     end)
-    vim.list_extend(rows, { {}, #groups > 1 and { { group[1], "WeldGitTitle" } } or nil })
+    vim.list_extend(rows, { {}, { title = group[1] }, { { ("%14s    CALLBACK"):format("KEYS"), "DiffviewFilePanelCounter" } } })
     for _, k in ipairs(keys) do
-      width = math.max(width, 17 + #k[4])
-      rows[#rows + 1] = { { ("%14s   "):format(k[2]), "WeldAccent" }, { k[4], "WeldMuted" }, item = k[2] }
+      width = math.max(width, 14 + 4 + #k[4] + 2)
+      rows[#rows + 1] = { { ("%14s"):format(k[2]), "DiffviewSecondary" }, { " -> ", "DiffviewNonText" }, { k[4] }, item = k[2] }
     end
+  end
+  local function centred(text, hl)
+    return { { (" "):rep(math.floor(width / 2 - vim.fn.strchars(text) / 2)) .. text, hl } }
+  end
+  table.insert(rows, 1, centred("Keymap Overview — <CR> To Use", "DiffviewFilePanelTitle"))
+  for i, row in ipairs(rows) do
+    rows[i] = row.title and centred(row.title, "Statement") or row
   end
   local buf = M.panel_buffer("DiffviewHelpPanel", "DiffviewHelp")
   vim.bo[buf].bufhidden = "wipe"
   M.draw(buf, rows)
+  local height = math.min(#rows, vim.o.lines - 3)
   local previous = api.nvim_get_current_win()
-  local win = look.float(buf, true, {
-    width = width, height = #rows + 1, title = "Keys", hints = { { "enter", "use" }, { "esc", "close" } },
-    pill = function(row)
-      return rows[row] ~= nil and rows[row].item ~= nil
-    end,
+  local win = api.nvim_open_win(buf, true, {
+    relative = "editor", width = width, height = height, style = "minimal", border = "single", zindex = 50,
+    col = math.floor((vim.o.columns - width) / 2), row = math.max(0, math.floor((vim.o.lines - #rows) / 2)),
   })
+  set_options(win, vim.tbl_extend("force", panel_options, { signcolumn = "no" }))
   local function close()
     if valid(win) then
       api.nvim_win_close(win, true)
@@ -875,21 +902,40 @@ end
 
 -- Life ---------------------------------------------------------------------------------------
 
--- The diff keeps the colors of the colorscheme; a theme may give it others.
-local function links()
-  -- in these windows it only paints the rows that the other side has and this one lacks
-  api.nvim_set_hl(0, "DiffviewDiffDelete", { link = "WeldFaint" })
-  for _, name in ipairs({ "DiffAdd", "DiffChange", "DiffText" }) do
-    api.nvim_set_hl(0, "Diffview" .. name, { link = name, default = true })
+local function links(group)
+  local function fg(name, bold)
+    return { fg = api.nvim_get_hl(0, { name = name, link = false }).fg, bold = bold, default = true }
   end
+  local hl = {
+    DiffviewPrimary = fg("Function"), DiffviewSecondary = fg("String"), DiffviewDim1 = fg("Comment"),
+    DiffviewFilePanelTitle = fg("Label", true), DiffviewFilePanelCounter = fg("Identifier", true),
+    DiffviewFilePanelFileName = fg("Normal"),
+  }
+  for name, link in pairs({
+    Normal = "Normal", NonText = "NonText", CursorLine = "CursorLine", WinSeparator = "WinSeparator",
+    EndOfBuffer = "EndOfBuffer", StatusLine = "StatusLine", StatusLineNC = "StatusLineNC",
+    FilePanelRootPath = "DiffviewFilePanelTitle", FilePanelPath = "Comment", FilePanelSelected = "Type",
+    FilePanelInsertions = "diffAdded", FilePanelDeletions = "diffRemoved", FilePanelConflicts = "DiagnosticSignWarn",
+    FolderName = "Directory", FolderSign = "PreProc", Hash = "Identifier", Reference = "Function",
+    ReflogSelector = "Special", DiffAdd = "DiffAdd", DiffDelete = "DiffDelete", DiffChange = "DiffChange",
+    DiffText = "DiffText", StatusAdded = "diffAdded", StatusUntracked = "diffAdded", StatusModified = "diffChanged",
+    StatusRenamed = "diffChanged", StatusCopied = "diffChanged", StatusTypeChange = "diffChanged",
+    StatusUnmerged = "diffChanged", StatusUnknown = "diffRemoved", StatusDeleted = "diffRemoved",
+    StatusBroken = "diffRemoved", StatusIgnored = "Comment",
+  }) do
+    hl["Diffview" .. name] = { link = link, default = true }
+  end
+  for name, spec in pairs(hl) do
+    api.nvim_set_hl(0, name, spec)
+  end
+  return group
 end
 
 local function prepare()
   if M.group then
     return
   end
-  M.group = api.nvim_create_augroup("weld_diffview", {})
-  links()
+  M.group = links(api.nvim_create_augroup("weld_diffview", {}))
   local function on(event, fn)
     api.nvim_create_autocmd(event, { group = M.group, callback = fn })
   end
@@ -944,9 +990,6 @@ function M.open(class, v)
   views[view.tab] = view
   api.nvim_win_set_buf(0, view:null_buffer())
   view.panel = { buf = M.panel_buffer(view.buffer_name, view.filetype) }
-  view.panel.sheet = look.sheet(view.panel.buf, view.side, function()
-    view:render()
-  end)
   M.map(view.panel.buf, view:keys("panel"))
   view:render()
   view:open_panel()

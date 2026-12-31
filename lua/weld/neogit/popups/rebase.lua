@@ -75,8 +75,19 @@ end
 
 local function reword(p)
   local commit = common.commit(p.env, "Select a commit to with <cr> to reword its message, or <esc> to abort")
-  if commit then
-    require("weld.git.rewrite").reword(git.oid(commit))
+  if not commit then
+    return
+  end
+  local message = git.query({ "log", "-1", "--format=%B", commit })
+  if message[#message] == "" then
+    table.remove(message)
+  end
+  local ok = require("weld.neogit.editor").run(
+    { "commit", "--only", "--allow-empty", "--edit", ("--message=amend! %s\n\n%s"):format(commit, table.concat(message, "\n")) },
+    { event = "CommitComplete", success = "Commit Updated" }
+  )
+  if ok then
+    common.rebase_instantly(commit)
   end
 end
 
@@ -86,7 +97,7 @@ local function with_action(action, header)
     local commit = common.commit(p.env, header)
     if commit then
       local short = git.query1({ "rev-parse", "--short", commit })
-      common.rebase_instantly(commit, nil, ("s/^(pick|p) (%s)/%s \\2/"):format(short, action))
+      common.rebase_instantly(commit, nil, ("s/^pick (%s)/%s \\1/"):format(short, action))
     end
   end
 end

@@ -68,13 +68,6 @@ function M.list(ft)
   return entries
 end
 
---- Without the bundled collection: in HTML and CSS it repeats what Emmet and the servers offer.
-function M.own(ft)
-  return vim.tbl_filter(function(entry)
-    return not vim.startswith(vim.fs.normalize(entry.source), vim.fs.normalize(BUNDLED))
-  end, M.list(ft))
-end
-
 local function workspace_file()
   local path = api.nvim_buf_get_name(0)
   for _, dir in ipairs(vim.lsp.buf.list_workspace_folders()) do
@@ -180,7 +173,7 @@ function M.pick()
     items[#items + 1] = {
       text = text, display = " " .. text, entry = entry,
       preview_lines = vim.split(entry.body, "\n", { plain = true }),
-      preview_ft = ft,
+      preview_title = entry.prefix, preview_ft = ft,
     }
   end
   return require("weld.picker.ui").open({

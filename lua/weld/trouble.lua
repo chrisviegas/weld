@@ -6,9 +6,15 @@ local api, fn, uv = vim.api, vim.fn, vim.uv
 local NS = api.nvim_create_namespace("weld_trouble")
 local PREVIEW_NS = api.nvim_create_namespace("weld_trouble_preview")
 
-local panel = require("weld.panel")
-
 local ICONS = {
+  indent = {
+    top = "│ ",
+    middle = "├╴",
+    last = "└╴",
+    fold_open = " ",
+    fold_closed = " ",
+    ws = "  ",
+  },
   folder_closed = " ",
   folder_open = " ",
   kinds = {
@@ -42,6 +48,24 @@ local ICONS = {
 }
 
 local FOLDS = { foldcolumn = "0", foldenable = false, foldlevel = 99, foldmethod = "manual" }
+local PANEL_WO = {
+  cursorcolumn = false,
+  cursorline = true,
+  cursorlineopt = "both",
+  fillchars = "eob: ",
+  list = false,
+  number = false,
+  relativenumber = false,
+  signcolumn = "no",
+  spell = false,
+  winbar = "",
+  statuscolumn = "",
+  winfixheight = true,
+  winfixwidth = true,
+  winhighlight = "Normal:TroubleNormal,NormalNC:TroubleNormalNC,EndOfBuffer:TroubleNormal",
+  wrap = false,
+}
+
 ---------------------------------------------------------------------------------------------------
 -- Modes
 ---------------------------------------------------------------------------------------------------
@@ -82,7 +106,7 @@ local modes = {
   picker = {
     desc = "Picker results",
     source = "picker",
-    title = "{hl:TroubleTitle}Picker{hl} {count}",
+    title = "{hl:Title}Picker{hl} {count}",
     groups = FILE_GROUP,
     sort = { "filename", "pos" },
     format = "{text:ts} {pos}",
@@ -90,12 +114,12 @@ local modes = {
   picker_files = {
     desc = "Picker files",
     source = "picker",
-    title = "{hl:TroubleTitle}Picker{hl} {count}",
+    title = "{hl:Title}Picker{hl} {count}",
     sort = { "filename", "pos" },
     format = "{file_icon} {filename}",
   },
   lsp_document_symbols = {
-    title = "{hl:TroubleTitle}Document Symbols{hl} {count}",
+    title = "{hl:Title}Document Symbols{hl} {count}",
     desc = "document symbols",
     events = {
       "BufEnter",
@@ -106,7 +130,7 @@ local modes = {
     source = "document_symbols",
     groups = FILE_GROUP,
     sort = { "filename", "pos", "text" },
-    format = "{kind_icon} {symbol.name} {text:WeldFaint} {pos}",
+    format = "{kind_icon} {symbol.name} {text:Comment} {pos}",
   },
   symbols = {
     mode = "lsp_document_symbols",
@@ -172,7 +196,7 @@ for _, name in ipairs({ "definitions", "references", "implementations", "type_de
   modes["lsp_" .. name] = {
     auto_jump = true,
     mode = "lsp_base",
-    title = "{hl:TroubleTitle}" .. camel(name, " ") .. "{hl} {count}",
+    title = "{hl:Title}" .. camel(name, " ") .. "{hl} {count}",
     source = name,
     desc = camel(name, " "):lower(),
   }
@@ -180,10 +204,10 @@ end
 for _, name in ipairs({ "incoming_calls", "outgoing_calls" }) do
   modes["lsp_" .. name] = {
     mode = "lsp_base",
-    title = "{hl:TroubleTitle}" .. camel(name, " ") .. "{hl} {count}",
+    title = "{hl:Title}" .. camel(name, " ") .. "{hl} {count}",
     desc = camel(name, " "),
     source = name,
-    format = "{kind_icon} {text:ts} {pos} {hl:TroubleTitle}{item.client:Title}{hl}",
+    format = "{kind_icon} {text:ts} {pos} {hl:Title}{item.client:Title}{hl}",
   }
 end
 
@@ -195,6 +219,7 @@ local DEFAULTS = {
   focus = false,
   restore = true,
   follow = true,
+  indent_guides = true,
   max_items = 200,
   multiline = true,
   pinned = false,
@@ -564,7 +589,7 @@ end
 
 local FORMATTERS = {
   pos = function(ctx)
-    return ("%d:%d"):format(ctx.item.pos[1], ctx.item.pos[2] + 1)
+    return ("[%d, %d]"):format(ctx.item.pos[1], ctx.item.pos[2] + 1)
   end,
   code = function(ctx)
     local code = ctx.item.code
@@ -593,7 +618,7 @@ local FORMATTERS = {
     return icon .. " ", hl
   end,
   count = function(ctx)
-    return tostring(ctx.node:count())
+    return (" %d "):format(ctx.node:count())
   end,
   filename = function(ctx)
     return fn.fnamemodify(ctx.item.filename, ":p:~:.")
@@ -790,21 +815,16 @@ local function open_float(buf, opts, parent)
     local at = math.abs(value) <= 1 and math.floor((total - own) * value) or value
     return at < 0 and total + at or at
   end
-  local border, tone = { border = opts.border }, "Normal"
-  if not opts.border then
-    border, tone = require("weld.round").border(width)
-  end
-  local win = api.nvim_open_win(buf, false, vim.tbl_extend("force", {
+  return api.nvim_open_win(buf, false, {
     relative = parent.win and "win" or "editor",
     win = parent.win,
     width = width,
     height = height,
-    row = place(position[1], parent.height, height) + (parent.top or 0),
+    row = place(position[1], parent.height, height),
     col = place(position[2], parent.width, width),
+    border = opts.border or "none",
     zindex = opts.zindex,
-  }, border))
-  vim.wo[win].winhighlight = ("Normal:%s,FloatBorder:WeldOutline,CursorLine:WeldPanelPick"):format(tone)
-  return win
+  })
 end
 
 local function set_wo(win, options)
@@ -814,8 +834,11 @@ local function set_wo(win, options)
 end
 
 local function win_parent(win)
-  local top = vim.wo[win].winbar ~= "" and 1 or 0 -- a float over the window starts below its bar
-  return { win = win, top = top, width = api.nvim_win_get_width(win), height = api.nvim_win_get_height(win) - top }
+  return {
+    win = win,
+    width = api.nvim_win_get_width(win),
+    height = api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0),
+  }
 end
 
 local SPLITS = {
@@ -827,7 +850,7 @@ local function open_split(buf, opts, anchor)
   local position = opts.position or "bottom"
   local vertical = position == "left" or position == "right"
   local relative = opts.relative or "editor"
-  local size = opts.size or (vertical and 34 or 12)
+  local size = opts.size or (vertical and 30 or 10)
   if type(size) == "table" then
     size = vertical and size.width or size.height
   end
@@ -865,10 +888,10 @@ local function open_preview(view, item)
         local parent = opts.relative == "win" and win_parent(view.win) or { width = vim.o.columns, height = vim.o.lines }
         win = open_float(buf, opts, parent)
       else
-        win = open_float(buf, { size = { width = 1, height = 1 }, position = { 0, 0 }, border = "none" }, win_parent(get_main(view).win))
+        win = open_float(buf, { size = { width = 1, height = 1 }, position = { 0, 0 } }, win_parent(get_main(view).win))
       end
       vim.w[win].trouble = { preview = true }
-      set_wo(win, { winbar = "", winblend = 0 })
+      set_wo(win, { winbar = "", winblend = 0, winhighlight = "Normal:Normal" })
     end)
     preview = { win = win, buf = buf }
   end
@@ -1185,7 +1208,7 @@ local function new_section(mode, view, on_update)
   section_id = section_id + 1
   local groups, events = {}, {}
   if mode.title then
-    groups[1] = { fields = {}, format = mode.title, title = true }
+    groups[1] = { fields = {}, format = mode.title }
   end
   for _, group in ipairs(mode.groups or {}) do
     if group[1] == "directory" then
@@ -1384,14 +1407,16 @@ end
 
 --- Lines of { text, hl, marks? } segments plus what each line belongs to.
 function View:layout()
-  local lines, locations, indent = { {} }, {}, 0
+  local lines, locations, indent = { {} }, {}, {}
   self.roots, self.max_depth = {}, 0
 
   local function put(text, hl, marks)
     table.insert(lines[#lines], { text, hl, marks })
   end
   local function put_indent()
-    put(("  "):rep(indent))
+    for _, symbol in ipairs(indent) do
+      put(ICONS.indent[self.opts.indent_guides and symbol or "ws"], "TroubleIndent" .. camel(symbol))
+    end
   end
   local function width()
     local cells = 0
@@ -1430,21 +1455,26 @@ function View:layout()
 
   for _, filter in pairs(self.filters) do
     local item = vim.tbl_extend("force", { source = "view", filter = filter.filter }, filter.filter)
-    put_formatted(format(filter.template or "{hl:TroubleTitle}Filter:{hl} {filter}", { item = item }), item)
+    put_formatted(format(filter.template or "{hl:Title}Filter:{hl} {filter}", { item = item }), item)
     lines[#lines + 1] = {}
   end
 
-  local function walk(node, template, level)
+  local function walk(node, template, is_last)
     local depth, folded = node:depth(), self:is_folded(node)
     node.folded = folded
-    indent = level
+    local leaf = #node.children == 0
+    indent[#indent + 1] = depth == 1 and leaf and "ws"
+      or folded and "fold_closed"
+      or depth == 1 and "fold_open"
+      or is_last and "last"
+      or "middle"
     local first = #lines
     put_indent()
     local segments = format(node.group and node.group.format or template, { item = node.item, node = node })
+    local symbol = indent[#indent]
+    indent[#indent] = symbol == "middle" and "top" or symbol == "last" and "ws" or symbol
     put_formatted(segments, node.item)
-    if folded then
-      put("  \u{f054}", "WeldFaint")
-    end
+    indent[#indent] = nil
     for row = first, #lines do
       locations[row] = { first_line = row == first, item = not node.group and node.item or nil, node = node }
     end
@@ -1452,17 +1482,18 @@ function View:layout()
     if folded then
       return
     end
-    for _, child in ipairs(node.children) do
-      -- What is below a title stands level with it.
-      walk(child, template, level + (node.group and node.group.title and 0 or 1))
+    indent[#indent + 1] = (is_last or depth == 1) and "ws" or "top"
+    for i, child in ipairs(node.children) do
+      walk(child, template, i == #node.children)
     end
+    indent[#indent] = nil
   end
   for _, section in ipairs(self.sections) do
     local nodes = section.node and section.node.children or {}
-    for _, node in ipairs(nodes) do
+    for i, node in ipairs(nodes) do
       self.roots[#self.roots + 1] = node
       self.max_depth = math.max(self.max_depth, node:degree())
-      walk(node, section.format, 0)
+      walk(node, section.format, i == #nodes)
     end
   end
   while #lines > 1 and #lines[#lines] == 0 do
@@ -1471,10 +1502,10 @@ function View:layout()
   return lines, locations
 end
 
-local function draw_segments(buf, lines)
+local function draw_segments(buf, lines, padding)
   local text, marks = {}, {}
   for row, line in ipairs(lines) do
-    local parts, col = {}, 0
+    local parts, col = { (" "):rep(padding) }, padding
     for _, segment in ipairs(line) do
       parts[#parts + 1] = segment[1]
       if segment[2] and segment[1] ~= "" then
@@ -1510,11 +1541,10 @@ function View:render()
   local lines, locations = self:layout()
   self.locations = locations
   local view = api.nvim_win_call(self.win, fn.winsaveview)
-  draw_segments(self.buf, lines)
+  draw_segments(self.buf, lines, 1)
   api.nvim_win_call(self.win, function()
     fn.winrestview(view)
   end)
-  panel.refresh(self.win)
   if self.opts.follow and self:follow() or not restoring and view.topline == 1 then
     return
   end
@@ -1550,6 +1580,7 @@ function View:follow()
     end
   end
   if on_item or on_group then
+    vim.wo[self.win].cursorline = true
     api.nvim_win_set_cursor(self.win, { on_item or on_group, 1 })
     return true
   end
@@ -1854,7 +1885,7 @@ local actions = {
     local severity = ((current and current.filter.severity or 0) + 1) % 5
     view:filter({ severity = severity }, {
       id = "severity",
-      template = "{hl:TroubleTitle}Filter:{hl} {severity}",
+      template = "{hl:Title}Filter:{hl} {severity}",
       del = severity == 0,
     })
   end,
@@ -1916,6 +1947,13 @@ local function key_desc(key)
 end
 
 function actions.help()
+  local lines = {
+    { { "# Help ", "Title" } },
+    { { "Press ", "Comment" }, { "<q>", "Special" }, { " to close", "Comment" } },
+    {},
+    { { "# Keymaps ", "Title" } },
+    {},
+  }
   local keys = vim.tbl_keys(KEYS)
   keys[#keys + 1] = "<leftmouse>"
   table.sort(keys, function(a, b)
@@ -1924,29 +1962,24 @@ function actions.help()
     end
     return a:lower() < b:lower()
   end)
-  local column, width = 0, 34
   for _, key in ipairs(keys) do
-    column = math.max(column, #key + 2)
+    lines[#lines + 1] = { { "  - ", "@punctuation.special.markdown" }, { key, "Special" }, { " " .. (KEYS[key] and key_desc(key) or key) } }
   end
-  local lines = { {} }
-  for _, key in ipairs(keys) do
-    local desc = KEYS[key] and key_desc(key) or key
-    width = math.max(width, column + #desc + 4)
-    lines[#lines + 1] = { { key .. (" "):rep(column - #key), "WeldAccent" }, { desc, "WeldMuted" } }
+  local width = 0
+  for _, line in ipairs(lines) do
+    local cells = 0
+    for _, segment in ipairs(line) do
+      cells = cells + #segment[1]
+    end
+    width = math.max(width, cells)
   end
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "weld_trouble"
-  draw_segments(buf, lines)
-  local win = panel.float(buf, {
-    title = "Keymaps",
-    hints = { { "q", "close" } },
-    minimal = true,
-    still = true,
-    size = function()
-      return width, #lines + 2
-    end,
-  })
+  local win = open_float(buf, { size = { width = width + 2, height = #lines }, border = "rounded" }, { width = vim.o.columns, height = vim.o.lines })
+  set_wo(win, vim.tbl_extend("force", PANEL_WO, { cursorline = false }))
+  draw_segments(buf, lines, 1)
+  api.nvim_set_current_win(win)
   for _, key in ipairs({ "q", "<esc>" }) do
     vim.keymap.set("n", key, function()
       api.nvim_win_close(win, true)
@@ -1990,25 +2023,11 @@ function View:mount()
   local opts, anchor = self.opts.win, api.nvim_get_current_win()
   if opts.type == "float" then
     self.win = open_float(self.buf, opts, { width = vim.o.columns, height = vim.o.lines })
-    set_wo(self.win, {
-      colorcolumn = "",
-      cursorline = true,
-      list = false,
-      number = false,
-      relativenumber = false,
-      signcolumn = "no",
-      spell = false,
-      statuscolumn = "  ",
-      wrap = false,
-    })
   else
     self.win = open_split(self.buf, opts, anchor)
   end
   vim.w[self.win].trouble = { mode = self.opts.mode, type = opts.type or "split", relative = opts.relative or "editor", position = opts.position or "bottom" }
-  if opts.type ~= "float" then
-    panel.attach(self.win, opts.relative ~= "win" and (opts.position or "bottom") or nil)
-  end
-  set_wo(self.win, vim.tbl_extend("force", FOLDS, opts.wo or {}))
+  set_wo(self.win, vim.tbl_extend("force", PANEL_WO, FOLDS, opts.wo or {}))
   for _, section in ipairs(self.sections) do
     section:listen()
   end
@@ -2127,18 +2146,27 @@ end
 ---------------------------------------------------------------------------------------------------
 
 local LINKS = {
-  Title = "WeldPanelName",
+  Normal = "NormalFloat",
+  NormalNC = "NormalFloat",
   Text = "Normal",
   Preview = "Visual",
-  Filename = "WeldPanelName",
-  Basename = "WeldPanelName",
+  Filename = "Directory",
+  Basename = "TroubleFilename",
   IconDirectory = "Special",
-  Source = "WeldFaint",
-  Code = "WeldFaint",
-  Pos = "WeldFaint",
-  Count = "WeldMuted",
-  Directory = "WeldMuted",
-  DiagnosticsItemSource = "WeldFaint",
+  Source = "Comment",
+  Code = "Special",
+  Pos = "LineNr",
+  Count = "TabLineSel",
+  Indent = "LineNr",
+  IndentFoldClosed = "CursorLineNr",
+  IndentFoldOpen = "TroubleIndent",
+  IndentTop = "TroubleIndent",
+  IndentMiddle = "TroubleIndent",
+  IndentLast = "TroubleIndent",
+  IndentWs = "TroubleIndent",
+  Directory = "Directory",
+  DiagnosticsMessage = "TroubleText",
+  DiagnosticsItemSource = "Comment",
   IconArray = "@punctuation.bracket",
   IconBoolean = "@boolean",
   IconClass = "@type",
@@ -2175,17 +2203,18 @@ local function setup_highlights()
   if breadcrumbs then
     breadcrumbs.stale = true
   end
-  local function link(name, target)
-    -- The tones are weld's; the colors of the kinds may come from the colorscheme.
-    api.nvim_set_hl(0, "Trouble" .. name, { link = target, default = name:find("^Icon") ~= nil })
-  end
-  for name, target in pairs(LINKS) do
-    link(name, target)
+  local specs = {}
+  for name, link in pairs(LINKS) do
+    specs[name] = { link = link }
   end
   for _, source in ipairs({ "Fs", "Diagnostics", "Lsp", "Qf", "Todo", "Picker" }) do
     for _, field in ipairs({ "Filename", "Basename", "Source", "Pos", "Count" }) do
-      link(source .. field, "Trouble" .. field)
+      specs[source .. field] = { link = "Trouble" .. field }
     end
+  end
+  for name, spec in pairs(specs) do
+    spec.default = true
+    api.nvim_set_hl(0, "Trouble" .. name, spec)
   end
 end
 

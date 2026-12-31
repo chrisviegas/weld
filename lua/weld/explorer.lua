@@ -4,19 +4,26 @@ local M = {}
 
 local api, uv, fn = vim.api, vim.uv, vim.fn
 local bridge = require("weld.bridge")
-local panel = require("weld.panel")
-local round = require("weld.round")
 
 local NS = api.nvim_create_namespace("weld_explorer")
 local GROUP = api.nvim_create_augroup("WeldExplorer", { clear = true })
 local FT = "weld_explorer"
 local SOURCES = { "filesystem", "buffers", "git_status" }
 local WIDTH, HEIGHT = 40, 15
-local PAD = 1 -- cells between a side of the tree and what is in it
-local AIR = 2 -- the same in a popup
 -- Windows showing these filetypes/buftypes are never reused to open a file.
 local KEEP_WINDOWS = { terminal = true, trouble = true, weld_trouble = true, qf = true, quickfix = true, Outline = true, [FT] = true }
 local TIME_FORMAT = "%Y-%m-%d %I:%M %p"
+local GIT_ICONS = {
+  added = "✚ ",
+  deleted = "✖ ",
+  modified = "\u{f444} ",
+  renamed = "\u{f0055} ",
+  untracked = "\u{f128} ",
+  ignored = "\u{f474} ",
+  unstaged = "\u{f0131} ",
+  staged = "\u{f0c52} ",
+  conflict = "\u{e727} ",
+}
 local CONFLICTS = { DD = true, AU = true, UD = true, UA = true, DU = true, AA = true, UU = true }
 
 local states = {} ---@type table<string, table>
@@ -114,104 +121,129 @@ end
 -- Highlights
 ---------------------------------------------------------------------------------------------------
 
--- Only the first foreground found is taken: signs may bring the background of their column.
-local COLORS = {
-  Added = { "NeoTreeGitAdded", "GitSignsAdd", "Added" },
-  Deleted = { "NeoTreeGitDeleted", "GitSignsDelete", "Removed" },
-  Modified = { "NeoTreeGitModified", "GitSignsChange", "Changed" },
-  Renamed = { "NeoTreeGitRenamed", "NeoTreeGitModified", "GitSignsChange", "Changed" },
-  Untracked = { "NeoTreeGitUntracked", "NeoTreeGitAdded", "GitSignsAdd", "Added" },
-  Conflict = { "NeoTreeGitConflict", "DiagnosticError" },
-  Unsaved = { "NeoTreeModified", "DiagnosticWarn" },
-  Error = { "DiagnosticSignError", "DiagnosticError" },
-  Warn = { "DiagnosticSignWarn", "DiagnosticWarn" },
-  Info = { "DiagnosticSignInfo", "DiagnosticInfo" },
-  Hint = { "DiagnosticSignHint", "DiagnosticHint" },
-}
+local faded = {}
 local highlights_ready = false
 
--- Runs when the first tree opens and whenever the tones or the terminal change.
-local function setup_highlights()
-  highlights_ready = true
-  local tones = round.colors()
-  local calm = round.mix(tones.panel, tones.text, 0.08)
-  local function set(name, spec)
-    api.nvim_set_hl(0, "WeldTree" .. name, spec)
+local function resolved(name)
+  return api.nvim_get_hl(0, { name = name, link = false })
+end
+
+local function blend(group, amount)
+  local normal, hl = resolved("Normal"), resolved(group)
+  local dark = vim.o.background == "dark"
+  local fg = hl.fg or normal.fg or (dark and 0xffffff or 0)
+  local bg = hl.bg or normal.bg or (dark and 0 or 0xffffff)
+  local out = 0
+  for _, shift in ipairs({ 16, 8, 0 }) do
+    local f, b = bit.band(bit.rshift(fg, shift), 0xff), bit.band(bit.rshift(bg, shift), 0xff)
+    out = out * 256 + math.floor(f * amount + b * (1 - amount))
   end
-  for name, groups in pairs(COLORS) do
-    local color
-    for _, group in ipairs(groups) do
-      color = color or api.nvim_get_hl(0, { name = group, link = false }).fg
+  return { fg = out, bg = hl.bg, bold = hl.bold, italic = hl.italic, underline = hl.underline, undercurl = hl.undercurl }
+end
+
+local function fade(group, amount)
+  local name = ("%s_%d"):format(group, amount * 100)
+  if not faded[name] then
+    faded[name] = true
+    local spec = blend(group, amount)
+    spec.default = true
+    api.nvim_set_hl(0, name, spec)
+  end
+  return name
+end
+
+--- Defines a group unless the colorscheme gave it both colours: a link to the first of `links` that has
+--- colours, else `spec`. Without a spec the first link is taken as it is. Returns the colours it stands for.
+local function define(name, links, spec)
+  name = "NeoTree" .. name
+  local hl = resolved(name)
+  if hl.fg and hl.bg then
+    return hl
+  end
+  for _, link in ipairs(links) do
+    local target = resolved(link)
+    if target.fg or target.bg or not spec then
+      api.nvim_set_hl(0, name, { link = link, default = true })
+      return target
     end
-    set(name, { fg = color or tones.text })
   end
-  set("Row", { bg = tones.pill, bold = true }) -- the row of the cursor
-  set("RowCalm", { bg = calm }) -- when another window has the focus
-  set("Guide", { fg = round.mix(tones.panel, tones.text, 0.35) })
-  set("None", {})
+  spec.default = true
+  api.nvim_set_hl(0, name, spec)
+  return spec
 end
 
----------------------------------------------------------------------------------------------------
--- Text
----------------------------------------------------------------------------------------------------
+-- Runs when the first tree opens and on ColorScheme: the order matters, later groups read earlier ones.
+local function setup_highlights()
+  faded, highlights_ready = {}, true
+  local normal = define("Normal", { "Normal" })
+  local normal_nc = define("NormalNC", { "NormalNC", "NeoTreeNormal" })
+  define("SignColumn", { "SignColumn" })
+  define("StatusLine", { "StatusLine" })
+  define("StatusLineNC", { "StatusLineNC" })
+  define("VertSplit", { "VertSplit" })
+  define("WinSeparator", { "WinSeparator" })
+  define("EndOfBuffer", { "EndOfBuffer" })
+  local border = define("FloatBorder", { "FloatBorder" }, { fg = 0x444444, bg = normal_nc.bg })
+  define("FloatNormal", { "NormalFloat" })
+  define("TitleBar", {}, { fg = normal.bg == border.fg and normal.fg or normal.bg, bg = border.fg })
 
-local function width_of(text)
-  return text:find("[\128-\255]") and api.nvim_strwidth(text) or #text
-end
+  local dim = blend("NeoTreeNormal", 0.3).fg
+  define("BufferNumber", { "SpecialChar" })
+  define("Message", {}, { fg = dim, italic = true })
+  define("Dotfile", {}, { fg = 0x626262 })
+  define("HiddenByName", { "NeoTreeDotfile" })
+  define("CursorLine", { "CursorLine" }, { bold = true })
+  define("DimText", {}, { fg = dim })
+  define("DirectoryName", { "Directory" }, {})
+  define("DirectoryIcon", { "Directory" }, { fg = 0x73cef4 })
+  define("FileIcon", { "NeoTreeDirectoryIcon" })
+  define("FileName", {}, {})
+  define("FileNameOpened", {}, { bold = true })
+  define("FilterTerm", { "SpecialChar" })
+  define("RootName", {}, { bold = true, italic = true })
+  define("IndentMarker", { "NeoTreeDimText" })
+  define("Expander", { "NeoTreeDimText" })
+  define("Modified", {}, { fg = 0xd7d787 })
 
---- `text` in at most `width` cells; `tail` keeps its end instead of its start.
-local function fit(text, width, tail)
-  if width_of(text) <= width then
-    return text
-  elseif width < 1 then
-    return ""
-  end
-  local length = fn.strchars(text)
-  local count, cut = math.min(length, width) + 1, nil
-  repeat
-    count = count - 1
-    cut = tail and fn.strcharpart(text, length - count) or fn.strcharpart(text, 0, count)
-  until width_of(cut) < width
-  return tail and "…" .. cut or cut .. "…"
+  define("GitAdded", { "GitGutterAdd", "GitSignsAdd", "Added" }, { fg = 0x5faf5f })
+  define("GitDeleted", { "GitGutterDelete", "GitSignsDelete", "Removed" }, { fg = 0xff5900 })
+  define("GitModified", { "GitGutterChange", "GitSignsChange", "Changed" }, { fg = 0xd7af5f })
+  local conflict = define("GitConflict", {}, { fg = 0xff8700, bold = true, italic = true })
+  define("GitIgnored", { "NeoTreeDotfile" })
+  define("Ignored", { "NeoTreeDotfile" })
+  define("GitRenamed", { "NeoTreeGitModified" })
+  define("GitStaged", { "NeoTreeGitAdded" })
+  define("GitUnstaged", { "NeoTreeGitConflict" })
+  define("GitUntracked", {}, { fg = conflict.fg, italic = true })
+
+  define("FileStats", {}, { fg = blend("NeoTreeNormal", 0.4).fg })
+  local root = blend("NeoTreeRootName", 0.5)
+  root.bg = nil
+  define("FileStatsHeader", {}, root)
+  define("Selected", { "Question" })
 end
 
 ---------------------------------------------------------------------------------------------------
 -- Popups
 ---------------------------------------------------------------------------------------------------
 
-local states_side ---@type fun(): string?, integer?
-
---- A rounded panel beside the tree, its first line level with the cursor. Over the page it is filled as the tree;
---- where it has to cover the tree it is an outline on the tone of the page.
-local function open_popup(title, width, height, opts)
-  opts = opts or {}
-  width = math.max(width, api.nvim_strwidth(title)) + 2 * AIR
-  local side, room = states_side()
-  local outlined = side ~= nil and room < math.min(width + 2, 34)
-  width = math.min(width, (side and not outlined and room or vim.o.columns) - 2)
-  height = math.min(height + 1, round.bottom() - 2) -- one row for the title
-  local config = {
-    relative = outlined and "cursor" or "editor",
-    row = 1,
-    col = 0,
-    width = width,
-    height = height,
-    style = "minimal",
-    zindex = opts.zindex or 50,
-  }
-  if not outlined then
-    local row, col = fn.screenrow() - 1, fn.screencol() - 1
-    config.row = math.max(0, math.min(row - 2, round.bottom() - height - 2))
-    config.col = side == "right" and room - width - 2 or side == "left" and vim.o.columns - room or col
-  end
-  local border, normal = round.border(width, outlined)
+local function open_popup(title, config, on_close)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = "weld_explorer_popup"
-  local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", config, border))
-  vim.wo[win].winhighlight = ("NormalFloat:%s,WinBar:%s,WinBarNC:%s,FoldColumn:%s,FloatBorder:WeldOutline"):gsub("%%s", normal)
-  vim.wo[win].foldcolumn = tostring(AIR) -- air at the left that stays when a long text scrolls
-  vim.wo[win].winbar = "%#WeldMuted#" .. (" "):rep(AIR) .. fit(title, width - 2 * AIR):gsub("%%", "%%%%")
+  local win = api.nvim_open_win(buf, true, vim.tbl_extend("force", {
+    relative = "cursor",
+    row = 0,
+    col = 0,
+    width = math.max(1, math.min(#title + 4, vim.o.columns - 2)),
+    height = 1,
+    style = "minimal",
+    border = { "▕", { " ", "NeoTreeTitleBar" }, "▏", "▏", " ", "▔", " ", "▕" },
+    title = { { " " .. title .. " ", { "NormalFloat", "NeoTreeTitleBar" } } },
+    title_pos = "left",
+    zindex = 50,
+  }, config or {}))
+  vim.wo[win].winhighlight = "Normal:NeoTreeFloatNormal,FloatBorder:NeoTreeFloatBorder"
   local closed = false
   local function close()
     if closed then
@@ -221,24 +253,22 @@ local function open_popup(title, width, height, opts)
     if api.nvim_win_is_valid(win) then
       api.nvim_win_close(win, true)
     end
-    if opts.on_close then
-      opts.on_close()
+    if on_close then
+      on_close()
     end
   end
   api.nvim_create_autocmd("BufLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
   return buf, win, close
 end
 
---- One-line input. Returns buf, win and close; `submit(text)` runs after the float is gone.
+--- One-line input float. Returns buf, win and close; `submit(text)` runs after the float is gone.
 local function input(title, default, submit, opts)
   opts = opts or {}
   local origin = api.nvim_get_current_win()
-  local buf, win, close = (opts.open or open_popup)(title, opts.width or 28, 1, opts)
-  vim.b[buf].completion = false
+  local buf, win, close = open_popup(title, opts.win, opts.on_close)
   api.nvim_buf_set_lines(buf, 0, -1, false, { default or "" })
   api.nvim_buf_set_extmark(buf, NS, 0, 0, {
-    id = 2,
-    virt_text = opts.prompt or { { "" } },
+    virt_text = { { opts.prompt or " " } },
     virt_text_pos = "inline",
     right_gravity = false,
   })
@@ -286,19 +316,21 @@ end
 local function confirm(message, callback)
   input(message, "", function(text)
     callback(text == "y" or text == "Y")
-  end, { prompt = { { "y/n: ", "WeldMuted" } } })
+  end, { prompt = " y/n: " })
 end
 
 local function alert(title, lines)
-  local hint = "Press <Escape> or <Enter> to close"
-  local width = #hint
+  lines = vim.list_extend(vim.deepcopy(lines), { "", " Press <Escape> or <Enter> to close" })
+  local width = #title + 2
   for _, line in ipairs(lines) do
-    width = math.max(width, api.nvim_strwidth(line))
+    width = math.max(width, #line)
   end
-  lines = vim.list_extend(vim.deepcopy(lines), { "", hint })
-  local buf, _, close = open_popup(title, width, #lines, { zindex = 60 })
+  local buf, _, close = open_popup(title, {
+    width = math.min(width + 4, vim.o.columns - 2),
+    height = math.min(#lines + 1, vim.o.lines - 4),
+    zindex = 60,
+  })
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  api.nvim_buf_set_extmark(buf, NS, #lines - 1, 0, { end_row = #lines, hl_group = "WeldFaint", strict = false })
   for _, lhs in ipairs({ "<esc>", "<cr>" }) do
     vim.keymap.set("n", lhs, close, { buffer = buf })
   end
@@ -317,7 +349,7 @@ local function get_state(source, win)
       name = source,
       tab = tab,
       target_win = win,
-      position = win and "current" or "right",
+      position = win and "current" or "left",
       dirs = {},
       dir_seq = {},
       seq = 0,
@@ -339,21 +371,6 @@ end
 
 local function is_visible(S)
   return S.win ~= nil and api.nvim_win_is_valid(S.win) and S.buf ~= nil and api.nvim_win_get_buf(S.win) == S.buf
-end
-
---- Side of the current tree and the cells left beside it, for popups; nil outside a tree.
-function states_side()
-  local S = states[vim.b.weld_explorer_key or 0]
-  if not S or not is_visible(S) then
-    return
-  end
-  local col = api.nvim_win_get_position(S.win)[2]
-  if S.position == "right" then
-    return "right", col - 1
-  elseif S.position == "left" then
-    return "left", vim.o.columns - col - api.nvim_win_get_width(S.win) - 1
-  end
-  return S.position, 0
 end
 
 local function visible_states(source)
@@ -416,8 +433,10 @@ end
 local function filter_of(entry, parent)
   local by_name = entry.name == ".DS_Store" or entry.name == "thumbs.db"
   local dot = entry.name:sub(1, 1) == "."
-  local ignored = entry.gitignored or entry.ignored
-  local hl = ignored and "WeldFaint" or (by_name or dot) and "WeldMuted"
+  local hl = by_name and "NeoTreeHiddenByName"
+    or entry.gitignored and "NeoTreeGitIgnored"
+    or dot and "NeoTreeDotfile"
+    or entry.ignored and "NeoTreeIgnored"
   if by_name or dot then
     return { hide = true, hl = hl }
   elseif entry.ignored ~= nil then
@@ -468,7 +487,7 @@ local function filesystem_children(S, dir, parent_filter)
   if hidden > 0 then
     out[#out + 1] = {
       id = dir .. "/_hidden_message",
-      name = ("%d hidden %s"):format(hidden, hidden > 1 and "items" or "item"),
+      name = ("(%d hidden %s)"):format(hidden, hidden > 1 and "items" or "item"),
       type = "message",
     }
   end
@@ -529,7 +548,7 @@ local function buffer_leaves(S, extra_roots)
       local path = normalize(fn.fnamemodify(cwd, ":p"))
       if is_sub(S.path, path) then
         terminals[#terminals + 1] =
-          { id = name, name = (vim.b[buf].term_title or cwd):gsub("^term://.-//%d+:", ""), path = path, ext = "terminal", type = "terminal", bufnr = buf }
+          { id = name, name = vim.b[buf].term_title or cwd, path = path, ext = "terminal", type = "terminal", bufnr = buf }
       end
     elseif api.nvim_buf_is_loaded(buf) and vim.bo[buf].buflisted then
       if name == "" then
@@ -576,9 +595,6 @@ local function build_tree(S)
     root.loaded = S.dirs[S.path] ~= nil
     root.children = filesystem_children(S, S.path)
     root.has_children = #root.children > 0
-    if root.loaded and not root.has_children then
-      root.children[1] = { id = S.path .. "/_empty_message", name = "empty", type = "message" }
-    end
   elseif S.name == "buffers" then
     tree_from_paths(S, root, buffer_leaves(S, roots))
   else
@@ -624,36 +640,49 @@ local function git_code(S, path)
   return #path > #git.root and inherited(path:match("^(.*)/")) or nil
 end
 
-local function change(code)
+local function change_symbol(code)
   if code == "M" or code == "U" then
-    return "Modified"
+    return "modified", "NeoTreeGitModified"
   elseif code == "R" then
-    return "Renamed"
+    return "renamed", "NeoTreeGitRenamed"
   elseif code == "D" then
-    return "Deleted"
+    return "deleted", "NeoTreeGitDeleted"
   elseif code ~= "." and code ~= "" then
-    return "Added"
+    return "added", "NeoTreeGitAdded"
   end
 end
 
---- Marks for a git status code (a check for what is staged, a letter for what is not) and the color of the name.
+--- Git symbols for a status code plus the highlight it gives to the file name.
 local function git_component(code)
   if code == "?" then
-    return { { "?", "WeldTreeUntracked" } }, "WeldTreeUntracked"
+    return { { GIT_ICONS.untracked, "NeoTreeGitUntracked" } }, "NeoTreeGitUntracked"
   elseif code == "!" then
-    return {}, "WeldFaint"
-  elseif CONFLICTS[code] then
-    return { { "!", "WeldTreeConflict" } }, "WeldTreeConflict"
+    return { { GIT_ICONS.ignored, "NeoTreeGitIgnored" } }, "NeoTreeGitIgnored"
   end
-  local staged, changed = change(code:sub(1, 1)), change(code:sub(2, 2))
+  local x, y = code:sub(1, 1), code:sub(2, 2)
+  local conflict = CONFLICTS[code]
   local out = {}
+  local staged, staged_hl = change_symbol(x)
   if staged then
-    out[1] = { "✓", "WeldTreeAdded" }
+    out[#out + 1] = { GIT_ICONS[staged], staged_hl }
   end
-  if changed then
-    out[#out + 1] = { changed:sub(1, 1), "WeldTree" .. changed }
+  local worktree, worktree_hl
+  if not conflict then
+    worktree, worktree_hl = change_symbol(y)
+    if worktree then
+      out[#out + 1] = { GIT_ICONS[worktree], worktree_hl }
+    end
   end
-  return out, (changed or staged) and "WeldTree" .. (changed or staged)
+  if #out < 2 then
+    if y == "." then
+      out[#out + 1] = { GIT_ICONS.staged, "NeoTreeGitStaged" }
+    elseif x == "." then
+      out[#out + 1] = { GIT_ICONS.unstaged, "NeoTreeGitUnstaged" }
+    elseif conflict then
+      out[#out + 1] = { GIT_ICONS.conflict, "NeoTreeGitConflict" }
+    end
+  end
+  return out, worktree_hl or staged_hl
 end
 
 local function diagnostics_lookup()
@@ -673,6 +702,13 @@ local function diagnostics_lookup()
     end
   end
   return lookup
+end
+
+local function diagnostic_component(severity)
+  local name = ({ "Error", "Warn", "Info", "Hint" })[severity]
+  local signs = vim.diagnostic.config().signs
+  local text = type(signs) == "table" and signs.text and signs.text[severity] or name:sub(1, 1)
+  return { fn.strchars(text) == 1 and text .. " " or text, "DiagnosticSign" .. name }
 end
 
 local function human_size(size)
@@ -696,173 +732,204 @@ local function stat_columns(S, node, width)
   local out = {}
   local function column(label, size, value)
     if node.level == 0 then
-      local sorted = S.sort and S.sort.label == label
-      value = sorted and label:sub(1, size - 2) .. (S.sort.direction == 1 and " ▲" or " ▼") or label
+      value = label
+      if S.sort and S.sort.label == label then
+        value = ("%" .. size - 2 .. "s %s"):format(label:sub(1, size - 2), S.sort.direction == 1 and "▲" or "▼")
+        out[#out + 1] = { value .. "  ", "NeoTreeFileStatsHeader" }
+        return
+      end
     end
-    value = fit(value, size)
-    out[#out + 1] = { (" "):rep(size - width_of(value) + 2) .. value, node.level == 0 and "WeldMuted" or "WeldFaint" }
+    value = #value > size and value:sub(1, size - 1) .. "…" or value
+    out[#out + 1] = { (" "):rep(size - api.nvim_strwidth(value)) .. value .. "  ", node.level == 0 and "NeoTreeFileStatsHeader" or "NeoTreeFileStats" }
   end
-  with_stat(node)
-  column("Size", 12, node.type == "file" and node.size and human_size(node.size) or "-")
-  if width >= 110 then
-    column("Type", 10, node.ext or node.type)
+  if width >= 64 and node.path then
+    with_stat(node)
+    column("Size", 12, node.type == "file" and node.size and human_size(node.size) or "-")
+    if width >= 110 then
+      column("Type", 10, node.ext or node.type)
+    end
+    if width >= 88 then
+      column("Last Modified", 20, node.mtime > 0 and os.date(TIME_FORMAT, node.mtime) or "-")
+    end
   end
-  if width >= 88 then
-    column("Last Modified", 20, node.mtime > 0 and os.date(TIME_FORMAT, node.mtime) or "-")
+  return out
+end
+
+local function indent_component(node, last_at)
+  local expandable = node.has_children or node.type == "directory"
+  local expander = expandable and (node.expanded and "\u{f47c}" or "\u{f460}")
+  if node.level < 2 or node.type == "message" then
+    local pad = 2 * node.level + 1
+    if node.level == 0 or not expander then
+      return { { (" "):rep(pad) } }
+    end
+    return { { (" "):rep(pad - 2) .. expander .. " ", "NeoTreeExpander" } }
+  end
+  local out = { { "   " } }
+  for level = 2, node.level - 1 do
+    out[#out + 1] = last_at[level] and { "  " } or { "│ ", "NeoTreeIndentMarker" }
+  end
+  if expander then
+    out[#out + 1] = { expander .. " ", "NeoTreeExpander" }
+  else
+    out[#out + 1] = { (node.last and "└" or "│") .. " ", "NeoTreeIndentMarker" }
   end
   return out
 end
 
 local function icon_component(S, node)
-  if S.jump_keys and S.jump_keys[node.id] then
-    return S.jump_keys[node.id] .. " ", "WeldAccent"
-  elseif S.selected[node.id] then
-    return "✓ ", "WeldAccent"
-  elseif node.level == 0 then
-    return node.search and "● " or "", "WeldAccent"
-  end
   local icon, hl
-  if node.type == "directory" then
-    hl = "WeldAccent"
+  if S.jump_keys then
+    icon, hl = S.jump_keys[node.id], "NeoTreeFileIcon"
+  end
+  if not icon and node.type == "directory" then
+    hl = "NeoTreeDirectoryIcon"
     icon = node.loaded and not node.has_children and "\u{f0256}" or node.expanded and "\u{e5fe}" or "\u{e5ff}"
-  elseif node.type == "terminal" then
-    icon, hl = "\u{f489}", "WeldMuted"
-  else
-    icon, hl = require("weld.icons").file(node.name)
+  elseif not icon then
+    local unknown
+    icon, hl, unknown = require("weld.icons").file(node.type == "terminal" and "terminal" or node.name)
+    if unknown then
+      icon, hl = "*", "NeoTreeFileIcon"
+    end
   end
-  return icon .. " ", node.filter and node.filter.hl or hl
+  local out = { { icon .. " ", node.filter and node.filter.hl or hl } }
+  if S.selected[node.id] then
+    table.insert(out, 1, { "\u{f043e} ", "NeoTreeSelected" })
+  end
+  return out
 end
 
-local function root_label(S, node, room)
-  if node.search then
-    return node.search
-  elseif node.type == "terminal" then
-    return "terminals"
-  end
-  local before, after = "", ""
-  if S.name == "git_status" then
-    before = node.has_children and "changes in " or "no changes in "
-  elseif S.name == "buffers" then
-    before = "buffers in "
-  elseif S.position == "current" and S.sort and S.sort.label == "Name" then
-    after = S.sort.direction == 1 and "  ▲" or "  ▼"
-  end
-  return before .. fit(node.name, room - #before - width_of(after), true) .. after -- the end of a path says more
-end
-
-local function add_marks(right, marks)
-  if #right > 0 and #marks > 0 then
-    right[#right + 1] = { " " }
-  end
-  vim.list_extend(right, marks)
-end
-
---- The lines that join a node to its parents, and the arrow of a directory: two cells per level.
-local function indent_component(node, room)
-  if node.level == 0 then
-    return ""
-  elseif node.type == "message" then
-    return (" "):rep(math.min(2 * node.level, math.max(room - 16, 0)))
-  end
-  local own = "  "
-  if node.has_children or node.type == "directory" then
-    own = (node.expanded and "\u{f47c}" or "\u{f460}") .. " "
-  elseif node.level > 1 then
-    own = node.last and "└ " or "│ "
-  end
-  local extra = 2 * node.level - math.max(room - 16, 2) -- the name is worth more than its depth
-  return (extra > 0 and fn.strcharpart(node.guides, extra) or node.guides) .. own
-end
-
---- Chunks of a row, exactly `room` cells wide.
-local function render_node(S, node, room)
-  local indent = indent_component(node, room)
-  local indent_width = width_of(indent)
+local function name_component(S, node, name_hl)
+  local name, hl = node.name:gsub("\n", " "), "NeoTreeFileName"
   if node.type == "message" then
-    local name = fit(node.name, room - indent_width)
-    return { { indent }, { name, "WeldFaint" }, { (" "):rep(room - indent_width - width_of(name)) } }
+    hl = "NeoTreeMessage"
+  elseif node.level == 0 then
+    hl = "NeoTreeRootName"
+    if S.name == "git_status" then
+      name = (node.has_children and "GIT STATUS for " or "GIT STATUS (working tree clean) for ") .. name
+    elseif node.type == "terminal" then
+      name = "TERMINALS"
+    elseif S.name == "buffers" then
+      name = "OPEN BUFFERS in " .. name
+    elseif S.position == "current" and S.sort and S.sort.label == "Name" then
+      name = name .. "  " .. (S.sort.direction == 1 and "▲" or "▼")
+    end
+  elseif node.type ~= "terminal" and S.name ~= "filesystem" then
+    hl = node.type == "directory" and "NeoTreeDirectoryName" or name_hl or "NeoTreeFileNameOpened"
+  else
+    hl = name_hl or node.filter and node.filter.hl or node.type == "directory" and "NeoTreeDirectoryName" or hl
+  end
+  return { name, hl }
+end
+
+local function chunks_width(chunks)
+  local width = 0
+  for _, chunk in ipairs(chunks) do
+    width = width + api.nvim_strwidth(chunk[1])
+  end
+  return width
+end
+
+-- Keep the first (or last) `width` cells of a chunk list.
+local function clip(chunks, width, from_right)
+  local out = {}
+  for i = from_right and #chunks or 1, from_right and 1 or #chunks, from_right and -1 or 1 do
+    local text, hl = chunks[i][1], chunks[i][2]
+    while api.nvim_strwidth(text) > width do
+      local count = fn.strchars(text)
+      text = from_right and fn.strcharpart(text, 1) or fn.strcharpart(text, 0, count - 1)
+    end
+    width = width - api.nvim_strwidth(text)
+    table.insert(out, from_right and 1 or #out + 1, { text, hl })
+    if width <= 0 then
+      break
+    end
+  end
+  return out
+end
+
+-- Fade the last characters of a name that runs into the edge or the right-aligned columns.
+local function fade_tail(chunks, count)
+  local last = chunks[#chunks]
+  local length = last and fn.strchars(last[1]) or 0
+  count = math.min(count, length, 3)
+  if count < 1 then
+    return
+  end
+  local text, hl = last[1], last[2]
+  last[1] = fn.strcharpart(text, 0, length - count)
+  for i = 1, count do
+    chunks[#chunks + 1] = { fn.strcharpart(text, length - count + i - 1, 1), fade(hl, ({ 0.68, 0.6, 0.35 })[i]) }
+  end
+end
+
+local function render_node(S, node, last_at, width)
+  local chunks = indent_component(node, last_at)
+  if node.type == "message" then
+    chunks[#chunks + 1] = name_component(S, node)
+    return chunks
+  end
+  vim.list_extend(chunks, icon_component(S, node))
+  if node.search then
+    vim.list_extend(chunks, { { "Find ", "NeoTreeDimText" }, { ('"%s" '):format(node.search), "NeoTreeFilterTerm" }, { "in ", "NeoTreeDimText" } })
   end
 
-  local icon, icon_hl = icon_component(S, node)
-  local name, hl = node.name, node.filter and node.filter.hl
-  local right = {}
-  if node.level == 0 then
-    hl = not node.search and "WeldMuted" or nil
-  elseif node.type ~= "terminal" then
-    local loaded = node.type ~= "directory" and (node.bufnr or S.buffers[node.path])
-    if loaded and api.nvim_buf_is_valid(loaded) and vim.bo[loaded].modified then
-      add_marks(right, { { "+", "WeldTreeUnsaved" } })
-    end
-    local code = git_code(S, node.path)
-    -- An open directory shows its changes in its children.
-    if code and not (node.expanded and S.git.parents[node.path]) then
-      local marks, name_hl = git_component(code)
-      hl = name_hl or hl
-      add_marks(right, marks)
-    end
-    local severity = S.diagnostics[node.path]
-    if severity and (node.type ~= "directory" or severity == 1 and not node.expanded) then
-      add_marks(right, { { "●", "WeldTree" .. ({ "Error", "Warn", "Info", "Hint" })[severity] } })
-    end
+  local code = node.path and git_code(S, node.path)
+  local symbols, name_hl
+  if code then
+    symbols, name_hl = git_component(code)
   end
-  if room >= 64 and node.type ~= "terminal" then
-    vim.list_extend(right, stat_columns(S, node, room))
-  end
-
+  local left = { name_component(S, node, name_hl) }
   local marked = S.clipboard[node.id]
-  local suffix = (marked and (marked.action == "cut" and " cut" or " copied") or "") .. (node.bufnr and " #" .. node.bufnr or "")
-  if marked and marked.action == "cut" then
-    hl = "WeldFaint"
+  if marked then
+    left[#left + 1] = { " (" .. marked.action .. ")", "NeoTreeDimText" }
   end
-  name = name:gsub("%c", " ")
+  if node.bufnr then
+    left[#left + 1] = { " #" .. node.bufnr, "NeoTreeBufferNumber" }
+  end
+  if node.type == "terminal" then
+    return vim.list_extend(chunks, left)
+  end
 
-  local fixed, right_width = indent_width + width_of(icon), 0
-  for _, chunk in ipairs(right) do
-    right_width = right_width + width_of(chunk[1])
+  local high, right = {}, {}
+  local loaded = node.type ~= "directory" and (node.bufnr or S.buffers[node.path])
+  if loaded and api.nvim_buf_is_valid(loaded) and vim.bo[loaded].modified then
+    high[#high + 1] = { "[+] ", "NeoTreeModified" }
   end
-  local gap = right_width > 0 and 1 or 0
-  S.wanted = math.max(S.wanted, fixed + width_of(name) + #suffix + gap + right_width)
-  if node.level == 0 then
-    name = root_label(S, node, room - fixed - gap - right_width)
+  local severity = S.diagnostics[node.path]
+  if severity and (node.type ~= "directory" or severity == 1 and not node.expanded) then
+    high[#high + 1] = diagnostic_component(severity)
   end
-  if room - fixed - #suffix - gap - right_width < 4 then
-    suffix = ""
+  if symbols and not (node.type == "directory" and node.expanded) then
+    vim.list_extend(right, symbols)
   end
-  name = fit(name, room - fixed - #suffix - gap - right_width)
-  local free = room - fixed - width_of(name) - #suffix - right_width
-  if free < 0 then -- not even the marks have a place
-    name = fit(indent .. icon .. name, room)
-    return { { name, hl }, { (" "):rep(room - width_of(name)) } }
-  end
-  local chunks = { { indent, "WeldTreeGuide" }, { icon, icon_hl }, { name, hl }, { suffix, "WeldFaint" }, { (" "):rep(free) } }
-  return vim.list_extend(chunks, right)
-end
+  vim.list_extend(right, stat_columns(S, node, width))
 
----------------------------------------------------------------------------------------------------
--- Look: beside the code a flat sidebar that fills its side of the screen, elsewhere on the tone of the page
----------------------------------------------------------------------------------------------------
-
-local function tone_of(S)
-  if S.position == "float" then
-    return select(2, round.border(10))
+  local remaining = width - chunks_width(chunks)
+  S.wanted = math.max(S.wanted, width - remaining + chunks_width(left) + chunks_width(high) + chunks_width(right))
+  remaining = remaining - chunks_width(high)
+  local right_width = chunks_width(right)
+  if right_width > remaining then
+    right, remaining = clip(right, math.max(remaining, 0), true), 0
+  else
+    remaining = remaining - right_width
   end
-  return (S.position == "left" or S.position == "right") and "WeldPanel" or "Normal"
-end
-
-local HIDDEN = "CursorLine:WeldTreeNone,Visual:WeldTreeNone,WinSeparator:Normal"
-local TONED = { "Normal", "NormalNC", "NormalFloat", "WinBar", "WinBarNC", "EndOfBuffer" }
-
---- Gives the whole window its tone. The separator stays on the tone of the page.
-local function dress(S)
-  local tone, groups = tone_of(S), { HIDDEN }
-  for _, name in ipairs(TONED) do
-    groups[#groups + 1] = name .. ":" .. tone
+  vim.list_extend(high, right)
+  if remaining > 0 then
+    local left_width = chunks_width(left)
+    if left_width > remaining then
+      left, remaining = clip(left, remaining), 0
+      fade_tail(left, 3)
+    else
+      remaining = remaining - left_width
+      fade_tail(left, 3 - remaining)
+    end
+    vim.list_extend(chunks, left)
+    if #high > 0 and remaining > 0 then
+      chunks[#chunks + 1] = { (" "):rep(remaining) }
+    end
   end
-  if S.position == "float" then
-    groups[#groups + 1] = "FloatBorder:WeldOutline"
-  end
-  vim.wo[S.win][0].winhighlight = table.concat(groups, ",")
-  panel.cover(S.win, { left = S.position == "right" })
+  return vim.list_extend(chunks, high)
 end
 
 --- Put the cursor on a node, scrolling like neo-tree: as much context as the tree allows.
@@ -872,10 +939,10 @@ local function focus_line(S, line, padding)
   line = math.max(1, math.min(line, count))
   pcall(api.nvim_win_set_cursor, S.win, { line, 0 })
   api.nvim_win_call(S.win, function()
-    local height = fn.winheight(0)
+    local height = api.nvim_win_get_height(S.win)
     local bottom = fn.line("w0") + height - padding
     if bottom <= line then
-      vim.cmd("normal! " .. math.min(line + padding + 1, count) .. "zb")
+      vim.cmd("normal! " .. math.min(line + padding, count) .. "zb")
     elseif bottom > count then
       vim.cmd("normal! " .. count .. "zb")
     elseif line < height / 2 then
@@ -885,40 +952,17 @@ local function focus_line(S, line, padding)
   end)
 end
 
-local trees = {} ---@type table<integer, table> buffer -> state
-local painted ---@type {marks:table, first:integer, last:integer, row:string} the window being drawn
-
--- Painted at redraw time and only on visible rows: a directory may hold tens of thousands.
+-- Highlights are put on visible rows at redraw time: a directory may hold tens of thousands.
+local tree_marks = {}
 api.nvim_set_decoration_provider(NS, {
-  on_win = function(_, win, buf)
-    local S = trees[buf]
-    if not S then
-      return false
+  on_win = function(_, _, buf, top, bottom)
+    local marks = tree_marks[buf]
+    for row = top, marks and bottom or top - 1 do
+      for _, mark in ipairs(marks[row + 1] or {}) do
+        api.nvim_buf_set_extmark(buf, NS, row, mark[1], { end_col = mark[2], hl_group = mark[3], ephemeral = true })
+      end
     end
-    local first = api.nvim_win_get_cursor(win)[1] - 1
-    local last, focus = first, api.nvim_get_current_win()
-    if focus == win and api.nvim_get_mode().mode:find("^[vV\22]") then
-      local other = fn.line("v") - 1
-      first, last = math.min(first, other), math.max(first, other)
-    end
-    local calm = focus ~= win and not is_float(focus)
-    painted = { marks = S.marks, first = first, last = last, row = calm and "WeldTreeRowCalm" or "WeldTreeRow" }
-    return true
-  end,
-  on_line = function(_, _, buf, row)
-    local spans = painted.marks[row + 1]
-    if not spans then
-      return
-    end
-    local function mark(from, to, group, priority)
-      api.nvim_buf_set_extmark(buf, NS, row, from, { end_col = to, hl_group = group, priority = priority, ephemeral = true })
-    end
-    if row >= painted.first and row <= painted.last then
-      mark(0, spans.length, painted.row, 2)
-    end
-    for i = 1, #spans, 3 do
-      mark(spans[i], spans[i + 1], spans[i + 2], 3)
-    end
+    return false
   end,
 })
 
@@ -934,66 +978,57 @@ local function draw(S)
     end
   end
   S.nodes, S.lines, S.wanted = {}, {}, 0
-  local flat = {}
-  local function walk(node, level)
-    node.level = level
+  local flat, lasts = {}, {}
+  local function walk(node, level, last, last_at)
+    node.level, node.last = level, last
+    last_at[level] = last
     flat[#flat + 1] = node
+    lasts[#flat] = { unpack(last_at, 1, level) }
     if node.expanded then
-      local guides = level == 0 and "" or level == 1 and "  " or node.guides .. (node.last and "  " or "│ ")
       for i, child in ipairs(node.children) do
-        child.parent_node, child.guides, child.last = node, guides, i == #node.children
-        walk(child, level + 1)
+        local next_child = node.children[i + 1]
+        child.parent_node = node
+        walk(child, level + 1, not next_child or next_child.type == "message", last_at)
       end
     end
   end
-  for _, root in ipairs(build_tree(S)) do
-    walk(root, 0)
+  for i, root in ipairs(build_tree(S)) do
+    walk(root, 0, i == 1, {})
   end
 
-  local outside, pad = 2 * PAD, (" "):rep(PAD)
   local function layout()
     local text, marks = {}, {}
     for row, node in ipairs(flat) do
-      local parts, spans, col = { pad }, {}, PAD
-      for _, chunk in ipairs(render_node(S, node, math.max(width - outside, 1))) do
-        local length = #chunk[1]
-        if length > 0 then
-          parts[#parts + 1] = chunk[1]
-          if chunk[2] then
-            local at = #spans
-            spans[at + 1], spans[at + 2], spans[at + 3] = col, col + length, chunk[2]
-          end
-          col = col + length
+      local parts, col = {}, 0
+      for _, chunk in ipairs(render_node(S, node, lasts[row], width)) do
+        parts[#parts + 1] = chunk[1]
+        if chunk[2] and chunk[1] ~= "" then
+          marks[row] = marks[row] or {}
+          table.insert(marks[row], { col, col + #chunk[1], chunk[2] })
         end
+        col = col + #chunk[1]
       end
-      parts[#parts + 1] = pad
-      text[row], marks[row], spans.length = table.concat(parts), spans, col + PAD
+      text[row] = table.concat(parts)
       S.nodes[row], S.lines[node.id] = node, row
     end
     return text, marks
   end
   local text, marks = layout()
   if S.auto_width then
-    local wanted = math.max(S.width, math.min(S.wanted + outside, vim.o.columns - 10))
+    local wanted = math.max(S.width, math.min(S.wanted, vim.o.columns - 10))
     if wanted ~= width then
       width = wanted
       api.nvim_win_set_width(S.win, width)
       text, marks = layout()
     end
   end
-  if S.position == "float" then
-    api.nvim_win_set_config(S.win, vim.tbl_extend("force", (round.border(width)), {
-      height = math.max(1, math.min(#text, math.floor(vim.o.lines * 0.8) - 2)),
-    }))
-  end
 
   local view = api.nvim_win_call(S.win, fn.winsaveview)
   vim.bo[S.buf].modifiable = true
   api.nvim_buf_set_lines(S.buf, 0, -1, false, text)
   vim.bo[S.buf].modifiable = false
+  tree_marks[S.buf] = marks
   S.drawn_width = width
-  S.marks, trees[S.buf] = marks, S
-  dress(S)
 
   if S.saved_view then
     view, previous, S.saved_view = S.saved_view, nil, nil
@@ -1003,7 +1038,6 @@ local function draw(S)
     view.lnum = S.lines[previous.id]
   end
   view.lnum, view.col = math.min(view.lnum, #text), 0
-  view.topline = math.min(view.topline, math.max(#text - fn.winheight(S.win) + 1, 1)) -- no free rows below what fits
   api.nvim_win_call(S.win, function()
     fn.winrestview(view)
   end)
@@ -1240,12 +1274,13 @@ end
 -- Windows
 ---------------------------------------------------------------------------------------------------
 
--- The tree brings no line of its own, whatever is around it.
-local BLANKS = "eob: ,stl: ,stlnc: ,vert: ,horiz: ,horizup: ,horizdown: ,vertleft: ,vertright: ,verthoriz: "
+local WINHL = "Normal:NeoTreeNormal,NormalNC:NeoTreeNormalNC,SignColumn:NeoTreeSignColumn,CursorLine:NeoTreeCursorLine,"
+  .. "FloatBorder:NeoTreeFloatBorder,StatusLine:NeoTreeStatusLine,StatusLineNC:NeoTreeStatusLineNC,"
+  .. "VertSplit:NeoTreeVertSplit,EndOfBuffer:NeoTreeEndOfBuffer,WinSeparator:NeoTreeWinSeparator"
 
 local function set_window_options(win)
   for name, value in pairs({
-    cursorline = true, -- unseen: it makes Neovim draw the rows the cursor leaves and enters
+    cursorline = true,
     cursorlineopt = "line",
     wrap = false,
     list = false,
@@ -1256,7 +1291,7 @@ local function set_window_options(win)
     signcolumn = "no",
     statuscolumn = "",
     foldenable = false,
-    fillchars = BLANKS,
+    winhighlight = WINHL,
   }) do
     vim.wo[win][0][name] = value
   end
@@ -1374,7 +1409,6 @@ local function close(S, keep_focus)
           api.nvim_set_current_win(prior)
         end
       end
-      panel.cover(S.win)
       -- The last window of the editor cannot be closed.
       if not pcall(api.nvim_win_close, S.win, true) then
         return true
@@ -1430,14 +1464,15 @@ local function show(S, enter)
     if not is_visible(S) then
       local vertical = S.position == "left" or S.position == "right"
       if S.position == "float" then
-        local width, height = math.floor(vim.o.columns * 0.5) - 2, math.floor(vim.o.lines * 0.8) - 2
+        local width, height = math.floor(vim.o.columns * 0.5), math.floor(vim.o.lines * 0.8)
         S.win = api.nvim_open_win(S.buf, true, {
           relative = "editor",
           width = width,
           height = height,
-          row = math.floor((vim.o.lines - height) / 2) - 2,
-          col = math.floor((vim.o.columns - width) / 2) - 2,
-          border = "rounded",
+          row = math.floor((vim.o.lines - height) / 2) - 1,
+          col = math.floor((vim.o.columns - width) / 2) - 1,
+          border = { "▕", { " ", "NeoTreeTitleBar" }, "▏", "▏", " ", "▔", " ", "▕" },
+          title = { { " Neo-tree " .. S.name:gsub("^%l", string.upper) .. " ", "NeoTreeTitleBar" } },
           zindex = 40,
         })
       else
@@ -1744,36 +1779,8 @@ local function reset_search(S, open_current)
   end
 end
 
---- Turns the root row, at the top of the tree, into a field.
-local function open_field(S)
-  return function(_, _, _, opts)
-    local buf = api.nvim_create_buf(false, true)
-    vim.bo[buf].bufhidden = "wipe"
-    vim.bo[buf].filetype = "weld_explorer_popup"
-    local win = api.nvim_open_win(buf, true, {
-      relative = "win",
-      win = S.win,
-      row = 0,
-      col = PAD,
-      width = math.max(api.nvim_win_get_width(S.win) - 2 * PAD, 1),
-      height = 1,
-      style = "minimal",
-      border = "none",
-      zindex = 50,
-    })
-    vim.wo[win].winhighlight = "NormalFloat:" .. tone_of(S)
-    local function close()
-      if api.nvim_win_is_valid(win) then
-        api.nvim_win_close(win, true)
-        opts.on_close()
-      end
-    end
-    api.nvim_create_autocmd("BufLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
-    return buf, win, close
-  end
-end
-
 local function show_filter(S, title, mode)
+  local height = api.nvim_win_get_height(S.win)
   local padding = S.position == "float" and 0 or 3
   S.search = S.search or { expanded = S.expanded, seen = S.seen }
   local search = S.search
@@ -1806,8 +1813,7 @@ local function show_filter(S, title, mode)
       reset_search(S, true)
     end
   end, {
-    open = open_field(S),
-    prompt = { { "● ", "WeldAccent" } },
+    win = { relative = "win", win = S.win, row = height - 3, col = 0, width = api.nvim_win_get_width(S.win) - 2 },
     on_close = function()
       vim.schedule(function()
         if not submitted and not keep and S.search == search then
@@ -1818,12 +1824,6 @@ local function show_filter(S, title, mode)
       end)
     end,
   })
-  local function placeholder()
-    local text = api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" and title or ""
-    api.nvim_buf_set_extmark(buf, NS, 0, 0, { id = 1, virt_text = { { text, "WeldFaint" } }, virt_text_pos = "overlay" })
-  end
-  placeholder()
-  api.nvim_create_autocmd({ "TextChangedI", "TextChanged", "TextChangedP" }, { buffer = buf, callback = placeholder })
   if mode.on_submit then
     return
   end
@@ -1923,7 +1923,8 @@ end
 
 local function create(S, node, directory)
   local base = folder_of(node)
-  local title = directory and "New directory:" or 'New file (or directory, ending in "/"):'
+  local title = directory and "Enter name for new directory:"
+    or 'Enter name for new file or directory (dirs end with a "/"):'
   input(title, "", function(text)
     for _, name in ipairs(text ~= "" and brace_expand(text) or {}) do
       name = unescape_name(name)
@@ -2096,7 +2097,15 @@ local function git_commit(push)
           alert("git commit && git push", vim.list_extend(vim.list_extend(lines, { "" }), pushed))
         end)
       end)
-    end, { width = 60 })
+    end, {
+      win = {
+        relative = "win",
+        win = S.win,
+        row = api.nvim_win_get_height(S.win) - 3,
+        col = 0,
+        width = api.nvim_win_get_width(S.win) - 2,
+      },
+    })
   end
 end
 
@@ -2267,19 +2276,36 @@ local function show_help(title, prefix)
     table.sort(keys, function(a, b)
       return a.lhs < b.lhs
     end)
-    local lines, column, width = {}, 0, 0
+    local lines = {
+      " Press the corresponding key to execute the command.",
+      "               Press <Esc> to cancel.",
+      "",
+      (" %14s    COMMAND"):format("KEY(S)"),
+    }
+    local width = #lines[1]
     for _, key in ipairs(keys) do
-      column = math.max(column, #key.lhs)
+      lines[#lines + 1] = (" %14s -> %s"):format(key.lhs, key.name)
+      width = math.max(width, #lines[#lines])
     end
-    for i, key in ipairs(keys) do
-      lines[i] = key.lhs .. (" "):rep(column - #key.lhs + 2) .. key.name
-      width = math.max(width, column + 2 + #key.name)
-    end
-    local buf, win, close_help = open_popup(title, width, #lines)
+    width = math.min(60, width + 1)
+    local tree_width = api.nvim_win_get_width(S.win)
+    local buf, win, close_help = open_popup(title, {
+      relative = "editor",
+      row = 1,
+      col = S.position == "right" and vim.o.columns - tree_width - width - 2 or tree_width - 2,
+      width = width,
+      height = math.min(#keys + 5, vim.o.lines - vim.o.cmdheight - 3),
+    })
     api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.wo[win].foldenable = false
-    for i, key in ipairs(keys) do
-      api.nvim_buf_set_extmark(buf, NS, i - 1, 0, { end_col = #key.lhs, hl_group = "WeldAccent" })
+    for row = 0, #lines - 1 do
+      local spans = row < 2 and { { 0, #lines[row + 1], "Comment" } }
+        or row == 3 and { { 0, #lines[4], "NeoTreeRootName" } }
+        or row > 3 and { { 0, 15, "NeoTreeFilterTerm" }, { 15, 19, "NeoTreeDimText" }, { 19, math.huge, "NeoTreeNormal" } }
+        or {}
+      for _, span in ipairs(spans) do
+        api.nvim_buf_set_extmark(buf, NS, row, span[1], { end_col = math.min(span[2], #lines[row + 1]), hl_group = span[3] })
+      end
     end
     vim.keymap.set("n", "<esc>", close_help, { buffer = buf, nowait = true })
     for _, key in ipairs(keys) do
@@ -2498,7 +2524,7 @@ command = {
       close(S)
     end,
   },
-  show_help = { show_help("Press a key to run it, <Esc> to leave") },
+  show_help = { show_help("Neotree Help") },
   order_help = { show_help("Order by", "o") },
   prev_source = { step_source(-1) },
   next_source = { step_source(1) },
@@ -2583,22 +2609,22 @@ command = {
   },
   fuzzy_finder = {
     function(S)
-      show_filter(S, "filter", {})
+      show_filter(S, "Filter:", {})
     end,
   },
   fuzzy_finder_directory = {
     function(S)
-      show_filter(S, "directories", { dirs_only = true })
+      show_filter(S, "Filter Directories:", { dirs_only = true })
     end,
   },
   fuzzy_sorter = {
     function(S)
-      show_filter(S, "fuzzy", { fuzzy = true })
+      show_filter(S, "Filter:", { fuzzy = true })
     end,
   },
   filter_on_submit = {
     function(S)
-      show_filter(S, "search", { on_submit = true })
+      show_filter(S, "Search:", { on_submit = true })
     end,
   },
   clear_filter = {
@@ -3091,39 +3117,16 @@ local function protect_window(buf)
   end
 end
 
---- Changes when windows open or close or the screen does, not when somebody resizes a window.
-local function arrangement_of(tab)
-  local count = 0
-  for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
-    count = count + (is_float(win) and 0 or 1)
-  end
-  return vim.o.columns .. ":" .. count
-end
-
 local function start()
   local function on(events, callback, pattern)
     api.nvim_create_autocmd(events, { group = GROUP, pattern = pattern, callback = callback })
   end
-  on("User", function()
+  on("ColorScheme", function()
     if highlights_ready then
       setup_highlights()
       render_all()
     end
-  end, "WeldRound")
-  on("BufLeave", function()
-    panel.hide_cursor(false)
   end)
-  on("BufEnter", function()
-    if vim.bo.filetype == FT then
-      panel.hide_cursor(true)
-    end
-  end)
-  -- The row of the cursor gets calmer or comes back.
-  on({ "WinEnter", "WinLeave" }, vim.schedule_wrap(function()
-    for _, S in ipairs(visible_states()) do
-      api.nvim__redraw({ win = S.win, valid = false })
-    end
-  end))
   on("WinEnter", function(ev)
     local win, tab = api.nvim_get_current_win(), api.nvim_get_current_tabpage()
     if is_float(win) or vim.bo[ev.buf].filetype == FT then
@@ -3199,29 +3202,17 @@ local function start()
       refresh(S)
     end
   end)
+  on("TermClose", function()
+    refresh_all("git_status")
+  end, "*lazygit")
   on("WinResized", function()
-    for _, S in ipairs(visible_states()) do
-      -- The tree is the last column: a window that opens or closes at the right would take its width or give it more.
-      local arrangement = arrangement_of(S.tab)
-      local rearranged = S.arrangement ~= arrangement
-      S.arrangement = arrangement
-      if rearranged or vim.list_contains(vim.v.event.windows, S.win) then
-        local width = api.nvim_win_get_width(S.win)
-        local beside = (S.position == "left" or S.position == "right") and width < vim.o.columns
-        if beside and not S.auto_width then
-          if rearranged then
-            api.nvim_win_set_width(S.win, math.min(S.width, math.max(vim.o.columns - 20, 10)))
-          elseif S.drawn_width ~= width then
-            S.width = width
+    for _, win in ipairs(vim.v.event.windows) do
+      for _, S in ipairs(visible_states()) do
+        if S.win == win and S.drawn_width ~= api.nvim_win_get_width(win) then
+          if not S.auto_width and (S.position == "left" or S.position == "right") and #api.nvim_tabpage_list_wins(S.tab) > 1 then
+            S.width = api.nvim_win_get_width(win)
           end
-        end
-        dress(S)
-        if S.drawn_width ~= api.nvim_win_get_width(S.win) then
           render(S)
-        end
-        local line, top = api.nvim_win_get_cursor(S.win)[1], fn.line("w0", S.win)
-        if line < top or line > top + fn.winheight(S.win) - 1 then
-          focus_line(S, line)
         end
       end
     end
@@ -3231,9 +3222,6 @@ local function start()
     for _, S in pairs(states) do
       if S.win == win then
         stop_watchers(S)
-        vim.schedule(function()
-          panel.cover(win)
-        end)
         if S.target_win then
           vim.schedule(function()
             dispose(S)

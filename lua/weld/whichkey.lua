@@ -1,5 +1,4 @@
 -- Derived from which-key.nvim v3 (Apache-2.0, folke): helix preset with LazyVim's options and spec.
-local round = require("weld.round")
 local M = {}
 
 local api = vim.api
@@ -104,7 +103,7 @@ end
 
 -- Spec --------------------------------------------------------------------------------------------
 
-local INHERIT = { "mode", "plugin", "preset", "buffer" }
+local INHERIT = { "mode", "plugin", "preset", "icon", "buffer" }
 
 --- Flatten a (nested) which-key spec into virtual mappings, one per mode.
 local function parse(spec, ret, base)
@@ -133,6 +132,7 @@ local function parse(spec, ret, base)
         buffer = opts.buffer,
         plugin = opts.plugin,
         preset = opts.preset,
+        icon = opts.icon,
       }
     end
   end
@@ -435,6 +435,74 @@ local function get_mode(opts)
   return mode
 end
 
+-- Icons -------------------------------------------------------------------------------------------
+
+local GIT = { "\u{f02a2}", "Orange" }
+local TEST = { "\u{f0c51}", "Red" }
+local SEARCH = { "\u{f002} ", "Green" }
+local FILE = { "\u{f0214}", "Cyan" }
+local QUIT = { "\u{f0206} ", "Red" }
+
+-- First match on the lower-cased description wins.
+local ICON_RULES = {
+  { "grug", { "\u{f06d4} ", "Blue" } },
+  { "noice", { "\u{f0238}", "Orange" } },
+  { "refactor", { "\u{f021} ", "Cyan" } },
+  { "profiler", { "\u{26a1}", "Orange" } },
+  { "%f[%a]git", GIT },
+  { "terminal", { "\u{e795} ", "Red" } },
+  { "find", SEARCH },
+  { "search", SEARCH },
+  { "test", TEST },
+  { "lazy", { "\u{f04b2}", "Blue" } },
+  { "buffer", FILE },
+  { "file", FILE },
+  { "window", { "\u{eb7f} ", "Blue" } },
+  { "diagnostic", { "\u{f15ab} ", "Green" } },
+  { "format", { "\u{e64e} ", "Cyan" } },
+  { "debug", { "\u{f00e4} ", "Red" } },
+  { "code", { "\u{f121} ", "Orange" } },
+  { "notif", { "\u{f0d45} ", "Blue" } },
+  { "toggle", { "\u{f204} ", "Yellow" } },
+  { "session", { "\u{f0c7} ", "Azure" } },
+  { "exit", QUIT },
+  { "quit", QUIT },
+  { "tab", { "\u{f04e9} ", "Purple" } },
+  { "%f[%a]ai", { "\u{ee0d} ", "Green" } },
+  { "ui", { "\u{f0675} ", "Cyan" } },
+}
+
+-- which-key shows the icon of the plugin that owns a key; these are the owners in the replaced config.
+local OWNER_ICONS = {}
+for _, owner in ipairs({
+  {
+    { "\u{f1970} ", "Purple" }, -- snacks.nvim
+    '<Space> , . / : S dps fB fF fR fb fc ff fg fp fr gD gI gP gS gd gi gp gs n s" s/ sB sC sD sG sH sM sR sW sa sb'
+      .. " sc sd sg sh si sj sk sl sm sp sq su sw uC un",
+  },
+  { { "\u{f1840}", "Cyan" }, "1 2 3 4 5 6 7 8 9 h H" }, -- harpoon
+  { { "\u{f0645}", "Yellow" }, "E be e fE fe ge" }, -- neo-tree.nvim
+  { { "\u{f0238}", "Orange" }, "sn sna snd snh snl snt" }, -- noice.nvim
+  { { "\u{f0c7} ", "Azure" }, "qS qd ql qs" }, -- persistence.nvim
+  { { "\u{f0756}", "Purple" }, "sT st xT xt" }, -- todo-comments.nvim
+  { { "\u{f0645}", "Red" }, "cS cs xL xQ xX xx" }, -- trouble.nvim
+  { { "\u{f06d4} ", "Blue" }, "sr" }, -- grug-far.nvim
+  { { "\u{f1322}", "Grey" }, "cm" }, -- mason.nvim
+}) do
+  for key in owner[2]:gmatch("%S+") do
+    OWNER_ICONS["<Space>" .. key] = owner[1]
+  end
+end
+for _, key in ipairs({ "[t", "]t" }) do
+  OWNER_ICONS[key] = { "\u{f0756}", "Purple" }
+end
+for _, key in ipairs({ "[q", "]q" }) do
+  OWNER_ICONS[key] = { "\u{f0645}", "Red" }
+end
+for _, key in ipairs({ "<C-B>", "<C-F>" }) do
+  OWNER_ICONS[key] = { "\u{f0238}", "Orange" }
+end
+
 --- The live state of a `weld.toggles` mapping.
 ---@return {name: string, get: fun(): boolean}?
 local function toggle_of(node)
@@ -447,9 +515,47 @@ local function toggle_of(node)
   end
 end
 
+local function icon_for(node)
+  if node.parent and node.parent.plugin then
+    return
+  end
+  local toggle = toggle_of(node)
+  if toggle then
+    return toggle.get() and "\u{f205} " or "\u{f204} ", toggle.get() and "WhichKeyIconGreen" or "WhichKeyIconYellow"
+  end
+  local icon = node.mapping and node.mapping.icon
+  if icon then
+    if icon.cat == "file" then
+      return require("weld.icons").file(icon.name)
+    end
+    return icon[1], "WhichKeyIcon" .. icon[2]
+  end
+  local keymap = node.keymap
+  icon = keymap and OWNER_ICONS[norm(keymap.lhs)]
+  if icon then
+    return icon[1], "WhichKeyIcon" .. icon[2]
+  end
+  if keymap and keymap.buffer > 0 and api.nvim_buf_is_valid(keymap.buffer) then
+    local icons = require("weld.icons")
+    local glyph, hl = icons.file(nil, vim.bo[keymap.buffer].filetype)
+    if glyph ~= icons.file() then
+      return glyph, hl
+    end
+  end
+  local desc = (node:desc() or ""):lower()
+  for _, rule in ipairs(ICON_RULES) do
+    if desc:find(rule[1]) then
+      return rule[2][1], "WhichKeyIcon" .. rule[2][2]
+    end
+  end
+  if node.parent then
+    return icon_for(node.parent)
+  end
+end
+
 -- View --------------------------------------------------------------------------------------------
 
-local view ---@type {buf: integer, win: integer}?
+local view ---@type {buf: integer, win: integer, footer_buf: integer, footer_win: integer}?
 local show_timer = assert(vim.uv.new_timer())
 local redraw_timer = assert(vim.uv.new_timer())
 local dw = vim.fn.strdisplaywidth
@@ -507,21 +613,25 @@ local function make_item(node, parent, as_leaf)
   if parent ~= node and vim.startswith(node.keys, parent.keys) then
     raw = node.keys:sub(#parent.keys + 1)
   end
+  local icon, icon_hl = icon_for(node)
   local group = node:is_group() and true or false
   local item = node.item or {}
   local key = format_key(raw)
   return {
     raw = raw,
     key = key,
+    sep = "\u{279c}",
+    icon = icon or "",
+    icon_hl = icon_hl,
     lnum = item.lnum,
     value = item.value,
-    desc = format_desc(desc or ""),
+    desc = (group and "+" or "") .. format_desc(desc or ""),
     group = group,
-    -- buffer-local first, plugin order, groups first, alphanumeric first, then natural order
+    -- buffer-local first, plugin order, groups last, alphanumeric first, then natural order
     rank = {
       node.keymap and node.keymap.buffer ~= 0 and 0 or 1000,
       node.order or 1000,
-      group and 0 or 1,
+      group and 1 or 0,
       key:find("^%w+$") and 0 or 1,
       key
         :gsub("%d+", function(d)
@@ -558,7 +668,7 @@ local function layout(items, cols, width)
       local value = tostring(item[col.key] or ""):gsub("%s*$", ""):gsub("\n", KEY_ICONS.NL)
       value = vim.fn.strtrans(value)
       blank = blank and not value:find("%S")
-      rows[r][c] = value .. (c < #cols and "   " or "")
+      rows[r][c] = value .. (c < #cols and " " or "")
       widths[c] = math.max(widths[c], dw(rows[r][c]))
     end
     if blank then
@@ -602,7 +712,7 @@ local function title(node)
   local trail, did_op = {}, false
   while node do
     local desc = node:desc()
-    desc = desc and format_desc(desc) or node.key:match("^<(%a+)>$") or format_key(node.key)
+    desc = desc and "+" .. format_desc(desc) or format_key(node.key)
     node = node.parent
     if desc ~= "" then
       table.insert(trail, 1, desc)
@@ -613,22 +723,7 @@ local function title(node)
       node = normal and normal.root:find(split_keys(state.mode.mode == "x" and "v" or vim.v.operator))
     end
   end
-  return table.concat(trail, " \u{203a} ")
-end
-
---- "Harpoon to File 1", "Harpoon to File 2"... as one item.
-local function fold(items)
-  local ret, last = {}, nil
-  for _, item in ipairs(items) do
-    local text = item.key:find("^%d$") and item.desc:match("^(.*%S)%s" .. item.key .. "$")
-    if text and text == last then
-      ret[#ret].key, ret[#ret].desc = ret[#ret].key:sub(1, 1) .. "-" .. item.key, text
-    else
-      ret[#ret + 1] = item
-    end
-    last = text
-  end
-  return ret
+  return #trail > 0 and " " .. table.concat(trail, " \u{bb} ") .. " " or ""
 end
 
 local function render(buf, lines, marks)
@@ -658,7 +753,9 @@ local function open_float(config)
     scrolloff = 0,
     foldenable = false,
     wrap = false,
+    winbar = "",
     statusline = "",
+    winhighlight = "Normal:WhichKeyNormal,FloatBorder:WhichKeyBorder,FloatTitle:WhichKeyTitle",
   }) do
     api.nvim_set_option_value(name, value, { scope = "local", win = win })
   end
@@ -666,7 +763,7 @@ local function open_float(config)
 end
 
 local function visible()
-  return view ~= nil and api.nvim_win_is_valid(view.win)
+  return view ~= nil and api.nvim_win_is_valid(view.win) and api.nvim_win_is_valid(view.footer_win)
 end
 
 local function hide()
@@ -674,8 +771,10 @@ local function hide()
   local old = view
   view = nil
   local function close()
-    if api.nvim_win_is_valid(old.win) and not pcall(api.nvim_win_close, old.win, true) then
-      vim.schedule(close)
+    for _, win in ipairs({ old.footer_win, old.win }) do
+      if api.nvim_win_is_valid(win) and not pcall(api.nvim_win_close, win, true) then
+        return vim.schedule(close)
+      end
     end
   end
   if old then
@@ -715,78 +814,111 @@ local function show()
     collect(node, child, items)
   end
   sort_items(items)
-  items = fold(items)
 
-  local cols = { { key = "key", hl = "WeldAccent", right = true } }
+  local cols = {
+    { key = "key", hl = "WhichKey", right = true },
+    { key = "sep", hl = "WhichKeySeparator" },
+    { key = "icon" },
+  }
   if node.plugin then
     vim.list_extend(cols, plugins[node.plugin].cols or {})
-    cols[#cols + 1] = { key = "value", hl = "WeldMuted", width = 0.5 }
+    cols[#cols + 1] = { key = "value", hl = "WhichKeyValue", width = 0.5 }
   end
   cols[#cols + 1] = { key = "desc", width = 1 }
 
-  -- One column at the bottom left, 60 cells wide at most with its border.
-  local columns, screen = round.right(), round.bottom()
-  columns = columns < 50 and vim.o.columns or columns
-  local rows = layout(items, cols, math.min(columns, 60) - 6)
-  local text_width = rows[1] and dw(table.concat(rows[1])) or 0
-
-  local lines, marks = { "" }, {}
-  for r, row in ipairs(rows) do
-    local line = "  "
-    for c, value in ipairs(row) do
-      local hl = cols[c].hl or (cols[c].key == "desc" and not items[r].group and "WeldMuted" or "Bold")
-      if value ~= "" then
-        marks[#marks + 1] = { r, #line, #line + #value, hl }
+  local rows = layout(items, cols, math.min(60, vim.o.columns) - 3)
+  local lines, marks, text_width = {}, {}, 0
+  for r = 1, math.max(#items, 2) do
+    local line = " "
+    for c, value in ipairs(rows[r] or {}) do
+      local key = cols[c].key
+      local hl = cols[c].hl
+      if key == "desc" then
+        hl = items[r].group and "WhichKeyGroup" or "WhichKeyDesc"
+      elseif key == "icon" then
+        hl = items[r].icon_hl
+      end
+      if hl and value ~= "" then
+        marks[#marks + 1] = { r - 1, #line, #line + #value, hl }
       end
       line = line .. value
     end
-    lines[r + 1] = line
+    lines[r] = line .. " "
+    text_width = math.max(text_width, dw(lines[r]))
   end
 
-  local height = math.min(#lines + 1, math.max(4, math.floor(screen * 0.75)))
-  local function hints(rows_shown)
-    local help = { { "esc", "close" } }
-    if node.parent then
-      table.insert(help, 1, { "bs", "back" })
-    end
-    if rows_shown < #lines + 1 then
-      table.insert(help, 1, { "^d ^u", "scroll" })
-    end
-    local size, bar = 0, ""
-    for i, hint in ipairs(help) do
-      size = size + #hint[1] + #hint[2] + (i > 1 and 4 or 1)
-      bar = bar .. ("%s%%#WeldMuted#%s %%#WeldFaint#%s"):format(i > 1 and "   " or "", hint[1], hint[2])
-    end
-    return bar, size
-  end
-  local head, bar, size = title(node), hints(height)
-  local width = math.min(columns - 2, math.max(text_width, dw(head) + size + 6, 26) + 4, 58)
-  local frame, tone = round.border(width)
-  local config = vim.tbl_extend("error", frame, {
+  -- helix placement: bottom right, one cell away from the edges, the help line inside the border
+  local columns, screen = vim.o.columns, vim.o.lines
+  local width = math.min(columns, math.max(30, math.min(60, text_width + 2)))
+  local height = math.min(screen, math.max(4, math.min(math.floor(screen * 0.75 + 0.5), #lines + 2))) + 1
+  local config = {
     relative = "editor",
     style = "minimal",
     focusable = false,
+    border = "rounded",
+    title = { { title(node), "WhichKeyTitle" } },
+    title_pos = "left",
     zindex = 1000,
-    width = width,
-    height = height,
-    row = math.max(0, screen - height - 3),
-    col = math.min(1, math.max(0, columns - width - 2)),
-  })
+    width = width - 2,
+    height = height - 2,
+    col = math.max(0, columns - width - 1),
+    row = math.max(0, screen - height - vim.o.cmdheight - 1),
+  }
+  local crow, ccol = vim.fn.screenrow(), vim.fn.screencol()
+  if
+    crow >= config.row
+    and crow <= config.row + config.height
+    and ccol >= config.col
+    and ccol <= config.col + config.width
+  then
+    config.row = crow + 1
+    config.height = math.max(screen - config.row, 4)
+  end
 
+  local help = { { KEY_ICONS.Esc, " close" } }
+  if node.parent then
+    help[#help + 1] = { KEY_ICONS.BS, " back" }
+  end
+  if config.height < #lines + 1 then
+    help[#help + 1] = { format_key(SCROLL_DOWN) .. "/" .. format_key(SCROLL_UP), " scroll" }
+  end
+  local foot, foot_marks = "", {}
+  for i, segment in ipairs(help) do
+    foot = foot .. (i > 1 and "  " or "")
+    foot_marks[#foot_marks + 1] = { 0, #foot, #foot + #segment[1], "WhichKey" }
+    foot = foot .. segment[1]
+    foot_marks[#foot_marks + 1] = { 0, #foot, #foot + #segment[2], "WhichKeySeparator" }
+    foot = foot .. segment[2]
+  end
+  local pad = math.max(0, math.floor((config.width - dw(foot)) / 2))
+  for _, mark in ipairs(foot_marks) do
+    mark[2], mark[3] = mark[2] + pad, mark[3] + pad
+  end
+  lines[#lines + 1] = ""
+
+  local foot_config = {
+    relative = "win",
+    col = 0,
+    row = config.height - 1,
+    width = config.width,
+    height = 1,
+    zindex = 1001,
+    border = "none",
+    style = "minimal",
+    focusable = false,
+  }
   if visible() then
+    foot_config.win = view.win
     api.nvim_win_set_config(view.win, config)
+    api.nvim_win_set_config(view.footer_win, foot_config)
   else
     hide()
     local buf, win = open_float(config)
-    view = { buf = buf, win = win }
+    foot_config.win = win
+    local footer_buf, footer_win = open_float(foot_config)
+    view = { buf = buf, win = win, footer_buf = footer_buf, footer_win = footer_win }
   end
-  local winhl = "Normal:%s,FloatBorder:WeldOutline,WinBar:%s,WinBarNC:%s"
-  for name, value in pairs({
-    winhighlight = winhl:format(tone, tone, tone),
-    winbar = ("  %%#WeldAccent#\u{25cf}%%* %%#Bold#%%<%s%%*%%=%s  "):format(head:gsub("%%", "%%%%"), bar),
-  }) do
-    api.nvim_set_option_value(name, value, { scope = "local", win = view.win })
-  end
+  render(view.footer_buf, { (" "):rep(pad) .. foot }, foot_marks)
   render(view.buf, lines, marks)
   api.nvim_win_call(view.win, function()
     vim.fn.winrestview({ topline = 1 })
@@ -811,7 +943,7 @@ local function update_view(opts)
 end
 
 local function scroll(up)
-  local height = api.nvim_win_get_height(view.win) - 1 -- the header
+  local height = api.nvim_win_get_height(view.win)
   api.nvim_win_call(view.win, function()
     local top = vim.fn.winsaveview().topline + math.ceil((up and -1 or 1) * height / 2)
     top = math.max(1, math.min(top, api.nvim_buf_line_count(view.buf) - height + 1))
@@ -1140,7 +1272,7 @@ end
 local function buf_item(buf, action)
   local name = api.nvim_buf_get_name(buf)
   name = name == "" and "[No Name]" or vim.fn.fnamemodify(name, ":~:.")
-  return { "", action, desc = name }
+  return { "", action, desc = name, icon = { cat = "file", name = name } }
 end
 
 local function expand_buffers()
@@ -1181,6 +1313,7 @@ end
 local PLUGIN_SPEC = {
   {
     plugin = "marks",
+    icon = { "\u{f0e15} ", "Orange" },
     { "`", desc = "marks" },
     { "'", desc = "marks" },
     { "g`", desc = "marks" },
@@ -1188,10 +1321,11 @@ local PLUGIN_SPEC = {
   },
   {
     plugin = "registers",
+    icon = { "\u{f014d} ", "Blue" },
     { '"', mode = { "n", "x" }, desc = "registers" },
     { "<c-r>", mode = { "i", "c" }, desc = "registers" },
   },
-  { "z=", plugin = "spelling", desc = "Spelling Suggestions" },
+  { "z=", plugin = "spelling", icon = { "\u{efb3} ", "Red" }, desc = "Spelling Suggestions" },
 }
 
 local PRESETS = {
@@ -1419,6 +1553,27 @@ local LAZYVIM_SPEC = {
 
 -- Setup -------------------------------------------------------------------------------------------
 
+local HIGHLIGHTS = {
+  WhichKey = "Function",
+  WhichKeyGroup = "Keyword",
+  WhichKeyDesc = "Identifier",
+  WhichKeySeparator = "Comment",
+  WhichKeyValue = "Comment",
+  WhichKeyIcon = "@markup.link",
+  WhichKeyNormal = "NormalFloat",
+  WhichKeyTitle = "FloatTitle",
+  WhichKeyBorder = "FloatBorder",
+  WhichKeyIconAzure = "Function",
+  WhichKeyIconBlue = "DiagnosticInfo",
+  WhichKeyIconCyan = "DiagnosticHint",
+  WhichKeyIconGreen = "DiagnosticOk",
+  WhichKeyIconGrey = "Normal",
+  WhichKeyIconOrange = "DiagnosticWarn",
+  WhichKeyIconPurple = "Constant",
+  WhichKeyIconRed = "DiagnosticError",
+  WhichKeyIconYellow = "DiagnosticWarn",
+}
+
 local function load()
   for _, spec in ipairs({ PLUGIN_SPEC, PRESETS, LAZYVIM_SPEC }) do
     parse(spec, mappings)
@@ -1428,6 +1583,16 @@ local function load()
   end)
   for _, item in ipairs(ok and textobjects or {}) do
     parse({ item.lhs, mode = item.mode, [item.group and "group" or "desc"] = item.desc }, mappings)
+  end
+
+  require("weld.hl").set("", HIGHLIGHTS)
+  -- The icon colours of the first theme; another colorscheme brings back the links above, as in which-key.
+  for name in pairs(HIGHLIGHTS) do
+    local color = name:match("^WhichKeyIcon(.+)")
+    local mini = color and api.nvim_get_hl(0, { name = "MiniIcons" .. color })
+    if mini and (mini.link or mini.fg) and api.nvim_get_hl(0, { name = name }).default then
+      api.nvim_set_hl(0, name, { link = "MiniIcons" .. color })
+    end
   end
 
   local group = api.nvim_create_augroup("WeldWhichKey", { clear = true })

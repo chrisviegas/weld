@@ -48,16 +48,40 @@ function M.jump(item, cmd)
   end
 end
 
--- `items` are quickfix-like; `kind` and `name` make a symbol row, otherwise the line itself is shown.
+local function relative(file)
+  return vim.fs.relpath(vim.fn.getcwd(), file) or vim.fn.fnamemodify(file, ":~")
+end
+
+-- `items` are quickfix-like; `kind` and `name` make a symbol row, otherwise a file row is drawn.
 local function pick(title, items)
+  local icons = require("weld.icons")
   local rows = vim.tbl_map(function(item)
-    local file = vim.fs.relpath(vim.fn.getcwd(), item.filename) or vim.fn.fnamemodify(item.filename, ":~")
-    local what = item.name or vim.trim(item.text or "")
+    local file = relative(item.filename)
+    local place = (":%d:%d"):format(item.lnum, item.col)
+    local chunks
+    if item.name then
+      local icon, hl = icons.lsp_kind(item.kind)
+      chunks = { { icon .. " ", hl }, { item.name .. "  " }, { file, "SnacksPickerDir" }, { place, "LineNr" } }
+    else
+      local icon, hl = icons.file(file)
+      local dir, base = file:match("^(.*/)([^/]*)$")
+      chunks = { { icon .. " ", hl }, { dir or "", "SnacksPickerDir" }, { base or file }, { place, "LineNr" } }
+      chunks[#chunks + 1] = { "  " .. vim.trim(item.text or "") }
+    end
+    local display, highlights = "", {}
+    for _, chunk in ipairs(chunks) do
+      if chunk[2] and chunk[1] ~= "" then
+        highlights[#highlights + 1] = { #display, #display + #chunk[1], chunk[2] }
+      end
+      display = display .. chunk[1]
+    end
+    display = display:gsub("[\r\n]", " ")
+    local offset = #chunks[1][1]
     return {
-      text = ("%s:%d:%d %s"):format(file, item.lnum, item.col, what),
-      name = item.name,
-      kind = item.kind,
-      line_text = item.text or "",
+      text = display:sub(offset + 1),
+      display = display,
+      match_offset = offset,
+      highlights = highlights,
       path = item.filename,
       bufnr = vim.fn.bufloaded(item.filename) == 1 and vim.fn.bufnr(item.filename) or nil,
       line = item.lnum,

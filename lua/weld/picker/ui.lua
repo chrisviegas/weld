@@ -1,6 +1,4 @@
 -- Pickers fed by other weld modules, and a small session API over every picker.
-local format = require("weld.picker.format")
-
 local M = {}
 
 -- Fields read from the picker.
@@ -46,9 +44,6 @@ local function to_item(item)
     pos = item.line and { item.line, math.max((item.col or 1) - 1, 0) } or nil,
     end_pos = item.line and item.end_col and { item.line, item.end_col - 1 } or nil,
     cwd = item.root,
-    line = item.line_text,
-    name = item.name,
-    kind = item.kind,
     source_item = item,
   }
 end
@@ -128,6 +123,7 @@ function Session:render_preview_now()
     return require("weld.picker.preview").file(ctx)
   end
   ctx.preview:reset()
+  ctx.preview:set_title(item.preview_title)
   ctx.preview:set_lines(item.preview_lines)
   ctx.preview:highlight({ ft = item.preview_ft })
   ctx.preview:loc()
@@ -138,8 +134,7 @@ local commands = { split = "split", vsplit = "vsplit", tab = "tabedit" }
 --- spec: { title, root, mode = "static"|"live", preview = false?, initial_query, on_open(session),
 ---   on_query(session, query, gen), on_confirm(item, cmd), actions = { [lhs] = { modes, fn(session, item) } } }
 --- items: { text, display, path, bufnr, line, col, end_col, highlights = { { from, to, hl } },
----   place = what to show at the right, line_text = show this line of the file, name and kind = show this symbol,
----   preview_lines, preview_ft, ... } with 1-based columns.
+---   preview_lines, preview_title, preview_ft, ... } with 1-based columns.
 --- meta: { name, resume_fn }
 function M.open(spec, meta)
   local live = spec.mode == "live"
@@ -188,18 +183,13 @@ function M.open(spec, meta)
       end
       return session.converted
     end,
-    format = function(item, picker)
+    format = function(item)
       local source = item.source_item
-      if item.name or item.line then
-        local row = item.name and format.lsp_symbol({ name = item.name, kind = item.kind }, picker) or format.file(item, picker)
-        return item.name and vim.list_extend(row, format.place(item, picker)) or row
-      end
       local ret = {}
       for _, hl in ipairs(source.highlights or {}) do
         ret[#ret + 1] = { col = hl[1], end_col = hl[2], hl_group = hl[3] }
       end
       ret[#ret + 1] = { source.display or source.text }
-      ret[#ret + 1] = { source.place or "", "WeldMuted", side = "right" }
       return ret
     end,
     preview = function(ctx)

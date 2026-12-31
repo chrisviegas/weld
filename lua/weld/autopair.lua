@@ -778,9 +778,6 @@ local function newline(o)
       return keys
     end
   end
-  if require("weld.web").between_tags(o.line:sub(1, o.col - 1), o.line:sub(o.col)) then
-    return act({ { "newline" }, { "k" }, { "end" }, { "newline" } })
-  end
 end
 
 local CHECKBOX = [=[\v^\s*([+*-]|(\d+\.))\s\[\]$]=]
@@ -984,9 +981,6 @@ function M.keys(key, map)
   incmd = mode == "c"
   if mode ~= "i" and mode ~= "c" then
     return key
-  end
-  if mode == "i" and require("weld.web").swallows(key) then
-    return ""
   end
   local o = get_state(key)
   if not (incmd and SKIP_CMDTYPE[fn.getcmdtype()]) and vim.bo.filetype ~= "TelescopePrompt" then

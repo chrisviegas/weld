@@ -191,17 +191,7 @@ M.layout_left = { action = "layout", layout = "left" }
 M.layout_right = { action = "layout", layout = "right" }
 
 function M.toggle_maximize(picker)
-  if picker.docked then
-    picker:set_layout(picker.docked)
-    picker.docked = nil
-  elseif picker.layout.split then -- a split becomes the page, and goes back to its place
-    picker.docked = picker.resolved_layout
-    local hidden = vim.deepcopy(picker.docked.hidden)
-    picker:set_layout(require("weld.picker.config").layout({ layout = { preset = "default", hidden = hidden } }))
-    picker:focus()
-  else
-    picker.layout:maximize()
-  end
+  picker.layout:maximize()
 end
 
 function M.insert(picker, _, action)
@@ -432,6 +422,16 @@ function M.git_restore(picker)
       end, opts)
     end
   end)
+end
+
+function M.git_stash_apply(_, item)
+  if not item then
+    return
+  end
+  local cmd = { "git", "stash", "apply", item.stash }
+  U.cmd(cmd, function()
+    U.info("Stash applied: `" .. item.stash .. "`")
+  end, { cwd = item.cwd })
 end
 
 function M.git_checkout(picker, item)

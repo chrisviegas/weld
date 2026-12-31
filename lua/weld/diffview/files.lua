@@ -3,7 +3,6 @@ local M = {}
 
 local dv = require("weld.diffview.git")
 local async = require("weld.git.repo").async
-local look = require("weld.git.look")
 local ui = require("weld.diffview.view")
 
 local Files = setmetatable({}, { __index = ui.View })
@@ -85,29 +84,25 @@ end
 
 function Files:panel_lines()
   local lines = {
-    {
-      { vim.fn.fnamemodify(self.repo.toplevel, ":~"), "WeldMuted", cut = "head" },
-      right = { { "g?", "WeldMuted" }, { " help", "WeldFaint" } },
-    },
+    { { ui.shorten(vim.fn.fnamemodify(self.repo.toplevel, ":~"), 29), "DiffviewFilePanelRootPath" } },
+    { { "Help: ", "DiffviewFilePanelPath" }, { "g?", "DiffviewFilePanelCounter" } },
     {},
   }
   local function add_file(file, depth)
-    local line = ui.name(file, file == self.entry)
+    local line = { { file.status .. " ", ui.status_hl(file.status) } }
     if depth then
-      table.insert(line, 1, { ("  "):rep(depth) })
+      line[2] = { ("  "):rep(depth + 1) }
     end
-    line.right = ui.marks(file)
+    vim.list_extend(line, self:file_segments(file, file == self.entry))
     if file.kind == "conflicting" then
       local left = self.conflicts[file.path]
-      if left == 0 then
-        line.right = { { "✓", "WeldGitAdded" } }
-      elseif left then
-        table.insert(line.right, #line.right, { left .. " ", "WeldFaint" })
-      end
+      line[#line + 1] = {
+        " " .. (left == 0 and "✓" or left or "!"),
+        left == 0 and "DiffviewFilePanelInsertions" or "DiffviewFilePanelConflicts",
+      }
     end
     if not depth and file.path:find("/") then
-      line[#line + 1] = { "  " }
-      line[#line + 1] = { vim.fs.dirname(file.path), "WeldFaint", cut = "head" }
+      line[#line + 1] = { " " .. vim.fs.dirname(file.path), "DiffviewFilePanelPath" }
     end
     line.item = file
     lines[#lines + 1] = line
@@ -119,10 +114,11 @@ function Files:panel_lines()
         status = file.status == status and status or "M"
       end
       lines[#lines + 1] = {
+        { closed and status .. " " or "  ", ui.status_hl(status) },
         { ("  "):rep(depth) },
-        { (closed and look.CLOSED or look.OPEN) .. " ", "WeldAccent" },
-        { dir.name, cut = "tail" },
-        right = closed and { { status, look.status(status) } } or nil,
+        { closed and "" or "", "DiffviewNonText" },
+        { closed and "  " or "  ", "DiffviewFolderSign" },
+        { dir.name, "DiffviewFolderName" },
         item = dir,
       }
       if not closed then
@@ -137,7 +133,9 @@ function Files:panel_lines()
   for _, section in ipairs(sections) do
     local files = self.changed[section[1]]
     if #files > 0 or section[1] == "working" and not others then
-      lines[#lines + 1] = { { section[2], "WeldGitTitle" }, { "  " .. #files, "WeldFaint" } }
+      lines[#lines + 1] = {
+        { section[2] .. " ", "DiffviewFilePanelTitle" }, { "(" .. #files .. ")", "DiffviewFilePanelCounter" },
+      }
       if self.as_list then
         vim.iter(files):each(add_file)
       else
@@ -147,12 +145,10 @@ function Files:panel_lines()
     end
   end
   if self.shown_rev or #self.paths > 0 then
-    lines[#lines + 1] = { { "Showing changes for", "WeldGitTitle" } }
+    lines[#lines + 1] = { { "Showing changes for:", "DiffviewFilePanelTitle" } }
     for _, name in ipairs(vim.list_extend({ self.shown_rev }, self.paths)) do
-      lines[#lines + 1] = { { name, "WeldMuted", cut = "head" } }
+      lines[#lines + 1] = { { ui.shorten(name, 30), "DiffviewFilePanelPath" } }
     end
-  else
-    lines[#lines] = nil
   end
   return lines
 end

@@ -5,7 +5,6 @@ local M = {}
 local api, fn, uv = vim.api, vim.fn, vim.uv
 local menu = require("weld.completion.menu")
 local sources = require("weld.completion.sources")
-local web = require("weld.web")
 local rust = require("weld.bridge")
 local Kind = vim.lsp.protocol.CompletionItemKind
 local Snippet = vim.lsp.protocol.InsertTextFormat.Snippet
@@ -58,8 +57,7 @@ local function enabled()
   if vim.b.completion ~= nil then return vim.b.completion end
   -- Prompts: the real ones, and the one-line scratch windows weld's picker and inputs are made of.
   local kind = vim.bo.buftype
-  local rows = api.nvim_win_get_height(0) - (vim.wo.winbar ~= "" and 1 or 0)
-  return kind ~= "prompt" and not (kind == "nofile" and rows <= 1)
+  return kind ~= "prompt" and not (kind == "nofile" and api.nvim_win_get_height(0) == 1)
 end
 
 -- Edits ----------------------------------------------------------------------
@@ -184,7 +182,6 @@ end
 --- `silent` also refuses quotes and brackets: right after accepting or entering insert mode they only get in the way.
 local function is_trigger(char, silent)
   if char == "" or char:match("%a") then return false end
-  if silent and mode() == "default" and web.lang() then return false end
   if mode() == "default" and (char:match("%s") or (silent and char:match("['\"({%[]"))) then return false end
   for _, id in ipairs(source_ids()) do
     if source_enabled(id) and has_trigger(id, char) then return true end
@@ -428,7 +425,6 @@ local function select(index, opts)
     undo_preview()
     if item and opts.insert ~= false then preview(item) end
   end)
-  if item and opts.insert ~= false then require("weld.copilot").dismiss() end
   list.explicit = opts.explicit ~= false
   list.index = item and index or nil
   menu.select(list.index)
@@ -464,11 +460,9 @@ local function rank(now, found)
   local around = api.nvim_win_get_cursor(0)[1]
   local near = table.concat(api.nvim_buf_get_lines(0, math.max(0, around - 30), around + 30, false), "\n")
   if #near >= 10000 then near = "" end
-  local items = vim.tbl_map(function(match)
+  return vim.tbl_map(function(match)
     return found[ids[match[1]]][match[2]]
   end, rust.complete_rank(line_at(row), col, ids, near, MAX_ITEMS))
-  if not now.web then return items end
-  return vim.tbl_filter(function(item) return web.matches(item, now.line, now.start, now.col) end, items)
 end
 
 show_list = function(now, found)
@@ -488,6 +482,7 @@ show_list = function(now, found)
   end
   list.index = nil
   menu.draw(now, list.items, forced or now.mode == "default" or fn.getcmdtype() == ":")
+  if menu.is_open() then require("weld.copilot").dismiss() end
 
   local ready = on_show
   on_show = nil
@@ -537,12 +532,9 @@ local function show(opts)
   if not ctx then next_id = next_id + 1 end
   local line = line_at(row)
   local from = rust.complete_keyword(line, col)
-  local in_web = current == "default" and web.lang() ~= nil
-  if in_web and opts.kind ~= "manual" and web.quiet(line:sub(from + 1, col)) then return hide() end
   ctx = {
     id = next_id, mode = current, buf = api.nvim_get_current_buf(), row = row, col = col, line = line, start = from,
     sources = ctx and ctx.sources or source_ids(), trigger = { kind = opts.kind, char = opts.char }, select = opts.select,
-    web = in_web,
   }
   if opts.quiet then return end
   list.undo = nil
@@ -558,11 +550,6 @@ local function show(opts)
 end
 
 local function char_added(char)
-  if web.lang() then
-    -- What was typed last may be a closing pair, after the cursor
-    if web.typed(char) or char_before_cursor() ~= char then return hide() end
-    if ctx and char:match("%d") then return show({ kind = "keyword" }) end
-  end
   if is_trigger(char) then
     ctx = nil
     show({ kind = "character", char = char })
@@ -586,7 +573,7 @@ local function cursor_moved(entered, backspace, last)
   local row, col = cursor()
   local char = char_before_cursor()
   local inside = ctx and row == ctx.row and col <= ctx.col
-    and (col > ctx.start or (col == ctx.start and (is_trigger(char) or (ctx.web and col == ctx.col))))
+    and (col > ctx.start or (col == ctx.start and is_trigger(char)))
   if inside then
     show({ kind = "keyword" })
   elseif entered and is_trigger(char, true) then
@@ -709,7 +696,7 @@ end
 local function add_brackets(now, item, edit)
   local ft = vim.bo.filetype
   local open, close = unpack(BRACKETS[ft] or { "(", ")" })
-  if now.mode ~= "default" or now.web then return 0, false end
+  if now.mode ~= "default" then return 0, false end
   local callable = item.kind == Kind.Function or item.kind == Kind.Method
   local after = edit.range["end"]
   if line_at(after.line + 1):sub(after.character + 1, after.character + 1) == open then return callable and 1 or 0, false end
@@ -877,8 +864,7 @@ local function scroll(count)
   return when(menu.docs_open, function() menu.scroll_docs(count) end)
 end
 
-local actions
-actions = {
+local actions = {
   accept = when(function() return menu.is_open() and list.index ~= nil end, function() accept() end),
   accept_first = when(menu.is_open, function() accept(list.index or 1) end),
   cancel = when(menu.is_open, function()
@@ -894,15 +880,7 @@ actions = {
   next = step(1), prev = step(-1),
   docs_up = scroll(-4), docs_down = scroll(4),
   snippet_next = jump(1), snippet_prev = jump(-1),
-  copilot = function()
-    if not require("weld.copilot").accept() then return false end
-    if menu.is_open() then vim.schedule(hide) end
-    return true
-  end,
-  web_accept = function()
-    if not web.lang() or not menu.is_open() then return false end
-    return actions.copilot() or actions.accept()
-  end,
+  copilot = function() return require("weld.copilot").accept() end,
   open_first = open_or_accept(1), open_last = open_or_accept(-1),
 }
 
@@ -912,7 +890,7 @@ local INSERT = {
   { "<C-e>", { "cancel" }, "Cancel", "key" },
   { "<CR>", { "accept" }, "Accept", "key" },
   { "<C-y>", { "accept_first" }, "Select and accept" },
-  { "<Tab>", { "web_accept", "snippet_next", "copilot" }, "Next snippet stop, accept Copilot", "key" },
+  { "<Tab>", { "snippet_next", "copilot" }, "Next snippet stop, accept Copilot", "key" },
   { "<S-Tab>", { "snippet_prev" }, "Previous snippet stop", "key" },
   { "<Up>", { "prev" }, "Previous item", "key" },
   { "<Down>", { "next" }, "Next item", "key" },
@@ -974,7 +952,7 @@ local function map_buffer(buf)
   end
   for _, spec in ipairs(INSERT) do
     map_key("i", spec, buf)
-    if vim.iter(spec[2]):any(function(name) return name:match("^snippet") end) then map_key("s", spec, buf) end
+    if spec[2][1]:match("^snippet") then map_key("s", spec, buf) end
   end
 end
 

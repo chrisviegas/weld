@@ -174,21 +174,58 @@ function M.pick_win(main)
   return ok and overlays[char] and overlays[char].win or nil
 end
 
--- A path as short as it stays clear: from the working directory, from its repository (`⋮name/`) or from home.
-function M.short_path(path, cwd)
-  cwd = vim.fs.normalize(cwd, { expand_env = false })
+function M.truncpath(path, len, opts)
+  opts = opts or {}
+  local cwd = vim.fs.normalize(opts and opts.cwd or vim.fn.getcwd(0), { expand_env = false })
+  local home = vim.fs.normalize("~")
   path = vim.fs.normalize(path, { expand_env = false })
+
   if path:find(cwd .. "/", 1, true) == 1 and #path > #cwd then
     path = path:sub(#cwd + 2)
   else
-    local home, root = vim.fs.normalize("~"), M.git_root(path)
+    local root = M.git_root(path)
     if root and root ~= "" and path:find(root, 1, true) == 1 then
-      path = "⋮" .. vim.fn.fnamemodify(root, ":t") .. "/" .. path:sub(#root + 2)
+      local tail = vim.fn.fnamemodify(root, ":t")
+      path = "⋮" .. tail .. "/" .. path:sub(#root + 2)
     elseif path:find(home, 1, true) == 1 then
       path = "~" .. path:sub(#home + 1)
     end
   end
-  return (path:gsub("/$", ""))
+  path = path:gsub("/$", "")
+
+  if opts.kind == "left" then
+    return M.truncate(path, len, true)
+  elseif opts.kind == "right" then
+    return M.truncate(path, len, false)
+  end
+
+  if api.nvim_strwidth(path) <= len then
+    return path
+  end
+
+  local parts = vim.split(path, "/")
+  if #parts < 2 then
+    return path
+  end
+  local ret = table.remove(parts)
+  local first = table.remove(parts, 1)
+  if first == "~" and #parts > 0 then
+    first = "~/" .. table.remove(parts, 1)
+  end
+  local width = api.nvim_strwidth(ret) + api.nvim_strwidth(first) + 3
+  if width > len then
+    return first .. "/…/" .. M.truncate(ret, len - api.nvim_strwidth(first) - 3, true)
+  end
+  while width < len and #parts > 0 do
+    local part = table.remove(parts) .. "/"
+    local w = api.nvim_strwidth(part)
+    if width + w > len then
+      break
+    end
+    ret = part .. ret
+    width = width + w
+  end
+  return first .. "/…/" .. ret
 end
 
 function M.align(text, width, opts)

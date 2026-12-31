@@ -51,18 +51,21 @@ function M.select(items, opts, on_choice)
       end)
     end
   end
-  local title = (opts.prompt or "Select"):gsub("^%s*", ""):gsub("[%s:]*$", "")
-  local width = vim.api.nvim_strwidth(title)
-  local rows = vim.tbl_map(function(idx)
-    local text = idx .. " " .. (opts.format_item or tostring)(items[idx])
-    width = math.max(width, vim.api.nvim_strwidth(text))
-    return { text = text, item = items[idx] }
-  end, vim.fn.range(1, #items))
   local config = {
-    title = title,
-    items = rows,
+    title = (opts.prompt or "Select"):gsub("^%s*", ""):gsub("[%s:]*$", ""),
+    items = vim.tbl_map(function(idx)
+      return { text = idx .. " " .. (opts.format_item or tostring)(items[idx]), item = items[idx] }
+    end, vim.fn.range(1, #items)),
     format = require("weld.picker.format").ui_select(opts),
-    layout = { layout = { width = width + 14, height = math.max(math.min(#items, math.floor(vim.o.lines * 0.8 - 10)), 1) } },
+    layout = {
+      config = function(layout)
+        for _, box in ipairs(layout.layout) do
+          if box.win == "list" and not box.height then
+            box.height = math.max(math.min(#items, vim.o.lines * 0.8 - 10), 2)
+          end
+        end
+      end,
+    },
     confirm = function(picker, item)
       finish(item and item.item, item and item.idx)
       picker:close()
@@ -92,9 +95,15 @@ local maps = {
   -- git
   { "<leader>gd", "git_diff", "Git Diff (hunks)" },
   { "<leader>gD", "git_diff", "Git Diff (origin)", { base = "origin", group = true } },
+  { "<leader>gs", "git_status", "Git Status" },
+  { "<leader>gS", "git_stash", "Git Stash" },
   { "<leader>gi", "gh_issue", "GitHub Issues (open)" },
   { "<leader>gI", "gh_issue", "GitHub Issues (all)", { state = "all" } },
+  { "<leader>gp", "gh_pr", "GitHub Pull Requests (open)" },
+  { "<leader>gP", "gh_pr", "GitHub Pull Requests (all)", { state = "all" } },
+  { "<leader>gL", "git_log", "Git Log (cwd)" },
   { "<leader>gb", "git_log_line", "Git Blame Line" },
+  { "<leader>gf", "git_log_file", "Git Current File History" },
   -- grep
   { "<leader>sb", "lines", "Buffer Lines" },
   { "<leader>sB", "grep_buffers", "Grep Open Buffers" },
@@ -132,6 +141,9 @@ function M.setup()
       M.open(m[2], m[4])
     end, { desc = m[3] })
   end
+  map("n", "<leader>gl", function()
+    M.open("git_log", { cwd = require("weld.root").git() })
+  end, { desc = "Git Log" })
   map("n", "<leader>sp", function()
     -- the specs of weld are its modules
     M.open("files", {

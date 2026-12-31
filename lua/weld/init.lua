@@ -30,7 +30,6 @@ function M.setup(opts)
 
   -- 3. Unified Omarchy visual layer
   setup_module(opts, "theme", "weld.theme")
-  setup_module(opts, "round", "weld.round")
   setup_module(opts, "icons", "weld.icons")
   setup_module(opts, "ui", "weld.ui")
   setup_module(opts, "noice", "weld.noice")

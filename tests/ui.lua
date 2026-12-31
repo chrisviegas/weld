@@ -124,15 +124,6 @@ check("popup appears for <leader> and <Esc> closes it", function()
   wait("popup", function()
     return floats("weld_whichkey"):find("Harpoon", 1, true) ~= nil
   end)
-  local gap = lua([[
-    for _, win in ipairs(vim.api.nvim_list_wins()) do
-      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_whichkey" then
-        local config = vim.api.nvim_win_get_config(win)
-        return { config.col, vim.o.lines - vim.o.cmdheight - config.row - config.height - 2, config.width }
-      end
-    end
-  ]])
-  assert(gap[1] == 1 and gap[2] == 2 and gap[3] <= 58, "not at the bottom left: " .. vim.inspect(gap))
   input("<Esc>")
   wait("closed", function()
     return floats("weld_whichkey") == ""
@@ -260,28 +251,13 @@ local function gone(ft)
   end)
 end
 
-check("the command line is at the top centre, the search takes the place of the bar", function()
-  local function screen(row)
-    return lua(
-      [[local row = ...
-      return vim.iter(vim.fn.range(1, vim.o.columns)):map(function(col)
-        return vim.fn.screenstring(row, col)
-      end):join("")]],
-      row
-    )
-  end
-  input(":")
-  wait("the hint", function()
-    return screen(4):find("\u{25cf} Command", 1, true) ~= nil
-  end)
-  input("lua vim.g.answer = 42")
+check("the command line is a popup, search stays at the bottom", function()
+  input(":lua vim.g.answer = 42")
   wait("popup", function()
     return floats("weld_noice"):find("vim.g.answer = 42", 1, true) ~= nil
   end)
   local pos = lua("return require('weld.noice').cmdline_pos()")
-  assert(pos[1] == 4 and pos[2] > 10 and pos[3] == 2, vim.inspect(pos))
-  assert(not screen(4):find("Command", 1, true), "the hint stays over the text")
-  assert(screen(30):find("● COMMAND", 1, true) and screen(30):find("a.txt", 1, true), "the bar stays: " .. screen(30))
+  assert(pos[1] > 1 and pos[1] < 10 and pos[2] > 10, vim.inspect(pos))
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.g.answer") == 42)
@@ -290,17 +266,10 @@ check("the command line is at the top centre, the search takes the place of the 
   wait("search line", function()
     return floats("weld_noice"):find("gamma", 1, true) ~= nil
   end)
-  assert(screen(30):find("● gamma .*Search"), "the search is not in the place of the bar: " .. screen(30))
+  assert(lua("return require('weld.noice').cmdline_pos()")[1] == 30, "search is not on the last line")
   input("<CR>")
   gone("weld_noice")
   assert(lua("return vim.fn.line('.')") == 2)
-
-  input(":" .. ("x"):rep(200))
-  wait("a command longer than the screen keeps the dot and the air", function()
-    return screen(4):find("\u{25cf} x+    ") ~= nil
-  end)
-  input("<C-c>")
-  gone("weld_noice")
 end)
 
 check("confirm(), input() and :s///c wait for an answer", function()
@@ -375,82 +344,21 @@ check("messages become notifications, long ones a split", function()
   end)
 end)
 
-check("the bar says what lualine does in LazyVim", function()
-  local function bar()
-    return lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = vim.o.columns }).str")
+check("showcmd and recording reach the statusline", function()
+  local function statusline()
+    return lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = 100 }).str")
   end
-  local function shows(text)
-    return function()
-      return bar():find(text, 1, true) ~= nil
-    end
-  end
-  assert(lua("return vim.o.laststatus") == 3 and lua("return vim.o.showtabline") == 1)
-  local before = bar()
-  assert(before:find("^   ● NORMAL .*a%.txt.* Top   1:1 .*%d%d:%d%d   $"), before)
-  assert(vim.api.nvim_strwidth(before) == 100, "from side to side")
+  assert(statusline():find("NORMAL", 1, true) and statusline():find("a.txt", 1, true), statusline())
   input("qz")
-  wait("recording", shows("recording @z"))
+  wait("recording", function()
+    return statusline():find("recording @z", 1, true) ~= nil
+  end)
   input("q")
   wait("stopped", function()
-    return not shows("recording")()
+    return not statusline():find("recording", 1, true)
   end)
-  input("2d")
-  wait("pending keys", shows("2d"))
-  assert(shows("O-PENDING")(), bar())
-  input("<Esc>")
-  wait("keys gone", function()
-    return not shows("2d")()
-  end)
-  input("i")
-  wait("insert", shows("● INSERT"))
-  input("<Esc>")
-  wait("normal", shows("● NORMAL"))
-  input("G")
-  wait("the position follows the cursor", shows("Bot"))
-  input("gg")
   lua([[vim.b.gitsigns_status_dict = { added = 3, changed = 0, removed = 12 }]])
-  assert(bar():find("\u{f0fe} 3 \u{f146} 12", 1, true), bar())
-  lua([[vim.b.gitsigns_status_dict = nil]])
-
-  lua([[vim.fn.mkdir("x/deep", "p") vim.fn.mkdir("y/deep", "p")
-    vim.cmd.edit("x/deep/a.txt") vim.cmd.tabedit("y/deep/a.txt") vim.cmd.tabedit("100\\%.txt")]])
-  assert(shows("100%.txt")(), bar())
-  local tabs = lua("return vim.api.nvim_eval_statusline(vim.o.tabline, { use_tabline = true }).str")
-  assert(tabs:find("^  a.txt    a.txt    100%%.txt  "), tabs)
-  lua([[vim.api.nvim_input_mouse("left", "press", "", 0, 0, 3)]])
-  wait("a click on the first tab", function()
-    return lua("return vim.fn.tabpagenr()") == 1
-  end)
-  lua("vim.cmd.tabnext(2)")
-  assert(shows("y/deep/a.txt")(), bar())
-  local group = lua([[return vim.api.nvim_eval_statusline(vim.o.statusline, { highlights = true }).highlights]])
-  group = vim.tbl_map(function(part) return part.group end, group)
-  local name = vim.fn.index(group, "WeldBarName")
-  assert(name > 0 and group[name] == "WeldBarMuted", "the path is muted, the name is not: " .. vim.inspect(group))
-  -- a long way loses its middle, but not what tells it from the others with the same name
-  lua([[vim.fn.mkdir("p/one/b/c", "p") vim.fn.mkdir("p/two/b/c", "p") vim.cmd.edit("p/one/b/c/d.txt")]])
-  assert(shows("p/…/c/d.txt")(), bar())
-  lua([[vim.cmd.edit("p/two/b/c/d.txt")]])
-  assert(shows("p/two/…/c/d.txt")(), bar())
-  lua([[vim.cmd.cd("p/two")]])
-  wait("the path follows the working directory", shows(" b/c/d.txt"))
-  lua([[vim.cmd.cd("-")]])
-  lua([[vim.cmd("silent! %bwipeout! | tabonly") vim.cmd.edit(...)]], file)
-  assert(shows("a.txt")(), bar())
-
-  lua("vim.cmd.help()")
-  assert(shows("help help")(), bar())
-  lua("vim.cmd.helpclose() vim.cmd.copen()")
-  assert(shows("Quickfix")(), bar())
-  lua(
-    "vim.cmd.cclose() _G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = 'editor', row = 5, col = 5, width = 5, height = 5 })"
-  )
-  assert(shows("a.txt")(), "a small float took the bar: " .. bar())
-  lua("vim.api.nvim_win_close(_G.float, true)")
-
-  lua([[vim.cmd("botright 40vnew") vim.bo.filetype = "weld_explorer"]])
-  assert(bar():find("● " .. lua([[return vim.fn.fnamemodify(vim.fn.getcwd(), ":~")]]), 1, true), "the folder of the tree: " .. bar())
-  lua([[vim.cmd("bwipeout!")]])
+  assert(statusline():find("3", 1, true) and statusline():find("12", 1, true), statusline())
 end)
 
 check("LSP progress ends and disappears", function()
@@ -468,46 +376,11 @@ check("LSP progress ends and disappears", function()
     progress({ kind = "begin", title = "Indexing", percentage = 50 })
   ]])
   wait("running", function()
-    return floats("weld_noice"):find("Indexing 50% fake", 1, true) ~= nil
+    return floats("weld_noice"):find("(50%)", 1, true) ~= nil
   end)
   lua([[progress({ kind = "end" })]])
   wait("done", function()
-    return floats("weld_noice"):find("✓ Indexing", 1, true) ~= nil
-  end)
-  gone("weld_noice")
-end)
-
-check("mini notices stay left of the tree and go back to the edge without it", function()
-  local function mini_box()
-    return lua([[
-      for _, win in ipairs(vim.api.nvim_list_wins()) do
-        local cfg = vim.api.nvim_win_get_config(win)
-        if cfg.relative ~= "" and vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_noice" then
-          return { row = cfg.row, col = cfg.col, width = cfg.width, right = cfg.col + cfg.width }
-        end
-      end
-    ]])
-  end
-  lua([[
-    vim.cmd("botright 40vnew")
-    _G.tree_win = vim.api.nvim_get_current_win()
-    _G.tree_buf = vim.api.nvim_get_current_buf()
-    vim.bo[tree_buf].filetype = "weld_explorer"
-    vim.api.nvim_buf_set_lines(tree_buf, 0, -1, false, { "root", "a.lua", "b.lua" })
-    vim.cmd("wincmd h")
-    progress({ kind = "begin", title = "Checking", percentage = 25 })
-  ]])
-  wait("left of the tree", function()
-    local box = mini_box()
-    return type(box) == "table" and box.right == 59
-  end)
-  lua([[
-    progress({ kind = "end" })
-    vim.api.nvim_win_close(tree_win, true)
-  ]])
-  wait("back to the right edge when tree closes", function()
-    local box = mini_box()
-    return type(box) == "table" and box.right == 99
+    return floats("weld_noice"):find("✔ Indexing", 1, true) ~= nil
   end)
   gone("weld_noice")
 end)
@@ -526,37 +399,6 @@ check("an internal error gives the native command line back", function()
   wait("attached", function()
     return lua("return vim.o.cmdheight") == 0
   end)
-end)
-
-check("notices pile up at the top right, the worst first, and keep their row", function()
-  local function rows()
-    return lua([[
-      local rows = {}
-      for _, win in ipairs(vim.api.nvim_list_wins()) do
-        local buf = vim.api.nvim_win_get_buf(win)
-        if vim.bo[buf].filetype == "weld_notif" then
-          local text = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-          local config = vim.api.nvim_win_get_config(win)
-          rows[text] = { config.row, config.col + config.width + 2 }
-        end
-      end
-      return rows
-    ]])
-  end
-  local function expect(what, want)
-    wait(what, function()
-      return vim.deep_equal(rows(), want)
-    end)
-  end
-  lua([[require("weld.ui").hide() vim.notify("saved", vim.log.levels.INFO, { title = "stylua", id = "saved" })]])
-  expect("at the top right, one free column", { saved = { 0, 99 } })
-  lua([[vim.notify("also", vim.log.levels.INFO)]])
-  expect("the next one below", { saved = { 0, 99 }, also = { 3, 99 } })
-  lua([[require("weld.ui").hide("saved")]])
-  expect("the others stay where they are", { also = { 3, 99 } })
-  lua([[vim.notify("first line\nsecond line", vim.log.levels.ERROR)]])
-  expect("the worst takes the first rows", { ["first line"] = { 0, 99 }, also = { 4, 99 } })
-  lua([[require("weld.ui").hide()]])
 end)
 
 -- notifications, input, select --------------------------------------------------------------------
@@ -586,13 +428,7 @@ check("vim.ui.input and vim.ui.select", function()
   wait("input", function()
     return floats("weld_input") == "we"
   end)
-  lua("vim.v.errmsg = ''")
-  input("ld")
-  wait("typed", function()
-    return floats("weld_input") == "weld"
-  end)
-  assert(lua("return vim.v.errmsg") == "", lua("return vim.v.errmsg"))
-  input("<CR>")
+  input("ld<CR>")
   wait("answer", function()
     return lua("return vim.g.answer") == "weld" and mode() == "n"
   end)
@@ -644,80 +480,12 @@ check("dashboard", function()
   assert(lua("return vim.wo.number"), "window options leak from the dashboard")
 end)
 
--- Padding ------------------------------------------------------------------------------------------
-
--- A fresh Neovim: the checks above leave splits and tabs behind.
-vim.fn.jobstop(job)
-start("-c", clipboard, file)
-
-check("the text starts on the first row and the bar is the last one", function()
-  wait("statusline", function()
-    return lua("return package.loaded['weld.statusline'] ~= nil")
-  end)
-  local function edges()
-    return lua([[
-      local win = vim.api.nvim_get_current_win()
-      return { vim.api.nvim_win_get_position(win)[1], vim.wo[win].winbar, vim.api.nvim_win_get_height(win) }]])
-  end
-  wait("one row less than the screen", function()
-    return vim.deep_equal(edges(), { 0, "", 29 })
-  end)
-  input(":tabnew<CR>")
-  wait("a row for the tabs", function()
-    return vim.deep_equal(edges(), { 1, "", 28 })
-  end)
-  input(":tabclose<CR>")
-  wait("and back", function()
-    return vim.deep_equal(edges(), { 0, "", 29 })
-  end)
-end)
-
-check("half of the blank rows around the chosen item goes to its pill", function()
-  lua([[
-    require("weld.round").tall = function(width)
-      return { top = { { "T", "Normal" } }, bottom = { { "B", "Normal" } }, left = { "L", "Normal" }, right = { "R", "Normal" } }
-    end
-    vim.fn.mkdir("three", "p")
-    for _, name in ipairs({ "a", "b", "c" }) do vim.fn.writefile({}, "three/" .. name) end
-    require("weld.picker").files({ cwd = "three", layout = { hidden = { "preview" } } })]])
-  local function halves()
-    return lua([[
-      for _, win in ipairs(vim.api.nvim_list_wins()) do
-        local buf = vim.api.nvim_win_get_buf(win)
-        if vim.bo[buf].filetype == "weld_picker_results" then
-          local ns = vim.api.nvim_get_namespaces()["weld.picker.list.pill"]
-          local ret = { vim.wo[win].winbar:find("T", 1, true) and "T" or "-" }
-          for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
-            local below = mark[4].virt_lines
-            if below then
-              ret[#ret + 1] = below[1][1][1] == "" and "-" or below[1][1][1]
-            end
-          end
-          return table.concat(ret)
-        end
-      end]])
-  end
-  local function expect(want)
-    wait(want, function()
-      return halves() == want
-    end)
-  end
-  expect("TB--") -- the first item: the window bar and the row below it
-  input("<C-n>")
-  expect("-TB-")
-  input("<C-n>")
-  expect("--TB")
-  input("<C-p>")
-  expect("-TB-")
-  input("<Esc><Esc>")
-end)
-
 -- Everything else loads after the start screen, or before a file that opens first.
 vim.fn.jobstop(job)
 start()
 check("start without a file", function()
   wait("editing modules", function()
-    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gg', 'n') ~= ''")
+    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gn', 'n') ~= ''")
   end)
   input(":edit b.lua<CR>ilocal a = 1<Esc>")
   wait("syntax colours", function()

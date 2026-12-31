@@ -412,12 +412,14 @@ end
 
 function M.lines(_, ctx)
   local buf = ctx.filter.current_buf
+  local extmarks = require("weld.picker.highlight").get_highlights({ buf = buf, extmarks = true })
   local items = {}
   for l, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
     items[l] = {
       buf = buf,
       text = line,
       pos = { l, (line:find("%S") or 1) - 1 },
+      highlights = extmarks[l],
     }
   end
   return items
@@ -445,7 +447,15 @@ function M.help()
         if tag and not tag:find("^!_TAG_") and not done[tag] then
           done[tag] = true
           local item = { text = tag, tag = tag, file = dir .. "/" .. name, search = "/\\V" .. search:sub(2) }
-          if tag:find("^hl%-") then
+          if tag:find("^[vbg]?:") or tag:find("^/") then
+            item.ft = "vim"
+          elseif tag:find("%(%)$") then
+            item.ft = "lua"
+          elseif tag:find("^'.*'$") then
+            item.text_hl = "String"
+          elseif tag:find("^E%d+$") then
+            item.text_hl = "Error"
+          elseif tag:find("^hl%-") then
             item.text_hl = tag:sub(4)
           end
           cb(item)

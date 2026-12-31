@@ -220,91 +220,6 @@ function tests.explorer_moves_and_window_picker()
   vim.cmd("Neotree close")
 end
 
-function tests.explorer_fills_the_right_side()
-  for i = 1, 80 do
-    write(("panel/%02d.txt"):format(i), "")
-  end
-  write("panel-short/a.txt", "")
-  vim.cmd.edit(dir .. "/panel/40.txt")
-  local code = api.nvim_get_current_win()
-  local cursor = vim.o.guicursor
-  tree(dir .. "/panel", "80.txt")
-  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
-  local row, col = unpack(api.nvim_win_get_position(win))
-  local height, width = api.nvim_win_get_height(win), api.nvim_win_get_width(win)
-  eq({ 0, vim.o.columns }, { api.nvim_win_get_position(code)[2], col + width }, "code at the left, tree at the right")
-  api.nvim__inspect_cell(1, 0, 0) -- the first call empties the highlight tables
-  --- Text of a row of the window, and whether the row has one background from side to side, and which.
-  local function screen(line)
-    vim.cmd("redraw!")
-    local text, tones = "", {}
-    for i = 1, width do
-      local cell = api.nvim__inspect_cell(1, row + line - 1, col + i - 1)
-      text = text .. cell[1]
-      tones[cell[2].background or -1] = true
-    end
-    eq(1, vim.tbl_count(tones), "backgrounds in: " .. text)
-    return text, (next(tones))
-  end
-  local function group(name)
-    return api.nvim_get_hl(0, { name = name, link = false }).bg
-  end
-  local panel, chosen = group("WeldPanel"), group("WeldTreeRow")
-  local function filled(what, current)
-    for line = 1, height do
-      local text, tone = screen(line)
-      eq(line == current and chosen or panel, tone, ("%s: row %d: %s"):format(what, line, text))
-    end
-  end
-  local cover = vim.iter(vim.tbl_map(api.nvim_win_get_config, api.nvim_tabpage_list_wins(0))):find(function(config)
-    return config.win == win
-  end)
-  eq({ 0, -1, height, 1 }, { cover.row, cover.col, cover.height, cover.width }, "the separator is covered")
-  assert(vim.o.guicursor ~= cursor, "the row is the cursor")
-  for _, keys in ipairs({ "gg", "20j", "<C-e>", "<C-e>", "<C-y>", "G", "<C-y>", "k", "<C-y>", "gg", "G" }) do
-    feed(keys)
-    api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-    filled(keys, fn.winline())
-  end
-  assert(screen(height):find("80.txt", 1, true), "the last file is in the last row")
-
-  api.nvim_set_current_win(code)
-  eq(cursor, vim.o.guicursor, "the cursor of the code")
-  vim.cmd("Neotree dir=" .. dir .. "/panel-short")
-  wait("the short tree", function()
-    return #lines(buf) == 2
-  end)
-  api.nvim_set_current_win(code)
-  chosen = group("WeldTreeRowCalm")
-  filled("a short tree", fn.line(".", win))
-  eq((" "):rep(width), (screen(3)), "nothing below a short tree")
-  vim.cmd("Neotree close")
-  eq(1, #api.nvim_tabpage_list_wins(0), "no float is left")
-  eq(cursor, vim.o.guicursor, "the cursor after closing")
-end
-
-function tests.explorer_draws_arrows_and_guides()
-  for _, name in ipairs({ "a/b/c.txt", "a/b/d.txt", "a/e.txt", "z.txt" }) do
-    write("guides/" .. name, "")
-  end
-  vim.cmd.edit(dir .. "/guides/a/b/c.txt")
-  tree(dir .. "/guides", "c.txt")
-  local rows = vim.tbl_map(function(line)
-    return line:match("^ (.-) *$")
-  end, vim.list_slice(lines(), 2, 7))
-  local function starts(row, text)
-    eq(text, rows[row]:sub(1, #text), rows[row])
-  end
-  starts(1, "\u{f47c} ")
-  starts(2, "  \u{f47c} ")
-  starts(3, "  │ │ ")
-  starts(4, "  │ └ ")
-  starts(5, "  └ ")
-  starts(6, "  ")
-  assert(rows[6]:find("z.txt", 1, true), rows[6])
-  vim.cmd("Neotree close")
-end
-
 function tests.explorer_git_base()
   local function git(...)
     local out = vim.system({ "git", "-C", dir .. "/base", "-c", "user.name=t", "-c", "user.email=t@t", ... }):wait()
@@ -331,7 +246,7 @@ function tests.explorer_lists_terminals()
   vim.cmd("terminal sleep 60")
   local buf = api.nvim_get_current_buf()
   tree(dir .. "/term", "sleep", "buffers")
-  assert(row_of("terminals") < row_of("sleep"), "in a group of their own")
+  assert(row_of("TERMINALS") < row_of("sleep"), "in a group of their own")
   api.nvim_win_set_cursor(0, { row_of("sleep"), 0 })
   feed("<cr>")
   eq(buf, api.nvim_get_current_buf(), "opened")
@@ -365,15 +280,15 @@ function tests.trouble_call_hierarchy()
   local main = api.nvim_get_current_win()
   vim.cmd("Trouble lsp_incoming_calls focus=true")
   wait("both calls", function()
-    return row_of("caller() 6:3") and row_of("caller() 6:12")
+    return row_of("caller() [6, 3]") and row_of("caller() [6, 12]")
   end)
-  api.nvim_win_set_cursor(0, { row_of("6:12"), 0 })
+  api.nvim_win_set_cursor(0, { row_of("[6, 12]"), 0 })
   feed("<cr>")
   eq({ 6, 11 }, api.nvim_win_get_cursor(main), "the call site")
   vim.cmd("Trouble lsp_incoming_calls close")
   vim.cmd("Trouble lsp_outgoing_calls focus=true")
   wait("the called function", function()
-    return row_of("helper() 1:10")
+    return row_of("helper() [1, 10]")
   end)
   feed("G<cr>")
   eq("b.txt", fn.expand("%:t"), "its file")
@@ -663,7 +578,7 @@ function tests.markdown_shows_the_cursor_line_raw()
   end
   at(7)
   wait("rendering", function()
-    return rows()[2] and rows()[4]
+    return rows()[0] and rows()[2] and rows()[4]
   end)
   at(3)
   wait("the raw cursor line", function()
@@ -679,34 +594,8 @@ function tests.markdown_shows_the_cursor_line_raw()
   end)
   feed("<leader>um")
   wait("toggled on", function()
-    return rows()[2]
+    return rows()[0]
   end)
-  vim.cmd("bwipeout!")
-end
-
-function tests.markdown_keeps_readonly_cursor_line_rendered()
-  vim.cmd.enew()
-  local buf = api.nvim_get_current_buf()
-  vim.bo[buf].buftype = "nofile"
-  api.nvim_buf_set_lines(buf, 0, -1, false, { "- item", "> quote", "&nbsp;dotenv\\_path" })
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = "markdown"
-  local ns = api.nvim_get_namespaces().weld_markdown
-  local function rows()
-    local seen = {}
-    for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
-      seen[mark[2]] = true
-    end
-    return seen
-  end
-  wait("readonly rendered", function()
-    return rows()[0] and rows()[1]
-  end)
-  api.nvim_win_set_cursor(0, { 1, 0 })
-  api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
-  vim.wait(100)
-  eq(true, rows()[0] and rows()[1], "marks stay on cursor line in readonly markdown")
-  eq({ 2, "nvic" }, { vim.wo.conceallevel, vim.wo.concealcursor }, "readonly conceal options")
   vim.cmd("bwipeout!")
 end
 

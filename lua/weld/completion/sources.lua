@@ -11,10 +11,6 @@ local function rust()
   return require("weld.bridge")
 end
 
-local function web()
-  return require("weld.web")
-end
-
 function M.parse_snippet(text)
   local ok, parsed = pcall(vim.lsp._snippet_grammar.parse, text)
   return ok and parsed or nil
@@ -53,7 +49,6 @@ local function lsp_response(ctx, client, result)
     if client.name ~= "lua_ls" or item.kind ~= Kind.Text then
       item.client_id = client.id
       item.cursor_column = ctx.col
-      if ctx.web then item.sortText = item.sortText or item.label end
       if item.deprecated or (item.tags and vim.list_contains(item.tags, 1)) then item.score_offset = -2 end
       for _, key in ipairs({ "commitCharacters", "insertTextFormat", "insertTextMode", "data" }) do
         if item[key] == nil then item[key] = defaults[key] end
@@ -97,47 +92,12 @@ local function split_lua_doc(item)
   end
 end
 
---- The request for one client, or nil when it has nothing to say about this place in a web page.
-local function lsp_request(ctx, client)
-  local char = ctx.trigger.char
-  local provider = client.server_capabilities.completionProvider or {}
-  if ctx.web and char and not web().wants(client, char) then return end
-  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
-  params.context = char and vim.list_contains(provider.triggerCharacters or {}, char)
-      and { triggerKind = 2, triggerCharacter = char }
-    or { triggerKind = 1 }
-  local function send(asked)
-    return function(reply) return client:request("textDocument/completion", asked, reply, ctx.buf) end
-  end
-  if ctx.web and client.name == "emmet_language_server" then
-    local lang = web().emmet(ctx.line, ctx.col)
-    if not lang then return end
-    if lang ~= vim.bo[ctx.buf].filetype then
-      return function(reply) return web().ask_emmet(client, params, reply, ctx) end
-    end
-  elseif ctx.web and client.name == "cssls" then
-    -- vscode-langservers-extracted offers no variables after their `$` or `--`, only in front of it
-    local typed = ctx.line:sub(1, ctx.col):match("%$[%w_-]*$") or ctx.line:sub(1, ctx.col):match("%f[%w-]%-%-[%w_-]*$")
-    if typed and web().place() == "value" then
-      params.position.character = params.position.character - #typed
-      return send(params), ctx.col - #typed
-    end
-  end
-  return send(params)
-end
-
 local lsp_cache = {}
 M.lsp = {
   triggers = function()
     local chars = {}
     for _, client in ipairs(clients()) do
       vim.list_extend(chars, (client.server_capabilities.completionProvider or {}).triggerCharacters or {})
-    end
-    if web().lang() then
-      chars[#chars + 1] = "$"
-      chars = vim.tbl_filter(function(char)
-        return vim.iter(clients()):any(function(client) return web().wants(client, char) end)
-      end, chars)
     end
     return chars
   end,
@@ -157,22 +117,19 @@ M.lsp = {
       if cached and cached.id == ctx.id and (cached.col == ctx.col or (cached.col < ctx.col and not cached.forward)) then
         add(cached)
       else
-        local send, col = lsp_request(ctx, client)
-        local sent, id
-        if send then
-          sent, id = send(function(err, result)
-            if err or not result then return add({ items = {}, forward = true, backward = true }) end
-            local response = lsp_response(ctx, client, result)
-            for _, item in ipairs(col and response.items or {}) do
-              local range = item.textEdit and (item.textEdit.range or item.textEdit.insert)
-              -- It may cover what is typed already, or stop where it was asked
-              if not range or range["end"].character <= col then item.cursor_column = col end
-            end
-            response.id, response.col = ctx.id, ctx.col
-            lsp_cache[client.id] = response
-            add(response)
-          end)
-        end
+        local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+        local char = ctx.trigger.char
+        local provider = client.server_capabilities.completionProvider or {}
+        params.context = char and vim.list_contains(provider.triggerCharacters or {}, char)
+            and { triggerKind = 2, triggerCharacter = char }
+          or { triggerKind = 1 }
+        local sent, id = client:request("textDocument/completion", params, function(err, result)
+          if err or not result then return add({ items = {}, forward = true, backward = true }) end
+          local response = lsp_response(ctx, client, result)
+          response.id, response.col = ctx.id, ctx.col
+          lsp_cache[client.id] = response
+          add(response)
+        end, ctx.buf)
         if sent then requests[client] = id else add({ items = {}, forward = true, backward = true }) end
       end
     end
@@ -294,7 +251,7 @@ M.snippets = {
     local snippets = require("weld.snippets")
     local before = ctx.line:sub(1, ctx.col)
     local items = {}
-    for _, entry in ipairs(ctx.web and snippets.own(vim.bo[ctx.buf].filetype) or snippets.list(vim.bo[ctx.buf].filetype)) do
+    for _, entry in ipairs(snippets.list(vim.bo[ctx.buf].filetype)) do
       -- Reuse what is already typed of the prefix, even symbols a keyword cannot hold (`#!`, `!!!`).
       local start = ctx.start
       for length = #entry.prefix, 1, -1 do

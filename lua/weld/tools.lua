@@ -117,7 +117,7 @@ function tools.trouble()
     end, { desc = spec[3] .. " Trouble/Quickfix Item" })
   end
 
-  -- The symbols in the bar at the bottom need a server that has them.
+  -- The symbols in the statusline need a server that has them.
   api.nvim_create_autocmd("LspAttach", {
     callback = function(ev)
       local client = vim.lsp.get_client_by_id(ev.data.client_id)

@@ -5,10 +5,8 @@ local uv, fs = vim.uv, vim.fs
 local MAX_JOBS = 100
 local TIERS = { "stable", "unstable", "unmaintained", "unsupported" }
 
--- weld's own parsers first, then the ones LazyVim left behind (read only): each has queries that only fit its own
--- revisions, so replacing a parser there would break the other.
-M.dir = fs.joinpath(vim.fn.stdpath("data"), "weld", "treesitter")
-M.shared = fs.joinpath(vim.fn.stdpath("data"), "site")
+-- The site directory of the default profile, shared by every NVIM_APPNAME
+M.dir = fs.joinpath(fs.dirname(vim.fn.stdpath("data")), "nvim", "site")
 
 local messages = {}
 local levels = { trace = "DiagnosticHint", info = "MoreMsg", warn = "WarningMsg", error = "ErrorMsg" }
@@ -40,39 +38,18 @@ local function path(kind, name)
   return name and fs.joinpath(dir, name) or dir
 end
 
-function M.installed()
+---@param parsers_only? boolean
+function M.installed(parsers_only)
   local ret = {}
-  for _, dir in ipairs({ M.dir, M.shared }) do
-    for name in fs.dir(fs.joinpath(dir, "parser")) do
-      ret[vim.fn.fnamemodify(name, ":r")] = true
+  for name in fs.dir(fs.joinpath(M.dir, "parser")) do
+    ret[vim.fn.fnamemodify(name, ":r")] = true
+  end
+  if not parsers_only then
+    for name in fs.dir(fs.joinpath(M.dir, "queries")) do
+      ret[name] = true
     end
   end
   return ret
-end
-
--- The installed parser of the revision our queries were written for
----@return string?
-function M.current(lang)
-  local info = parsers()[lang]
-  for _, dir in ipairs(info and info.revision and { M.dir, M.shared } or {}) do
-    local file = fs.joinpath(dir, "parser", lang .. ".so")
-    local f = uv.fs_stat(file) and io.open(fs.joinpath(dir, "parser-info", lang .. ".revision"))
-    local revision = f and f:read("*l")
-    if f then
-      f:close()
-    end
-    if revision == info.revision then
-      return file
-    end
-  end
-end
-
--- The languages whose parser is absent or of another revision; some only have queries, which weld brings itself
----@param langs string[]
-function M.outdated(langs)
-  return vim.tbl_filter(function(lang)
-    return parsers()[lang] ~= nil and parsers()[lang].url ~= nil and not M.current(lang)
-  end, langs)
 end
 
 function M.available()
@@ -205,6 +182,12 @@ local function install_lang(ctx, lang, generate)
     end
   end
 
+  -- weld reads its own queries/; the link only serves other configs sharing the site directory
+  local link = path("queries", lang)
+  if not uv.fs_stat(link) then
+    uv.fs_unlink(link)
+    uv.fs_symlink(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h:h") .. "/queries/" .. lang, link, { dir = true })
+  end
   log("info", ctx, "Language installed")
 end
 
@@ -224,10 +207,10 @@ function M.install(langs, opts)
     return vim.notify("Cannot install parsers, missing: " .. table.concat(missing, ", "), vim.log.levels.ERROR, { title = "weld treesitter" })
   end
 
-  local queue = {}
+  local installed, queue = M.installed(), {}
   langs = normalize(langs)
   for _, lang in ipairs(langs) do
-    if parsers()[lang].url and (opts.force or not M.current(lang)) and not installing[lang] then
+    if (opts.force or not installed[lang]) and not installing[lang] then
       queue[#queue + 1] = lang
       installing[lang] = true
     end
@@ -254,9 +237,6 @@ function M.install(langs, opts)
       left = left - 1
       if left == 0 then
         require("weld.treesitter").refresh()
-        if done > 0 then
-          require("weld.treesitter").reload()
-        end
         if #langs > 1 then
           log("info", nil, "Installed %d/%d languages", done, total)
         end
@@ -270,7 +250,18 @@ function M.install(langs, opts)
 end
 
 function M.update(langs)
-  langs = M.outdated(normalize(#langs > 0 and langs or { "all" }, true))
+  langs = vim.tbl_filter(function(lang)
+    local info = parsers()[lang]
+    if not info.revision then
+      return false
+    end
+    local f = io.open(fs.joinpath(M.dir, "parser-info", lang .. ".revision"))
+    local revision = f and f:read("*l")
+    if f then
+      f:close()
+    end
+    return revision ~= info.revision
+  end, normalize(#langs > 0 and langs or { "all" }, true))
   if #langs == 0 then
     return log("info", nil, "All parsers are up-to-date")
   end
@@ -287,9 +278,7 @@ function M.uninstall(langs)
     else
       total = total + 1
       local failed
-      -- The shared one too, or it would take over; LazyVim only installs it again if its queries are gone as well
-      local shared = { fs.joinpath(M.shared, "parser", lang .. ".so"), fs.joinpath(M.shared, "queries", lang) }
-      for _, file in ipairs({ path("parser", lang .. ".so"), unpack(shared) }) do
+      for _, file in ipairs({ path("parser", lang .. ".so"), path("queries", lang) }) do
         local stat = uv.fs_lstat(file)
         if stat and vim.fn.delete(file, stat.type == "directory" and "rf" or "") ~= 0 then
           failed = file

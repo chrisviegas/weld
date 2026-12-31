@@ -1,12 +1,10 @@
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): win.lua
 local api = vim.api
-local R = require("weld.round")
 local U = require("weld.picker.util")
 
 local M = {}
 M.__index = M
 
-local ns = api.nvim_create_namespace("weld.picker.win")
 local SCROLL_UP, SCROLL_DOWN = U.keycode("<c-y>"), U.keycode("<c-e>")
 
 -- stylua: ignore
@@ -24,8 +22,21 @@ local split_commands = {
   left = "vertical topleft",
 }
 
+local borders = {
+  left = { "", "", "", "", "", "", "", "│" },
+  right = { "", "", "", "│", "", "", "", "" },
+  top = { "", "─", "", "", "", "", "", "" },
+  bottom = { "", "", "", "", "", "─", "", "" },
+  top_bottom = { "", "─", "", "", "", "─", "", "" },
+  hpad = { "", "", "", " ", "", "", "", " " },
+}
+
 local id = 0
 local event_stack = {}
+
+local function is_transparent()
+  return not api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+end
 
 -- Windows open lazily: `show()` creates the buffer and the window from `opts`.
 function M.new(opts)
@@ -34,6 +45,7 @@ function M.new(opts)
   self.id = id
   opts = U.merge({
     position = "float",
+    title_pos = "center",
     zindex = 50,
     bo = {},
     keys = {},
@@ -122,32 +134,33 @@ function M:execute(actions)
   return self:action(actions)()
 end
 
--- The rows of a rounded panel as chunks. `lines` are lists of chunks for the rows between the first and the last one.
-function M.panel(width, height, lines)
-  local frame = R.frame(width)
-  local fill = R.filled() and "WeldPanel" or nil
-  local rows = { frame.top }
-  for row = 1, height - 2 do
-    local text, used = { frame.side }, 2
-    for _, chunk in ipairs(lines and lines[row] or {}) do
-      text[#text + 1] = { chunk[1], fill and { fill, chunk[2] } or chunk[2] }
-      used = used + api.nvim_strwidth(chunk[1])
-    end
-    text[#text + 1] = { (" "):rep(width - used), fill }
-    text[#text + 1] = frame.side
-    rows[row + 1] = text
-  end
-  rows[height] = frame.bottom
-  return rows
-end
-
 function M:toggle_help()
+  local col_width, key_width = 30, 10
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    if vim.bo[api.nvim_win_get_buf(win)].filetype == "weld_picker_help" then
+    local buf = api.nvim_win_get_buf(win)
+    if vim.bo[buf].filetype == "weld_picker_help" then
       api.nvim_win_close(win, true)
       return
     end
   end
+  local ns = api.nvim_create_namespace("weld.picker.help")
+  local win = M.new({
+    minimal = true,
+    border = "top",
+    row = -1,
+    width = 0,
+    height = 0.3,
+    focusable = false,
+    zindex = self.opts.zindex + 1,
+    bo = { filetype = "weld_picker_help" },
+  })
+  self:on("WinClosed", function()
+    win:close()
+  end, { win = true })
+  self:on("BufLeave", function()
+    win:close()
+  end, { buf = true })
+  local dim = win:dim()
 
   -- NOTE: we use the actual buffer keymaps instead of self.keys,
   -- since we want to show all keymaps, not just the ones we've defined on the window
@@ -157,6 +170,7 @@ function M:toggle_help()
   table.sort(keys, function(a, b)
     return (a.desc or a.lhs or "") < (b.desc or b.lhs or "")
   end)
+
   local done = {}
   keys = vim.tbl_filter(function(keymap)
     local key = U.normkey(keymap.lhs or "")
@@ -167,49 +181,42 @@ function M:toggle_help()
     return true
   end, keys)
 
-  local width, column = vim.o.columns - 2, 32
-  local rows = math.ceil(#keys / math.max(math.floor((width - 6) / column), 1))
-  local lines = {}
-  for i, keymap in ipairs(keys) do
-    local row = (i - 1) % rows + 1
-    lines[row] = lines[row] or { { "  " } }
-    vim.list_extend(lines[row], {
-      { U.align(U.normkey(keymap.lhs or ""), 11, { truncate = true }), "WeldAccent" },
+  local cols = math.floor((dim.width - 1) / col_width)
+  local rows = math.ceil(#keys / cols)
+  win.opts.height = rows
+  local help = {}
+  local row, col = 0, 1
+
+  local function trunc(str, len, align)
+    local w = api.nvim_strwidth(str)
+    if w > len then
+      return vim.fn.strcharpart(str, 0, len - 1) .. "…"
+    end
+    return align == "right" and (string.rep(" ", len - w) .. str) or (str .. string.rep(" ", len - w))
+  end
+
+  for _, keymap in ipairs(keys) do
+    local key = U.normkey(keymap.lhs or "")
+    row = row + 1
+    if row > rows then
+      row, col = 1, col + 1
+    end
+    help[row] = help[row] or {}
+    vim.list_extend(help[row], {
+      { trunc(key, key_width, "right"), "SnacksPickerKeymapLhs" },
       { " " },
-      { U.align(keymap.desc, column - 14, { truncate = true }) },
-      { "  " },
+      { "➜", "SnacksPickerTotals" },
+      { " " },
+      { trunc(keymap.desc or "", col_width - key_width - 3), "SnacksPickerCmd" },
     })
   end
-  local bottom = require("weld.round").bottom()
-  local height = math.min(rows + 2, bottom)
-  local win = M.new({
-    minimal = true,
-    row = bottom - height,
-    col = 1,
-    width = width,
-    height = height,
-    focusable = false,
-    zindex = self.opts.zindex + 1,
-    bo = { filetype = "weld_picker_help" },
-    wo = { winhighlight = "NormalFloat:Normal" },
-  })
-  self:on("WinClosed", function()
-    win:close()
-  end, { win = true })
-  self:on("BufLeave", function()
-    win:close()
-  end, { buf = true })
   win:show()
-  win:paint(M.panel(width, height, lines))
-end
-
--- Fill the window with rows of chunks, from cell `col` on.
-function M:paint(rows, col)
-  local height = api.nvim_win_get_height(self.win)
-  api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
-  api.nvim_buf_set_lines(self.buf, 0, -1, false, vim.split(("\n"):rep(height - 1), "\n"))
-  for row, chunks in ipairs(rows) do
-    api.nvim_buf_set_extmark(self.buf, ns, row - 1, 0, { virt_text = chunks, virt_text_win_col = col or 0 })
+  for l, line in ipairs(help) do
+    api.nvim_buf_set_lines(win.buf, l - 1, l, false, { "" })
+    api.nvim_buf_set_extmark(win.buf, ns, l - 1, 0, {
+      virt_text = line,
+      virt_text_pos = "overlay",
+    })
   end
 end
 
@@ -336,6 +343,11 @@ function M:set_buf(buf)
 end
 
 function M:on_close()
+  -- close the backdrop
+  if self.backdrop then
+    self.backdrop:close()
+    self.backdrop = nil
+  end
   if self.closed then
     return
   end
@@ -364,6 +376,40 @@ function M:parent_size()
   }
 end
 
+function M:has_border()
+  return self:border() ~= nil
+end
+
+-- Calculate the size of the border
+function M:border_size()
+  -- Eight characters, clockwise from the top-left corner.
+  local border = self:border() or { "" }
+  border = type(border) == "string" and borders[border] or border
+  border = type(border) == "string" and { "x" } or border
+  border = vim.deepcopy(border)
+  while #border < 8 do
+    vim.list_extend(border, border)
+  end
+  -- remove border hl groups
+  border = vim.tbl_map(function(b)
+    return type(b) == "table" and b[1] or b
+  end, border)
+  local function size(from, to)
+    for i = from, to do
+      if border[i] ~= "" then
+        return 1
+      end
+    end
+    return 0
+  end
+  return {
+    top = size(1, 3),
+    right = size(3, 5),
+    bottom = size(5, 7),
+    left = math.max(size(7, 8), size(1, 1)),
+  }
+end
+
 function M:buf_valid()
   return self.buf and api.nvim_buf_is_valid(self.buf)
 end
@@ -376,19 +422,54 @@ function M:valid()
   return self:win_valid() and self:buf_valid() and api.nvim_win_get_buf(self.win) == self.buf
 end
 
--- `width` and `height` are cells, a share of the parent below 1, or all of it when 0.
-function M:dim()
-  local parent = self:parent_size()
-  local function size(value, total)
-    value = (value or 0) == 0 and total or value < 1 and math.floor(total * value) or value
-    return math.max(math.min(value, total), 1)
-  end
-  return {
-    width = size(self.opts.width, parent.width),
-    height = size(self.opts.height, parent.height),
-    row = self.opts.row or 0,
-    col = self.opts.col or 0,
+function M:dim(parent)
+  parent = parent or self:parent_size()
+  local ret = {
+    height = 0,
+    width = 0,
+    col = 0,
+    row = 0,
+    border = self:has_border(),
   }
+
+  local function size(s, ps, border_offset)
+    s = s or 0
+    if s == 0 then -- full size
+      return ps - border_offset
+    elseif s < 1 then -- relative size
+      return math.floor(ps * s) - border_offset
+    end
+    return s
+  end
+
+  local function pos(p, s, ps, border_from, border_to)
+    if not p then -- center
+      return math.floor((ps - s) / 2) - border_from
+    end
+    if p < 0 then -- negative position
+      return ps - s + p - border_from - border_to
+    elseif p < 1 and p > 0 then -- relative position
+      return math.floor(ps * p) + border_from
+    end
+    return p
+  end
+
+  local border = self:border_size()
+
+  ret.height = size(self.opts.height, parent.height, border.top + border.bottom)
+  ret.height = math.max(ret.height, self.opts.min_height or 0, 1)
+  ret.height = math.min(ret.height, self.opts.max_height or ret.height, parent.height)
+  ret.height = math.max(ret.height, 1)
+
+  ret.width = size(self.opts.width, parent.width, border.left + border.right)
+  ret.width = math.max(ret.width, self.opts.min_width or 0, 1)
+  ret.width = math.min(ret.width, self.opts.max_width or ret.width, parent.width)
+  ret.width = math.max(ret.width, 1)
+
+  ret.row = pos(self.opts.row, ret.height, parent.height, border.top, border.bottom)
+  ret.col = pos(self.opts.col, ret.width, parent.width, border.left, border.right)
+
+  return ret
 end
 
 function M:close()
@@ -439,6 +520,27 @@ function M:destroy()
   pcall(self.close, self)
   self.events = {}
   self.keys = {}
+end
+
+function M:set_title(title)
+  if not self:has_border() then
+    return
+  end
+  title = #title == 0 and "" or title
+  if vim.deep_equal(self.opts.title, title) then
+    return
+  end
+  self.opts.title = title
+  if not self:valid() then
+    return
+  end
+  -- Don't try to update if the relative window is invalid.
+  -- It will be fixed once a full update is done.
+  local relative_win = api.nvim_win_get_config(self.win).win
+  if relative_win and not api.nvim_win_is_valid(relative_win) then
+    return
+  end
+  api.nvim_win_set_config(self.win, { title = title, title_pos = self.opts.title_pos })
 end
 
 function M:scratch()
@@ -499,6 +601,9 @@ function M:show()
   for k, v in pairs(self.opts.w or {}) do
     vim.w[self.win][k] = v
   end
+  if is_transparent() then
+    self.opts.wo.winblend = 0
+  end
   U.wo(self.win, self.opts.wo)
   if self.opts.on_win then
     self.opts.on_win(self)
@@ -522,6 +627,7 @@ function M:show()
     end,
   })
   self:map()
+  self:open_backdrop()
 end
 
 function M:bo()
@@ -530,13 +636,50 @@ function M:bo()
   end
 end
 
+function M:open_backdrop()
+  if not self.opts.backdrop or is_transparent() or not vim.o.termguicolors or not self:is_floating() then
+    return
+  end
+  api.nvim_set_hl(0, "SnacksBackdrop_000000", { bg = "#000000" })
+  self.backdrop = M.new({
+    relative = "editor",
+    height = 0,
+    width = 0,
+    row = 0,
+    col = 0,
+    minimal = true,
+    focusable = false,
+    zindex = self.opts.zindex - 1,
+    wo = { winhighlight = "Normal:SnacksBackdrop_000000", winblend = 60 },
+    bo = { buftype = "nofile", filetype = "weld_picker_backdrop" },
+  })
+  self.backdrop:show()
+end
+
 function M:win_opts()
-  local opts = { border = "none" }
-  for _, k in ipairs({ "focusable", "mouse", "noautocmd", "relative", "win", "zindex" }) do
+  local opts = {}
+  for _, k in ipairs({ "focusable", "noautocmd", "relative", "title", "title_pos", "win", "zindex" }) do
     opts[k] = self.opts[k]
   end
   opts.relative = opts.relative or "editor"
-  return vim.tbl_extend("force", opts, self:dim())
+  local border = self:border()
+  opts.border = border and (borders[border] or border) or "none"
+  if not (border and opts.title) then
+    opts.title, opts.title_pos = nil, nil
+  end
+  local dim = self:dim()
+  opts.height, opts.width, opts.row, opts.col = dim.height, dim.width, dim.row, dim.col
+  return opts
+end
+
+function M:border()
+  local border = self.opts.border
+  if border == true then
+    border = vim.o.winborder
+    border = border:find(",") and vim.split(border, ",") or border
+    return border ~= "" and border ~= "none" and border or "rounded"
+  end
+  return border and border ~= "" and border ~= "none" and border or nil
 end
 
 return M

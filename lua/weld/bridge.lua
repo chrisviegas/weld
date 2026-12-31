@@ -216,10 +216,6 @@ function M.query_snippets(search_dirs, filetype, prefix, limit)
   return native.load().query_snippets(search_dirs, filetype, prefix, limit)
 end
 
-function M.web_position(text, offset, lang)
-  return native.load().web_position(text, offset, lang)
-end
-
 -- Completion engine: complete_{set,rank,offsets,keyword,edit_range,words,frecency,access}.
 for _, name in ipairs({ "set", "rank", "offsets", "keyword", "edit_range", "words", "frecency", "access" }) do
   local export = "complete_" .. name

@@ -119,6 +119,7 @@ function M.pick()
       highlights = highlights,
       preview_lines = preview(item),
       preview_ft = "markdown",
+      preview_title = item.name,
     }
   end, items)
   require("weld.picker.ui").open({

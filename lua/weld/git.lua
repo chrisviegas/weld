@@ -1206,6 +1206,7 @@ function M.highlights()
       dim("GitSignsStaged" .. kind .. column, "GitSigns" .. kind .. column, 0.5)
     end
   end
+  dim("GitSignsDiffStaged", "Normal", 0.15)
   derive("GitSignsCurrentLineBlame", "NonText")
   derive("GitSignsAddPreview", "GitGutterAddLine", "SignifyLineAdd", "DiffAdd")
   derive("GitSignsDeletePreview", "GitGutterDeleteLine", "SignifyLineDelete", "DiffDelete")

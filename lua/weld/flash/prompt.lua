@@ -9,23 +9,39 @@ function M.visible()
   return M.win and vim.api.nvim_win_is_valid(M.win) and M.buf and vim.api.nvim_buf_is_valid(M.buf)
 end
 
---- Open the prompt over the bar at the bottom.
 function M.show()
-  local config = vim.tbl_extend("force", Config.prompt.win_config, { width = vim.go.columns, col = 0 })
-  if config.row < 0 then
-    config.row = vim.go.lines + config.row
-  end
   if M.visible() then
-    return vim.api.nvim_win_set_config(M.win, config)
+    return
   end
+  require("weld.flash.highlight")
 
   M.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[M.buf].buftype = "nofile"
   vim.bo[M.buf].bufhidden = "wipe"
   vim.bo[M.buf].filetype = "flash_prompt"
-  config.style, config.focusable, config.noautocmd = "minimal", false, true
+
+  local config = vim.deepcopy(Config.prompt.win_config)
+
+  if config.width <= 1 then
+    config.width = config.width * vim.go.columns
+  end
+
+  if config.row < 0 then
+    config.row = vim.go.lines + config.row
+  end
+
+  if config.col < 0 then
+    config.col = vim.go.columns + config.col
+  end
+
+  config = vim.tbl_extend("force", config, {
+    style = "minimal",
+    focusable = false,
+    noautocmd = true,
+  })
+
   M.win = vim.api.nvim_open_win(M.buf, false, config)
-  vim.wo[M.win].winhighlight = "NormalFloat:WeldPanel"
+  vim.wo[M.win].winhighlight = "Normal:FlashPrompt"
 end
 
 function M.hide()
@@ -56,9 +72,21 @@ function M.set(pattern, show)
     return
   end
 
-  table.insert(text, 1, { "   " })
   M.show()
-  vim.api.nvim_buf_set_extmark(M.buf, ns, 0, 0, { id = 1, virt_text = text, virt_text_pos = "overlay" })
+
+  vim.api.nvim_buf_set_lines(M.buf, 0, -1, false, { str })
+  vim.api.nvim_buf_clear_namespace(M.buf, ns, 0, -1)
+  local col = 0
+  for _, item in ipairs(text) do
+    local width = vim.fn.strlen(item[1])
+    if item[2] then
+      vim.api.nvim_buf_set_extmark(M.buf, ns, 0, col, {
+        hl_group = item[2],
+        end_col = col + width,
+      })
+    end
+    col = col + width
+  end
 end
 
 return M

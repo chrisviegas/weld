@@ -114,7 +114,7 @@ local prompts = {
 function M.run(args, opts)
   opts = opts or {}
   local cmd = opts.user and args or M.merge({ "git", "--no-pager", "-c", "diff.noprefix=false" }, args)
-  local shown = opts.user and { opts.user } or M.merge({ "git" }, args)
+  local shown = opts.user and args or M.merge({ "git" }, args)
   local hook = M.has_hook(args[1]) and not vim.tbl_contains(args, "--no-verify")
   local env = vim.tbl_extend("force", { TERM = "xterm-256color", LANGUAGE = "en" }, opts.env or {})
   local attempts, cached = 0, {}
@@ -246,7 +246,7 @@ end
 local function notify(level)
   return function(msg)
     vim.schedule(function()
-      vim.notify(msg, level, { title = "Git", icon = "󰊢" })
+      vim.notify(msg, level, { title = "Neogit", icon = "󰊢" })
     end)
   end
 end
@@ -607,6 +607,41 @@ function M.refs(namespace)
   return vim.tbl_map(function(l)
     return (l:gsub("^refs/[^/]*/", ""))
   end, (M.query({ "for-each-ref", "--sort=-committerdate", "--format=%(refname)", namespace })))
+end
+
+--- Every ref with what the refs view shows of it, by kind; remote branches by remote.
+function M.all_refs()
+  local out = { branches = {}, remotes = {}, tags = {} }
+  local format = table.concat({
+    "%(HEAD)", "%(objectname)", "%(refname)", "%(refname:short)", "%(upstream:trackshort)", "%(upstream:short)", "%(subject)",
+  }, "%1f")
+  for _, l in ipairs((M.query({ "for-each-ref", "--sort=-committerdate", "--format=" .. format }))) do
+    local head, oid, ref, name, track, upstream, subject = unpack(vim.split(l, "\31", { plain = true }))
+    local r = { head = head == "*", oid = oid, name = name, track = track, upstream = upstream, subject = subject, full = name }
+    local kind = ref:match("^refs/([^/]+)")
+    if kind == "heads" then
+      r.type = "branch"
+      table.insert(out.branches, r)
+    elseif kind == "remotes" then
+      r.type = "remote"
+      r.remote, r.name = ref:match("^refs/remotes/([^/]*)/(.*)$")
+      r.full = r.remote .. "/" .. r.name
+      out.remotes[r.remote] = out.remotes[r.remote] or {}
+      table.insert(out.remotes[r.remote], r)
+    elseif kind == "tags" then
+      r.type, r.full = "tag", "tags/" .. name
+      table.insert(out.tags, r)
+    end
+  end
+  return out
+end
+
+--- Commits of head missing upstream, newest first, "+" or "-" when an equivalent one is there.
+function M.cherries(upstream, head)
+  return vim.iter((M.query({ "cherry", "--verbose", upstream, head }))):rev():map(function(l)
+    local status, oid, subject = l:match("^([+-]) (%x+) ?(.*)")
+    return { status = status, oid = oid, subject = subject }
+  end):totable()
 end
 
 function M.locals()
@@ -995,6 +1030,7 @@ end
 
 --- Read everything the status buffer shows. Returns the new state, also kept in M.state.
 function M.refresh()
+  local settings = require("weld.neogit.settings")
   local old = M.state
   local s = { root = old.root, gitdir = old.gitdir, commondir = old.commondir }
   s.remotes = (M.query({ "remote" }))
@@ -1013,7 +1049,11 @@ function M.refresh()
     return { ref = ref, remote = remote, branch = branch, oid = oid, message = message }
   end
   local function commits(range)
-    return M.log({ range })
+    local list = M.log({ range })
+    if settings.get("margin--shortstat", false) then
+      M.shortstat(list)
+    end
+    return list
   end
 
   local tasks = {
@@ -1042,15 +1082,23 @@ function M.refresh()
     end,
     function()
       s.stashes = {}
-      for _, l in ipairs((M.query({ "stash", "list", "--format=%gd%x1f%H%x1f%ct%x1f%gs" }))) do
+      for _, l in ipairs((M.query({ "stash", "list", "--format=%gd%x1f%H%x1f%cr%x1f%gs" }))) do
         local name, oid, date, message = unpack(vim.split(l, "\31", { plain = true }))
-        table.insert(s.stashes, { stash = name, oid = oid, date = date, message = message })
+        table.insert(s.stashes, { stash = name, oid = oid, rel_date = date, message = message })
       end
     end,
     function()
       s.recent = {}
       if s.oid then
-        s.recent = M.log({ "--max-count=10" })
+        local order = settings.get("NeogitMarginPopup---order", "topo")
+        local args = { "--max-count=10" }
+        if order ~= "" then
+          table.insert(args, "--" .. order .. "-order")
+        end
+        s.recent = M.log(args)
+        if settings.get("margin--shortstat", false) then
+          M.shortstat(s.recent)
+        end
       end
     end,
     function()
@@ -1075,6 +1123,12 @@ function M.refresh()
     M.state = s
   end
   return s
+end
+
+function M.shortstat(commits)
+  for _, c in ipairs(commits) do
+    c.shortstat = M.query1({ "show", "--format=", "--shortstat", c.oid }, { visible = true }) or ""
+  end
 end
 
 function M.anything_staged()

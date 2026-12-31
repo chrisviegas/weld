@@ -1,12 +1,21 @@
 -- Derived from neogit (MIT, NeogitOrg)
--- Ways into the git page (weld/git/home.lua). Its menus, its editor and the commands it runs live in weld/neogit/.
+-- :Neogit, a git client. Its parts live in weld/neogit/.
 local M = {}
 
 local api = vim.api
 
+local popups = {
+  "bisect", "branch", "branch_config", "cherry_pick", "commit", "diff", "fetch", "help", "ignore", "log", "merge", "pull",
+  "push", "rebase", "remote", "remote_config", "reset", "revert", "stash", "tag", "worktree",
+}
+local kinds = {
+  "replace", "tab", "split", "split_above", "split_above_all", "split_below", "split_below_all", "vsplit", "floating",
+  "auto",
+}
+
 local ready = false
 
---- The work that can wait until git is first used.
+--- The work that can wait until neogit is first used.
 local function prepare()
   if ready then
     return
@@ -17,110 +26,88 @@ local function prepare()
   api.nvim_create_autocmd("ColorScheme", { group = group, callback = function()
     require("weld.neogit.hl").setup()
   end })
-end
-
---- Point weld.neogit.git at the repository of a directory, offering to make one. Runs in a task.
-local function enter(dir)
-  local git = require("weld.neogit.git")
-  if vim.fn.isdirectory(dir) == 1 and git.open(dir) then
-    return true
-  elseif vim.fn.isdirectory(dir) == 0 then
-    git.error(dir .. " is not a folder")
-  elseif require("weld.neogit.ask").permit(("%s is not a repository. Start one there?"):format(vim.fn.fnamemodify(dir, ":~"))) then
-    local _, r = git.query({ "init", dir }, { cwd = dir })
-    if r.ok then
-      return git.open(dir)
+  api.nvim_create_autocmd({ "BufWritePost", "ShellCmdPost", "VimResume" }, { group = group, callback = function(ev)
+    if not vim.startswith(vim.bo[ev.buf].filetype, "Neogit") then
+      require("weld.neogit.status").refresh()
     end
-    git.error(table.concat(r.stderr, "\n"))
-  end
-  return false
+  end })
+  -- A session can't restore the contents of these buffers.
+  api.nvim_create_autocmd("SessionLoadPost", { group = group, callback = function()
+    for _, buf in ipairs(api.nvim_list_bufs()) do
+      if vim.fs.basename(api.nvim_buf_get_name(buf)):match("^Neogit") and not require("weld.neogit.ui").views[buf] then
+        pcall(api.nvim_buf_delete, buf, { force = true })
+      end
+    end
+  end })
 end
 
---- The repository on the page, or else that of the current file.
-local function here()
-  return require("weld.git.home").bar() and require("weld.neogit.git").state.root or require("weld.root").git()
-end
-
---- Open the page. o: cwd (the repository of the current file by default), room, file (show only its commits),
---- all (pull requests that were closed too), alone (Neovim was started for this)
+--- o: [1] (a popup's name; without one the status buffer opens), cwd, kind
 function M.open(o)
   o = o or {}
   prepare()
   local git = require("weld.neogit.git")
-  local home = require("weld.git.home")
-  local cwd = o.cwd and vim.fs.normalize(vim.fn.fnamemodify(vim.fn.expand(o.cwd), ":p")) or here()
-  local file = o.file and vim.uv.fs_realpath(o.file)
+  local dir = o.cwd and vim.fn.expand(o.cwd) or vim.uv.cwd()
+  local cwd = vim.fs.normalize(vim.fn.fnamemodify(dir, ":p"))
   require("weld.git.repo").async(function()
-    if not enter(cwd) then
+    if vim.fn.isdirectory(cwd) == 0 or not git.open(cwd) then
+      if not require("weld.neogit.ask").permit(("Initialize repository in %s?"):format(dir)) then
+        git.error("The current working directory is not a git repository")
+        return
+      end
+      local _, r = git.query({ "init", cwd }, { cwd = vim.uv.cwd() })
+      if not r.ok or not git.open(cwd) then
+        git.error(table.concat(r.stderr, "\n"))
+        return
+      end
+    end
+    if o[1] then
+      git.refresh()
+      require("weld.neogit.popups." .. o[1])({})
+    else
+      require("weld.neogit.status").open(o.kind, git.state.root)
+    end
+  end)
+end
+
+local function command(args)
+  local o = {}
+  for _, arg in ipairs(args.fargs) do
+    local key, value = arg:match("^(%w+)=(.*)$")
+    if key == "kind" and vim.tbl_contains(kinds, value) or key == "cwd" then
+      o[key] = value
+    elseif vim.tbl_contains(popups, arg) then
+      o[1] = arg
+    else
+      vim.notify(("Invalid popup %q"):format(arg), vim.log.levels.ERROR, { title = "Neogit" })
       return
     end
-    local name = file and vim.fs.relpath(vim.uv.fs_realpath(git.state.root), file)
-    home.open({
-      room = o.room,
-      all = o.all,
-      alone = o.alone,
-      log = name and {
-        title = "Commits of " .. vim.fs.basename(name),
-        fetch = function(count)
-          return (git.log({ "--follow", "--max-count=" .. count }, nil, { name }))
-        end,
-      },
-    })
-  end)
+  end
+  M.open(o)
 end
 
---- :Git status runs in a small console; :Git alone opens the page.
-local function command(o)
-  if o.args == "" then
-    return M.open()
+local function complete(lead)
+  local values
+  if vim.startswith(lead, "kind=") then
+    values = vim.tbl_map(function(kind)
+      return "kind=" .. kind
+    end, kinds)
+  elseif vim.startswith(lead, "cwd=") then
+    values = vim.fn.getcompletion(lead:sub(5), "dir")
+    return vim.tbl_map(function(dir)
+      return "cwd=" .. dir
+    end, #lead == 4 and { vim.uv.cwd() } or values)
+  else
+    values = vim.list_extend({ "kind=", "cwd=" }, popups)
   end
-  prepare()
-  local root = here()
-  require("weld.git.repo").async(function()
-    local git = require("weld.neogit.git")
-    if git.open(root) then
-      -- Through a shell, for its quotes. A command that needs an editor finds this Neovim.
-      local env = require("weld.neogit.editor").env()
-      git.run({ "sh", "-c", "git --no-pager " .. vim.fn.expandcmd(o.args) }, { user = "git " .. o.args, pty = true, env = env })
-      require("weld.git.home").refresh()
-    else
-      git.error("This is not a git repository")
-    end
-  end)
-end
-
-local function complete(lead, line)
-  local function lines(...)
-    return vim.split(vim.system({ "git", ... }, { text = true }):wait().stdout or "", "\n", { trimempty = true })
-  end
-  if line:match("^%S+%s+%S*$") then
-    return vim.tbl_filter(function(name)
-      return vim.startswith(name, lead)
-    end, lines("--list-cmds=main,nohelpers,alias"))
-  end
-  local refs = vim.tbl_filter(function(name)
-    return vim.startswith(name, lead)
-  end, lines("for-each-ref", "--format=%(refname:short)"))
-  return vim.list_extend(refs, vim.fn.getcompletion(lead, "file"))
+  return vim.tbl_filter(function(value)
+    return vim.startswith(value, lead)
+  end, values)
 end
 
 function M.setup()
-  api.nvim_create_user_command("Git", command, { nargs = "*", desc = "The git page, or a git command", complete = complete })
-  local function map(lhs, desc, o)
-    vim.keymap.set("n", "<leader>g" .. lhs, function()
-      M.open(type(o) == "function" and o() or o)
-    end, { desc = desc })
-  end
-  map("g", "Git")
-  map("s", "Git Changes", { room = "Changes" })
-  map("l", "Git Commits", { room = "Commits" })
-  map("S", "Git Stash", { room = "Stash" })
-  map("w", "Git Worktrees", { room = "Trees" })
-  map("p", "Pull Requests (open)", { room = "PRs" })
-  map("P", "Pull Requests (all)", { room = "PRs", all = true })
-  map("f", "Git File History", function()
-    return { file = api.nvim_buf_get_name(0) }
-  end)
+  api.nvim_create_user_command("Neogit", command, { nargs = "*", desc = "Open Neogit", complete = complete })
+  vim.keymap.set("n", "<leader>gn", "<cmd>Neogit<cr>", { desc = "Neogit" })
+  vim.keymap.set("n", "<leader>gN", "<cmd>Neogit cwd=%:p:h<cr>", { desc = "Neogit (file dir)" })
 end
 
 return M

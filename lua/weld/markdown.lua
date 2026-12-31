@@ -8,16 +8,16 @@ local NS = api.nvim_create_namespace("weld_markdown")
 local GROUP = api.nvim_create_augroup("WeldMarkdown", { clear = true })
 local HL = "RenderMarkdown"
 local PAD = HL .. "Padding"
-local round = require("weld.round")
 local DEBOUNCE_MS = 100
 local MAX_BYTES = 10 * 1024 * 1024
 
 local LINKS = {
-  Code = "WeldPanelFill", CodeInfo = "WeldMuted", CodeInline = HL .. "Code",
+  H1Bg = "DiffText", H2Bg = "DiffAdd", H3Bg = "DiffChange", H4Bg = "DiffDelete", H5Bg = "Visual", H6Bg = "CursorColumn",
+  Code = "ColorColumn", CodeInfo = "@label", CodeBorder = HL .. "Code", CodeFallback = "Normal", CodeInline = HL .. "Code",
   Quote = "@markup.quote",
-  InlineHighlight = HL .. "CodeInline", Bullet = "Normal", Dash = "WeldFaint", HtmlComment = "@comment",
+  InlineHighlight = HL .. "CodeInline", Bullet = "Normal", Dash = "LineNr", HtmlComment = "@comment",
   Link = "@markup.link.label.markdown_inline", LinkTitle = "@markup.link.markdown_inline", WikiLink = HL .. "Link",
-  TableHead = "WeldFaint", TableRow = "WeldFaint",
+  TableHead = "@markup.heading", TableRow = "Normal",
   Success = "DiagnosticOk", Info = "DiagnosticInfo", Hint = "DiagnosticHint", Warn = "DiagnosticWarn", Error = "DiagnosticError",
 }
 
@@ -77,16 +77,13 @@ local function set_highlights()
   for i = 1, 6 do
     api.nvim_set_hl(0, HL .. "Quote" .. i, { link = HL .. "Quote", default = true })
   end
-  local tones = round.colors()
-  for i, tone in ipairs({ "accent", "text", "text", "muted", "muted", "muted" }) do
-    api.nvim_set_hl(0, ("@markup.heading.%d.markdown"):format(i), { fg = tones[tone], bold = true })
-  end
-  require("weld.panel") -- its groups
   for name, link in pairs(LINKS) do
-    -- The tones are weld's; the rest may come from the colorscheme.
-    api.nvim_set_hl(0, HL .. name, { link = link, default = not vim.startswith(link, "Weld") })
+    api.nvim_set_hl(0, HL .. name, { link = link, default = true })
   end
   api.nvim_set_hl(0, PAD, { default = true })
+  local border = api.nvim_get_hl(0, { name = HL .. "CodeBorder", link = false })
+  api.nvim_set_hl(0, HL .. "CodeBorderFg", { fg = border.bg, ctermfg = border.ctermbg })
+  M.border_visible = border.bg ~= nil or border.ctermbg ~= nil
 end
 
 -- Text helpers -------------------------------------------------------------------------------------------------------
@@ -506,8 +503,7 @@ local function code_block(ctx, node)
   end
   local first, last = node.start_row, node.end_row - 1
   local info = child(node, "info_string")
-  -- the code in a hover or signature speaks for itself
-  local language = info and not vim.w[ctx.win].lsp_floating_bufnr and child(info, "language")
+  local language = info and child(info, "language")
   local widths = vim.tbl_map(width, api.nvim_buf_get_lines(ctx.buf, first, node.end_row, false))
   -- one column to the right, or a whole tab when the block has tabs
   local body = fn.max(widths) + (node.text:find("\t") and vim.bo[ctx.buf].tabstop or 1)
@@ -519,29 +515,27 @@ local function code_block(ctx, node)
       over(ctx, true, part, { conceal = "" })
     end
   end
-  -- The fences turn into the first and the last row of a rounded panel, the language in the first one.
-  local label = language and vim.trim(info.text) or ""
-  body = math.max(body, node.start_col + width(label) + 8)
-  local frame = round.frame(body - node.start_col)
-  if above then
-    local line = frame.top
-    if #line > 1 and label ~= "" then
-      local ft = vim.filetype.match({ filename = "a." .. language.text }) or language.text
-      local icon, icon_hl = require("weld.icons").file("", ft)
-      local text = {
-        { icon and icon .. " " or "", { HL .. "Code", icon_hl or HL .. "CodeInfo" } },
-        { label, { HL .. "Code", HL .. "CodeInfo" } },
-      }
-      local rest = { pad(body - node.start_col - 4 - line_width(text)), HL .. "Code" }
-      line = { line[1], line[2], text[1], text[2], rest, line[4], line[5] }
-    elseif label ~= "" then
-      local rest = ("─"):rep(body - node.start_col - 5 - width(label))
-      line = { { "╭─ ", "WeldOutline" }, { label, HL .. "CodeInfo" }, { " " .. rest .. "╮", "WeldOutline" } }
+  if language and above then
+    local ft = vim.filetype.match({ filename = "a." .. language.text }) or language.text
+    local icon, icon_hl = require("weld.icons").file("", ft)
+    local border = HL .. "CodeBorder"
+    local info_hl = { HL .. "CodeInfo", border }
+    local fill, fill_hl = " ", nil
+    if M.border_visible then
+      fill, fill_hl = "█", HL .. "CodeBorderFg"
     end
+    local prefix = leading(above.text)
+    local line = push({}, fill:rep(prefix), fill_hl)
+    push(line, info.text:sub(1, language.start_col - info.start_col), info_hl)
+    push(line, (icon and icon .. " " or "") .. language.text, { icon_hl or HL .. "CodeFallback", border })
+    push(line, info.text:sub(language.end_col - info.start_col + 1), info_hl)
+    push(line, fill:rep(body - above.start_col - line_width(line)), fill_hl)
     add(ctx, "code_language", above.start_row, above.start_col, { virt_text = line, virt_text_pos = "overlay" })
+  elseif above then
+    over(ctx, true, above, { conceal_lines = "" })
   end
   if below then
-    add(ctx, "code_language", below.start_row, below.start_col, { virt_text = frame.bottom, virt_text_pos = "overlay" })
+    over(ctx, true, below, { conceal_lines = "" })
   end
 
   if not language or language.text ~= "diff" then
@@ -577,6 +571,10 @@ local function heading(ctx, node)
     return
   end
   local marker = wrap(ctx.buf, node.ts:named_child(node.type == "atx_heading" and 0 or 1))
+  local level = marker.type:match("^setext_h(%d)") or #marker.text:match("#*")
+  for row = node.start_row, node.end_row - 1 do
+    add(ctx, "head_background", row, node.start_col, { end_row = row + 1, hl_group = HL .. "H" .. level .. "Bg", hl_eol = true })
+  end
   if node.type == "setext_heading" then
     over(ctx, true, marker, { conceal = "" })
     over(ctx, true, marker, { conceal_lines = "" })
@@ -1225,10 +1223,10 @@ local function replacements(marks, count)
   return groups
 end
 
----Put the marks on screen, leaving the cursor line (or the selection) as source in editable buffers.
+---Put the marks on screen, leaving the cursor line (or the selection) as source.
 local function display(state, win, mode)
   local first, last = -1, -1
-  if state.buf == api.nvim_get_current_buf() and vim.bo[state.buf].modifiable then
+  if state.buf == api.nvim_get_current_buf() then
     first = api.nvim_win_get_cursor(win)[1] - 1
     last = first
     if mode == "v" or mode == "V" or mode == "\22" then
@@ -1300,15 +1298,14 @@ local function run(state, force)
     return
   end
   local mode = fn.mode(true)
-  local readonly = not vim.bo[buf].modifiable
   local render = state.enabled
-    and (state.all_modes or readonly or mode == "n" or mode == "c" or mode == "t")
+    and (state.all_modes or mode == "n" or mode == "c" or mode == "t")
     and api.nvim_win_call(win, fn.winsaveview).leftcol == 0
     and not vim.wo[win].diff
   local wins = fn.win_findbuf(buf)
   for _, w in ipairs(wins) do
-    set_wo(w, "conceallevel", render and (readonly and 2 or 3) or vim.go.conceallevel)
-    set_wo(w, "concealcursor", render and (readonly and "nvic" or "") or vim.go.concealcursor)
+    set_wo(w, "conceallevel", render and 3 or vim.go.conceallevel)
+    set_wo(w, "concealcursor", render and "" or vim.go.concealcursor)
   end
   if not render then
     return clear(state)
@@ -1535,17 +1532,6 @@ function M.setup()
   end
 
   api.nvim_create_autocmd("ColorScheme", { group = GROUP, callback = set_highlights })
-  api.nvim_create_autocmd("User", {
-    group = GROUP,
-    pattern = "WeldRound",
-    callback = function()
-      for buf, state in pairs(bufs) do
-        if state.enabled then
-          update(buf, true)
-        end
-      end
-    end,
-  })
   api.nvim_create_autocmd("VimLeave", {
     group = GROUP,
     callback = function()

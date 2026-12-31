@@ -1,7 +1,6 @@
 -- Zen and zoom modes. Derived from snacks.nvim zen (Apache-2.0, Folke Lemaitre).
 local M = {}
 local api = vim.api
-local round = require("weld.round")
 
 local current ---@type {win:integer, close:fun()}?
 
@@ -77,9 +76,13 @@ local function open(zoom)
   end
 
   if zoom then
-    local config = { row = 0, col = vim.o.columns - 9, width = 6, height = 1, zindex = zindex + 1 }
-    local indicator, buf = overlay(vim.tbl_extend("error", config, round.around(6)), "NormalFloat:WeldPanel")
-    api.nvim_buf_set_lines(buf, 0, -1, false, { " zoom " })
+    require("weld.hl").set("SnacksZen", { Icon = "DiagnosticWarn" })
+    local text = "▍ zoom  󰊓  "
+    local indicator, buf = overlay(
+      { row = 0, col = vim.o.columns - 11, width = api.nvim_strwidth(text), height = 1, zindex = zindex + 1 },
+      "NormalFloat:SnacksZenIcon"
+    )
+    api.nvim_buf_set_lines(buf, 0, -1, false, { text })
     overlays.indicator = indicator
   end
 
@@ -141,7 +144,7 @@ local function open(zoom)
       api.nvim_win_set_config(overlays.backdrop, { width = vim.o.columns, height = new.height })
     end
     if overlays.indicator then
-      api.nvim_win_set_config(overlays.indicator, { relative = "editor", row = 0, col = vim.o.columns - 9 })
+      api.nvim_win_set_config(overlays.indicator, { relative = "editor", row = 0, col = vim.o.columns - 11 })
     end
   end)
 end

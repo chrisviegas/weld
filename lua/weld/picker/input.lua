@@ -1,6 +1,7 @@
 -- Derived from snacks.nvim (Apache-2.0, Folke Lemaitre): picker/core/input.lua
 local api = vim.api
 local U = require("weld.picker.util")
+local H = require("weld.picker.highlight")
 local Win = require("weld.picker.win")
 local Filter = require("weld.picker.filter")
 
@@ -11,6 +12,7 @@ local ns = api.nvim_create_namespace("weld.picker.input")
 
 function M.new(picker)
   local self = setmetatable({}, M)
+  self.totals = ""
   self.picker = picker
   self.filter = Filter.new(picker)
   self.mode = vim.fn.mode()
@@ -42,7 +44,7 @@ function M.new(picker)
     wo = {
       statuscolumn = self:statuscolumn(),
       cursorline = false,
-      winhighlight = "NormalFloat:Normal",
+      winhighlight = H.winhl("SnacksPickerInput"),
     },
   }))
 
@@ -55,10 +57,6 @@ function M.new(picker)
     else
       vim.cmd("startinsert!")
     end
-  end, { buf = true })
-
-  self.win:on({ "TextChangedI", "TextChanged" }, function()
-    self:update()
   end, { buf = true })
 
   self.win:on(
@@ -119,47 +117,22 @@ function M:stopinsert()
   vim.cmd("stopinsert")
 end
 
--- The dot, which turns while a search is running, and the other half of the filter: the text of a live search, or the
--- pattern its results are filtered with.
 function M:statuscolumn()
-  local other = self.picker.opts.live and self.filter.pattern or self.filter.search
-  other = other ~= "" and self.picker.opts.show_search ~= false and U.truncate(other, 20):gsub("%%", "%%%%") .. "  " or ""
-  return ("%%#WeldAccent#%s%%* %%#WeldMuted#%s%%*"):format(self.picker.waiting and U.spinner() or "●", other)
-end
-
--- Follow the tone behind the prompt.
-function M:style()
-  self.win.opts.wo.winhighlight = "NormalFloat:" .. self.picker.layout:tone("input")
-  if self.win:valid() then
-    U.wo(self.win.win, { winhighlight = self.win.opts.wo.winhighlight })
-  end
-end
-
--- What to say at the right, most important last: what differs from a plain search, the selection, how many were found.
-function M:status()
-  local picker, ret = self.picker, {}
-  local source = require("weld.picker.sources")[picker.opts.source] or {}
-  if picker.opts.live and not source.live then
-    ret[#ret + 1] = "live"
-  end
-  for _, toggle in ipairs(require("weld.picker.config").toggles) do
-    if picker.opts[toggle.name] == toggle.value and source[toggle.name] ~= toggle.value then
-      ret[#ret + 1] = toggle.label
+  local parts = {}
+  local function add(str, hl)
+    if str then
+      parts[#parts + 1] = ("%%#%s#%s%%*"):format(hl, (str:gsub("%%", "%%%%")))
     end
   end
-  local selected = #picker.list.selected
-  if selected > 0 then
-    ret[#ret + 1] = selected .. " selected"
+  local pattern = self.picker.opts.live and self.filter.pattern or self.filter.search
+  if pattern ~= "" then
+    if #pattern > 20 then
+      pattern = U.truncate(pattern, 20)
+    end
+    add(pattern, "SnacksPickerInputSearch")
   end
-  local count, total = picker.list:count(), picker.view:total()
-  if count ~= total then
-    ret[#ret + 1] = ("%d of %d"):format(count, total)
-  elseif total > 0 and not picker.layout.panel then -- a menu is all there to see
-    ret[#ret + 1] = tostring(total)
-  elseif total == 0 and self:get() ~= "" and not picker:is_active() then
-    ret[#ret + 1] = "nothing found"
-  end
-  return ret
+  add(self.picker.opts.prompt or " ", "SnacksPickerPrompt")
+  return table.concat(parts, " ")
 end
 
 function M:update()
@@ -171,23 +144,28 @@ function M:update()
     self.win.opts.wo.statuscolumn = sc
     U.wo(self.win.win, { statuscolumn = sc })
   end
-  local text = self:get()
-  local hint = text == "" and vim.trim(self.picker.title) or ""
-  local width = api.nvim_win_get_width(self.win.win)
-  local room = width - vim.fn.getwininfo(self.win.win)[1].textoff - api.nvim_strwidth(text .. hint) - 3
-  local status = self:status()
-  while #status > 0 and api.nvim_strwidth(table.concat(status, "  ")) > room do
-    table.remove(status, 1)
+  local line = {}
+  if self.picker:is_active() then
+    line[#line + 1] = { U.spinner(), "SnacksPickerSpinner" }
+    line[#line + 1] = { " " }
   end
-  local shown = hint .. "\n" .. table.concat(status, "  ")
-  if self.shown == shown then
+  local selected = #self.picker.list.selected
+  if selected > 0 then
+    line[#line + 1] = { ("(%d)"):format(selected), "SnacksPickerTotals" }
+    line[#line + 1] = { " " }
+  end
+  line[#line + 1] = { ("%d/%d"):format(self.picker.list:count(), self.picker.view:total()), "SnacksPickerTotals" }
+  line[#line + 1] = { " " }
+  local totals = table.concat(vim.tbl_map(function(v)
+    return v[1]
+  end, line))
+  if self.totals == totals then
     return
   end
-  self.shown = shown
-  api.nvim_buf_clear_namespace(self.win.buf, ns, 0, -1)
-  api.nvim_buf_set_extmark(self.win.buf, ns, 0, 0, { virt_text = { { hint, "WeldMuted" } }, virt_text_pos = "overlay" })
+  self.totals = totals
   api.nvim_buf_set_extmark(self.win.buf, ns, 0, 0, {
-    virt_text = { { table.concat(status, "  "), "WeldMuted" } },
+    id = 999,
+    virt_text = line,
     virt_text_pos = "right_align",
   })
 end
@@ -204,9 +182,10 @@ function M:set(pattern, search)
   })
   vim.bo[self.win.buf].modified = false
   api.nvim_win_set_cursor(self.win.win, { 1, #self:get() + 1 })
-  self.shown = nil
+  self.totals = ""
   self.win.opts.wo.statuscolumn = ""
   self:update()
+  self.picker:update_titles()
 end
 
 return M

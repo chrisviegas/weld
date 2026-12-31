@@ -87,26 +87,6 @@ end, function(bufnr, root, lang)
   return ('%d-%d-%s-%s'):format(bufnr, vim.api.nvim_buf_get_changedtick(bufnr), root:id(), lang)
 end)
 
--- weld: <style> and <script> hold their content one level in, or where its first line already is
----@return integer? base indent of the content line lnum is in, integer? row of the start tag
-local function embedded(lnum)
-  local line = getline(lnum)
-  local node = ts.get_node({ pos = { lnum - 1, #line:match('^%s*') }, ignore_injections = true })
-  while node and node:type() ~= 'style_element' and node:type() ~= 'script_element' do
-    node = node:parent()
-  end
-  local row = node and node:start() + 1
-  if not row or row >= lnum then
-    return
-  end
-  local tag = vim.fn.indent(row)
-  if line:find('^%s*</s') then
-    return tag, row
-  end
-  local first = vim.fn.nextnonblank(row + 1)
-  return first > 0 and first < lnum and vim.fn.indent(first) or tag + vim.fn.shiftwidth(), row
-end
-
 function M.get_indent(lnum)
   local bufnr = vim.api.nvim_get_current_buf()
   local parser = ts.get_parser(bufnr)
@@ -134,20 +114,6 @@ function M.get_indent(lnum)
   -- Not likely, but just in case...
   if not root then
     return 0
-  end
-
-  local base, tag_row
-  if parser:lang() == 'html' then
-    -- weld: an end tag being typed is an error to the parser; it closes what the line before is in, or opened
-    if getline(lnum):find('^%s*</[%w:-]*$') and not embedded(lnum) then
-      local before = vim.fn.prevnonblank(lnum - 1)
-      local opened = getline(before):find('<%a[^<>]*[^/<>]>%s*$') or getline(before):find('<%a>%s*$')
-      return math.max(vim.fn.indent(before) - (opened and 0 or vim.fn.shiftwidth()), 0)
-    end
-    base, tag_row = embedded(lnum)
-    if base and (lang_tree:lang() == 'html' or getline(lnum):find('^%s*</s')) then
-      return base
-    end
   end
 
   local q = get_indents(vim.api.nvim_get_current_buf(), root, lang_tree:lang())
@@ -183,7 +149,7 @@ function M.get_indent(lnum)
   local _, _, root_start = root:start()
   if root_start ~= 0 then
     -- injected tree
-    indent = base or vim.fn.indent(root:start() + 1)
+    indent = vim.fn.indent(root:start() + 1)
   end
 
   -- tracks to ensure multiple indent levels are not applied for same line
@@ -194,9 +160,6 @@ function M.get_indent(lnum)
   end
 
   while node do
-    if tag_row and node:start() < tag_row and not node:parent() then
-      break -- the whole content, which starts on the line of its tag
-    end
     -- do 'autoindent' if not marked as @indent
     if
       not q['indent.begin'][node:id()]

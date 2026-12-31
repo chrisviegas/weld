@@ -2,6 +2,7 @@
 local api, uv = vim.api, vim.uv
 local U = require("weld.picker.util")
 local C = require("weld.picker.config")
+local H = require("weld.picker.highlight")
 local store = require("weld.picker.store")
 local bridge = require("weld.bridge")
 local native = require("weld.native").load()
@@ -354,19 +355,29 @@ end
 function Picker:init_layout(layout)
   self.resolved_layout = vim.deepcopy(layout)
   self.preview:update(self)
+  if self.preview.main then
+    layout.layout.backdrop = false
+  end
+  H.winhl("SnacksPicker") -- the groups that the ones of each window link to
+  require("weld.hl").set("Snacks", { Title = "FloatTitle", Footer = "FloatFooter" })
   self.layout = require("weld.picker.layout").new({
     layout = layout.layout,
     fullscreen = layout.fullscreen,
     hidden = layout.hidden,
+    -- snacks puts its default window style over the box groups, so the title and footer are the general ones
+    box_wo = { winhighlight = H.winhl("SnacksPickerBox") .. ",FloatTitle:SnacksTitle,FloatFooter:SnacksFooter" },
     wins = { input = self.input.win, list = self.list.win, preview = self.preview.win },
     on_close = function()
       self:close()
     end,
+    on_update_pre = function()
+      self:update_titles()
+    end,
     on_update = function()
       self.preview:refresh(self)
-      self.input:style()
       self.input:update()
       self.list:update({ force = true })
+      self:update_titles()
     end,
   })
   self:attach()
@@ -382,14 +393,6 @@ function Picker:attach()
       end
     end)
   end)
-
-  -- other tones, or other images for the corners
-  root:on("User", function()
-    self.layout:paint()
-    self.input:style()
-    self.list:update({ force = true })
-    self.preview:style()
-  end, { pattern = "WeldRound" })
 
   -- close if we enter a window that is not part of the picker
   local preview = false
@@ -418,9 +421,6 @@ function Picker:attach()
   end)
 
   if not self.layout.split then
-    root:on("WinEnter", function()
-      self:focus()
-    end, { buf = true, nested = true })
     return
   end
   -- prevent entering the root window of split layouts
@@ -455,6 +455,38 @@ function Picker:set_layout(layout)
   self.layout:update()
 end
 
+-- Expand `{title} {live} {flags}` and `{preview}` in the window titles.
+function Picker:update_titles()
+  local data = {
+    title = self.title,
+    live = self.opts.live and self.opts.icons.ui.live or "",
+    preview = vim.trim(self.preview.title or ""),
+    flags = "",
+  }
+  local toggles = {}
+  for _, toggle in ipairs(C.toggles) do
+    if self.opts[toggle.name] == toggle.value then
+      toggles[#toggles + 1] = { " " .. toggle.icon .. " ", "SnacksPickerToggle" }
+      toggles[#toggles + 1] = { " ", "FloatTitle" }
+    end
+  end
+  local wins = vim.list_extend(vim.tbl_values(self.layout.wins), vim.tbl_values(self.layout.box_wins))
+  for _, win in ipairs(wins) do
+    if win.opts.title then
+      local tpl = win.meta.title_tpl or win.opts.title
+      win.meta.title_tpl = tpl
+      local text = vim.trim(U.tpl(tpl, data)):gsub("([%w%p])%s+", "%1 ")
+      local ret = {}
+      if text ~= "" then
+        -- extra space when the last char is an icon
+        text = text:sub(-1):match("[%w%p]") and text or text .. " "
+        ret = { { " ", "FloatTitle" }, { text, "FloatTitle" }, { " ", "FloatTitle" } }
+      end
+      win:set_title(tpl:find("{flags}", 1, true) and vim.list_extend(ret, toggles) or ret)
+    end
+  end
+end
+
 function Picker:_show_preview()
   if self.closed then
     return
@@ -464,6 +496,7 @@ function Picker:_show_preview()
   end
   if self.preview.win:valid() then
     self.preview:show(self)
+    self:update_titles()
   end
 end
 
@@ -681,6 +714,7 @@ function Picker:start(filter)
   end
   self.run = run
   run.reset = true
+  self:update_titles()
   local ctx = setmetatable({ picker = self, filter = filter, run = run }, Ctx)
   local found = self.finder(self.opts, ctx) or {}
   if type(found) == "table" and found.job then
@@ -831,7 +865,6 @@ function Picker:tick()
   self.ticking = true
   vim.defer_fn(function()
     self.ticking = false
-    self.waiting = self:is_active()
     self:update()
     self:tick()
   end, 80)

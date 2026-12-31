@@ -339,7 +339,7 @@ function M.select(command)
     if session then
       return session:set_items(items)
     end
-    vim.api.nvim_set_hl(0, "VenvSelectMarker", { link = "WeldAccent" })
+    vim.api.nvim_set_hl(0, "VenvSelectMarker", { fg = "#00FF00" })
     session = require("weld.picker.ui").open({
       title = "Virtual environments",
       mode = "static",

@@ -38,15 +38,14 @@ end
 local commands = {}
 
 -- `cmd` for servers that a project may ship in its own node_modules, as nvim-lspconfig runs them.
----@param env? table<string, string>
-function M.project_cmd(cmd, env)
+function M.project_cmd(cmd)
   local function start(dispatchers, config)
     local argv = vim.list_slice(cmd)
     local bin = config and config.root_dir and vim.fs.joinpath(config.root_dir, "node_modules/.bin", cmd[1])
     if bin and vim.fn.executable(bin) == 1 then
       argv[1] = bin
     end
-    return lsp.rpc.start(argv, dispatchers, { env = env })
+    return lsp.rpc.start(argv, dispatchers)
   end
   commands[start] = cmd
   return start
@@ -111,8 +110,8 @@ local function vtsls_command(title, command, arguments)
   end
 end
 
--- `border` keeps Neovim from writing the signature's title into the text; weld.lsp.look replaces it.
-local DOCS = { border = "rounded", max_height = 20, max_width = 120 }
+-- noice's "hover" view: no border, at most 20 rows, set off by blank columns.
+local DOCS = { border = { "", "", "", " ", "", "", "", " " }, max_height = 20, max_width = 120 }
 
 local function signature_help()
   lsp.buf.signature_help(DOCS)
@@ -349,7 +348,6 @@ function M.setup()
     underline = true,
     update_in_insert = false,
     virtual_text = { spacing = 4, source = "if_many", prefix = "●" },
-    float = require("weld.lsp.look").float,
     severity_sort = true,
     signs = {
       text = {
@@ -419,7 +417,6 @@ function M.setup()
     end,
   })
 
-  require("weld.lsp.look").setup()
   require("weld.lsp.rename").setup()
   api.nvim_create_user_command("WeldLspInfo", function()
     require("weld.lsp.config").pick()

@@ -3,31 +3,27 @@ local ask = require("weld.neogit.ask")
 local git = require("weld.neogit.git")
 local popup = require("weld.neogit.popup")
 
-local M = {}
-
---- Run fn on the stash the cursor is on, or on one the user picks.
+--- Run fn on a stash the user picks. Neogit asks too when the cursor is on one.
 local function use(fn)
-  return function(p)
-    local name = p.env.stash or (ask.pick(git.stashes()) or ""):match("^stash@{%d+}")
+  return function()
+    local name = (ask.pick(git.stashes()) or ""):match("^stash@{%d+}")
     if name then
       fn(name)
     end
   end
 end
 
---- Returns false when nothing changed.
-function M.rename(name)
-  local message = ask.input("Name of the stash", { default = git.message(name) })
-  if not message then
-    return false
-  end
-  local oid = git.oid(name)
-  if git.try({ "stash", "drop", name }) then
-    git.stash({ "store", "--message=" .. message, oid })
+local function rename(name)
+  local message = ask.input("rename", { default = git.message(name) })
+  if message then
+    local oid = git.oid(name)
+    if git.try({ "stash", "drop", name }) then
+      git.stash({ "store", "--message=" .. message, oid })
+    end
   end
 end
 
-function M.open(env)
+return function(env)
   popup.open({
     name = "NeogitStashPopup",
     args = {
@@ -43,6 +39,7 @@ function M.open(env)
         { "i", "index", function()
           git.stash({ "--staged" })
         end },
+        { "w", "worktree" },
         { "x", "keeping index", function()
           git.stash({ "--keep-index", "--", "." })
         end },
@@ -55,6 +52,13 @@ function M.open(env)
         end },
       },
       {
+        "Snapshot",
+        { "Z", "both" },
+        { "I", "index" },
+        { "W", "worktree" },
+        { "r", "to wip ref" },
+      },
+      {
         "Use",
         { "p", "pop", use(git.pop_stash) },
         { "a", "apply", use(git.apply_stash) },
@@ -65,18 +69,18 @@ function M.open(env)
       {
         "Inspect",
         { "l", "List", function()
-          require("weld.git.home").open({ room = "Stash" })
+          require("weld.neogit.views").stashes()
         end },
+        { "v", "Show" },
       },
       {
         "Transform",
-        { "m", "Rename", use(M.rename) },
+        { "b", "Branch" },
+        { "B", "Branch here" },
+        { "m", "Rename", use(rename) },
+        { "f", "Format patch" },
       },
     },
     env = env,
   })
 end
-
-return setmetatable(M, { __call = function(_, env)
-  M.open(env)
-end })

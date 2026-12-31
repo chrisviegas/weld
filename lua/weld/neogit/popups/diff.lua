@@ -18,8 +18,6 @@ local function this(p)
     else
       open({ item .. "^!" })
     end
-  elseif section == "branch" then
-    open({ "HEAD..." .. item })
   elseif section == "stashes" then
     open({ item .. "^!" })
   elseif section == "staged" or section == "unstaged" then
@@ -63,6 +61,7 @@ return function(env)
           open({ env.item .. "..HEAD" })
         end },
         { "r", "range", range },
+        { "p", "paths" },
       },
       {
         "",

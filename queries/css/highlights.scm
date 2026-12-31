@@ -107,7 +107,3 @@
   "["
   "]"
 ] @punctuation.bracket
-
-; weld: keywords such as `none`, `pointer` or `white`, plain text upstream
-(declaration
-  (plain_value) @string)

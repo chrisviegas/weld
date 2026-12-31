@@ -40,11 +40,10 @@ function M.pick(opts)
   local items = vim.tbl_map(function(r)
     local time = ("%6d ms %5.1f%%  "):format(r.ms, r.ms * 100 / total)
     local mods = vim.fn.fnamemodify
-    local name, place = ("%s:%d"):format(mods(r.path, ":t"), r.line), mods(r.path, ":~:.:h")
+    local where = ("%s:%d  %s"):format(mods(r.path, ":t"), r.line, mods(r.path, ":~:.:h"))
     return {
-      text = name .. "  " .. place,
-      display = time .. name,
-      place = place,
+      text = where,
+      display = time .. where,
       match_offset = #time,
       highlights = { { 0, #time, "Number" } },
       path = r.path,
@@ -70,7 +69,7 @@ local function decorate(buf)
   for _, r in ipairs(list) do
     if r.path == name and r.line <= api.nvim_buf_line_count(buf) then
       api.nvim_buf_set_extmark(buf, ns, r.line - 1, 0, {
-        virt_text = { { (" %d ms %.1f%% "):format(r.ms, r.ms * 100 / total), "DiagnosticWarn" } },
+        virt_text = { { (" %d ms %.1f%% "):format(r.ms, r.ms * 100 / total), "DiagnosticVirtualTextWarn" } },
         virt_text_win_col = 80,
       })
     end

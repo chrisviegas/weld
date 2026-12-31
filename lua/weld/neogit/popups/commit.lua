@@ -32,7 +32,7 @@ local function commit(p, args)
   return require("weld.neogit.editor").run(git.merge({ "commit" }, p:arguments(), args), {
     event = "CommitComplete",
     success = "Committed",
-    fail = "Nothing was committed",
+    fail = "Commit failed",
     interactive = true,
     show_diff = true,
   })

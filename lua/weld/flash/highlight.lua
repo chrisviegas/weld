@@ -12,6 +12,8 @@ for group, link in pairs({
   FlashMatch = "Search",
   FlashCurrent = "IncSearch",
   FlashLabel = "Substitute",
+  FlashPrompt = "MsgArea",
+  FlashPromptIcon = "Special",
 }) do
   vim.api.nvim_set_hl(0, group, { link = link, default = true })
 end

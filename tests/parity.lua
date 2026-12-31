@@ -11,15 +11,6 @@ local skipped = {
   ["n <Space>l"] = "lazy.nvim UI",
   ["n <Space>cm"] = "Mason UI",
   ["n <Space>sp"] = "lazy.nvim plugin specs",
-  ["n <Space>gn"] = "Neogit: the git page is on gg",
-  ["n <Space>gN"] = "Neogit: the git page is on gg",
-  ["n <Space>gG"] = "Lazygit: the git page is on gg",
-  ["n <Space>gL"] = "the commits are a list of the git page, on gl",
-}
-
--- The thin cursor of a field in the command line
-local changed = {
-  guicursor = "n-v-c-sm:block,i-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor,c:ver25",
 }
 
 local samples = {
@@ -90,7 +81,6 @@ for file in vim.spairs(samples) do -- a.lua first: Python's ftplugin changes glo
     problem(file, "LSP servers:", vim.inspect(clients()), "expected", vim.inspect(want.clients))
   end
   for name, value in pairs(want.opts or {}) do
-    value = changed[name] or value
     if tostring(vim.o[name]) ~= value then
       problem(file, "option", name, "is", tostring(vim.o[name]), "expected", value)
     end
