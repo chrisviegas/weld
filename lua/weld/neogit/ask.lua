@@ -3,6 +3,7 @@
 local M = {}
 
 local api = vim.api
+local look = require("weld.git.look")
 local await = require("weld.git.repo").await
 local ns = api.nvim_create_namespace("weld_neogit_pick")
 
@@ -46,31 +47,43 @@ end
 
 local function open_picker(entries, opts, done)
   local previous = api.nvim_get_current_win()
-  local bottom = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus > 0 and 1 or 0)
-  local height = math.max(4, math.floor(vim.o.lines * 0.4))
   local input, list = api.nvim_create_buf(false, true), api.nvim_create_buf(false, true)
   vim.bo[input].bufhidden, vim.bo[list].bufhidden = "wipe", "wipe"
   vim.bo[input].filetype = "NeogitPrompt"
-  require("weld.hl").set("SnacksPicker", { Match = "Special", Prompt = "Special" })
-  local line = { "", "─", "", "", "", "─", "", "" }
-  local list_win = api.nvim_open_win(list, false, {
-    relative = "editor", row = bottom - height + 3, col = 0, width = vim.o.columns, height = height - 3,
-    style = "minimal", border = "none", zindex = 60,
+  require("weld.hl").set("SnacksPicker", { Match = "Special" })
+  local label, wanted = opts.prompt or "Select", 48
+  for _, entry in ipairs(entries) do
+    wanted = math.max(wanted, api.nvim_strwidth(entry))
+  end
+  -- The panel, and over it the line to type in and the list, whose pill stands one cell from the sides.
+  local panel = api.nvim_create_buf(false, true)
+  vim.bo[panel].bufhidden = "wipe"
+  local height = math.max(1, math.min(#entries, math.floor(vim.o.lines * 0.4)))
+  local panel_win = look.float(panel, false, {
+    width = math.min(wanted, 100), height = height + 2, zindex = 60, title = label, hints = opts.multi and { { "tab", "mark" } },
   })
-  local input_win = api.nvim_open_win(input, true, {
-    relative = "editor", row = bottom - height, col = 0, width = vim.o.columns, height = 1,
-    style = "minimal", border = line, title = " Neogit ", title_pos = "left", zindex = 60,
-  })
-  vim.wo[input_win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder"
-  vim.wo[list_win].winhighlight = "Normal:NormalFloat,CursorLine:Visual"
-  vim.wo[list_win].cursorline = true
-  local prompt = (opts.prompt or "select") .. " > "
+  local width = api.nvim_win_get_width(panel_win)
+  local tone = vim.wo[panel_win].winhighlight
+  local function inner(buf, enter, row, col, w, h)
+    local win = api.nvim_open_win(buf, enter, {
+      relative = "win", win = panel_win, row = row, col = col, width = w, height = h, style = "minimal", border = "none", zindex = 61,
+    })
+    vim.wo[win].winhighlight, vim.wo[win].wrap = tone, false
+    return win
+  end
+  local list_win = inner(list, false, 3, 0, width, height)
+  local input_win = inner(input, true, 1, 2, width - 4, 1)
+  local prompt = "› "
   vim.bo[input].buftype = "prompt"
   vim.fn.prompt_setprompt(input, prompt)
 
   local shown, marked, finished = {}, {}, false
   local function query()
     return (api.nvim_buf_get_lines(input, 0, 1, false)[1] or ""):sub(#prompt + 1)
+  end
+  local function choose(row)
+    api.nvim_win_set_cursor(list_win, { row, 0 })
+    look.pill(list, #shown > 0 and row - 1 or 1, width)
   end
   local function draw(keep)
     local q, positions = vim.trim(query()), {}
@@ -82,23 +95,23 @@ local function open_picker(entries, opts, done)
     local any = next(marked) ~= nil
     local lines = {}
     for i, e in ipairs(shown) do
-      lines[i] = (any and (marked[e] and "● " or "○ ") or " ") .. e
+      lines[i] = (any and (marked[e] and "  ● " or "  ○ ") or "  ") .. e
     end
     local cursor = keep and api.nvim_win_get_cursor(list_win)[1] or 1
     api.nvim_buf_set_lines(list, 0, -1, false, lines)
     api.nvim_buf_clear_namespace(list, ns, 0, -1)
-    local indent = any and #"● " or 1
+    local indent = any and #"  ● " or 2
     for i, chars in ipairs(positions) do
       for _, c in ipairs(chars) do
         local from = indent + vim.str_byteindex(shown[i], "utf-32", c, false)
         api.nvim_buf_set_extmark(list, ns, i - 1, from, { end_col = from + 1, hl_group = "SnacksPickerMatch", strict = false })
       end
     end
-    api.nvim_win_set_cursor(list_win, { math.min(cursor, math.max(1, #shown)), 0 })
+    choose(math.min(cursor, math.max(1, #shown)))
     api.nvim_buf_clear_namespace(input, ns, 0, -1)
-    api.nvim_buf_set_extmark(input, ns, 0, 0, { end_col = #prompt, hl_group = "SnacksPickerPrompt", strict = false })
+    api.nvim_buf_set_extmark(input, ns, 0, 0, { end_col = #prompt, hl_group = "WeldAccent", strict = false })
     api.nvim_buf_set_extmark(input, ns, 0, 0, {
-      virt_text = { { ("%d/%d"):format(#shown, #entries), "LineNr" } },
+      virt_text = { { ("%d/%d"):format(#shown, #entries), "WeldFaint" } },
       virt_text_pos = "right_align",
     })
   end
@@ -108,7 +121,7 @@ local function open_picker(entries, opts, done)
     end
     finished = true
     vim.cmd.stopinsert()
-    for _, win in ipairs({ input_win, list_win }) do
+    for _, win in ipairs({ input_win, list_win, panel_win }) do
       if api.nvim_win_is_valid(win) then
         api.nvim_win_close(win, true)
       end
@@ -127,7 +140,7 @@ local function open_picker(entries, opts, done)
     return function()
       if #shown > 0 then
         local at = api.nvim_win_get_cursor(list_win)[1]
-        api.nvim_win_set_cursor(list_win, { (at - 1 + step) % #shown + 1, 0 })
+        choose((at - 1 + step) % #shown + 1)
       end
     end
   end
@@ -202,9 +215,7 @@ function M.pick(entries, opts)
     open_picker(entries, opts, resume)
   end)
   if opts.refocus ~= false then
-    local status = require("weld.neogit.status")
-    status.focus()
-    status.refresh()
+    require("weld.git.home").focus()
   end
   return value
 end

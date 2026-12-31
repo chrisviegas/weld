@@ -38,14 +38,15 @@ end
 local commands = {}
 
 -- `cmd` for servers that a project may ship in its own node_modules, as nvim-lspconfig runs them.
-function M.project_cmd(cmd)
+---@param env? table<string, string>
+function M.project_cmd(cmd, env)
   local function start(dispatchers, config)
     local argv = vim.list_slice(cmd)
     local bin = config and config.root_dir and vim.fs.joinpath(config.root_dir, "node_modules/.bin", cmd[1])
     if bin and vim.fn.executable(bin) == 1 then
       argv[1] = bin
     end
-    return lsp.rpc.start(argv, dispatchers)
+    return lsp.rpc.start(argv, dispatchers, { env = env })
   end
   commands[start] = cmd
   return start
@@ -417,6 +418,7 @@ function M.setup()
     end,
   })
 
+  require("weld.lsp.float").setup()
   require("weld.lsp.rename").setup()
   api.nvim_create_user_command("WeldLspInfo", function()
     require("weld.lsp.config").pick()

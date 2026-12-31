@@ -599,6 +599,32 @@ function tests.markdown_shows_the_cursor_line_raw()
   vim.cmd("bwipeout!")
 end
 
+function tests.markdown_keeps_readonly_cursor_line_rendered()
+  vim.cmd.enew()
+  local buf = api.nvim_get_current_buf()
+  vim.bo[buf].buftype = "nofile"
+  api.nvim_buf_set_lines(buf, 0, -1, false, { "- item", "> quote", "&nbsp;dotenv\\_path" })
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].filetype = "markdown"
+  local ns = api.nvim_get_namespaces().weld_markdown
+  local function rows()
+    local seen = {}
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
+      seen[mark[2]] = true
+    end
+    return seen
+  end
+  wait("readonly rendered", function()
+    return rows()[0] and rows()[1]
+  end)
+  api.nvim_win_set_cursor(0, { 1, 0 })
+  api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+  vim.wait(100)
+  eq(true, rows()[0] and rows()[1], "marks stay on cursor line in readonly markdown")
+  eq({ 2, "nvic" }, { vim.wo.conceallevel, vim.wo.concealcursor }, "readonly conceal options")
+  vim.cmd("bwipeout!")
+end
+
 function tests.live_server()
   write("web/index.html", "<html><body>hi</body></html>")
   write("web/a b.css", "a{}")

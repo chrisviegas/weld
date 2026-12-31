@@ -220,11 +220,9 @@ local function symbols()
   return ok and text and text ~= "" and { text = text } or nil
 end
 
-local copilot_status = {} ---@type table<integer, string> client -> highlight
-
 local function copilot()
-  local client = vim.lsp.get_clients({ name = "copilot", bufnr = 0 })[1]
-  return client and { text = "\u{f4b8} ", hl = copilot_status[client.id] or "Root" } or nil
+  local status = package.loaded["weld.copilot"] and package.loaded["weld.copilot"].status()
+  return status and { text = "\u{f4b8} ", hl = ({ error = "Error", pending = "Warn" })[status] or "Root" } or nil
 end
 
 local function profiler()
@@ -318,10 +316,6 @@ function M.setup()
   on("BufWipeout", function(ev)
     counts[ev.buf] = nil
   end)
-  vim.lsp.handlers["didChangeStatus"] = function(_, result, ctx)
-    copilot_status[ctx.client_id] = result.kind ~= "Normal" and "Error" or result.busy and "Warn" or "Root"
-    vim.cmd.redrawstatus()
-  end
   api.nvim_create_autocmd("UIEnter", {
     group = group,
     once = true,

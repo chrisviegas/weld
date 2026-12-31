@@ -167,6 +167,43 @@ local ok, err = xpcall(function()
   client:stop(true)
   assert(vim.wait(2000, function() return not has("gd") and not has("<leader>cr") end, 10), "keys leave with the client")
 
+  -- rust: the root is the workspace cargo reports, also for a dependency opened from it
+  local workspace = tmp .. "/rust"
+  local real_path, runs = vim.env.PATH, tmp .. "/cargo-runs"
+  executable("cargo/cargo", {
+    'echo run >> "' .. runs .. '"',
+    'case "$*" in *broken*) echo "bad manifest" >&2; exit 101 ;; esac',
+    [[echo '{"workspace_root":"]] .. workspace .. [["}']],
+  })
+  executable("cargo/rustc", { 'echo "' .. tmp .. '/sysroot"' })
+  vim.env.PATH = tmp .. "/cargo:" .. real_path
+  write("rust/Cargo.toml", { "[workspace]" })
+  write("rust/crates/a/Cargo.toml", { "[package]" })
+  write("broken/Cargo.toml", { "[" })
+  local rust = assert(loadfile("lsp/rust_analyzer.lua"))()
+  local function rust_root(path)
+    local buf = vim.fn.bufadd(write(path, { "" }))
+    local found
+    rust.root_dir(buf, function(dir) found = dir end)
+    vim.wait(2000, function() return found end, 10)
+    return found
+  end
+  eq(rust_root("rust/crates/a/src/lib.rs"), workspace, "the workspace, not the crate")
+  eq(rust_root("rust/crates/a/src/main.rs"), workspace, "same crate again")
+  eq(vim.fn.readfile(runs), { "run" }, "cargo runs once for a crate")
+  local rust_id = assert(vim.lsp.start({ name = "rust_analyzer", cmd = server, root_dir = workspace }))
+  assert(vim.wait(2000, function() return #vim.lsp.get_clients({ name = "rust_analyzer" }) > 0 end, 10), "server started")
+  local std = "sysroot/lib/rustlib/src/rust/library/"
+  write(std .. "core/Cargo.toml", { "[package]" })
+  eq(rust_root(std .. "core/src/lib.rs"), workspace, "the standard library joins the open workspace")
+  eq(vim.fn.readfile(runs), { "run" }, "cargo is not asked about a library")
+  vim.lsp.get_client_by_id(rust_id):stop(true)
+  local reported = #notes
+  rust.root_dir(vim.fn.bufadd(write("broken/src/lib.rs", { "" })), function() error("no root for a broken manifest") end)
+  assert(vim.wait(2000, function() return #notes > reported end, 10), "a broken manifest is reported")
+  assert(notes[#notes]:find("bad manifest", 1, true), "with the message of cargo")
+  vim.env.PATH = real_path
+
   -- virtual environments
   local path = vim.env.PATH
   local first = executable("repo/.venv/bin/python", {})
@@ -175,6 +212,65 @@ local ok, err = xpcall(function()
   eq(vim.env.VIRTUAL_ENV, tmp .. "/repo/.venv", "VIRTUAL_ENV")
   require("weld.venv").activate({ python = second, type = "venv" }, source)
   eq(vim.env.PATH, tmp .. "/other/bin:" .. path, "the previous environment leaves PATH")
+
+  -- focused markdown floats stay rendered under the cursor (no raw &nbsp;, \_ or markdown markers)
+  local hover_opts = { focus_id = "weld_hover_conceal" }
+  local hover_lines = { "&nbsp;&nbsp;dotenv\\_path: `io.StringIO`", "- item" }
+  local hbuf, hwin = vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
+  vim.lsp.util.open_floating_preview(hover_lines, "markdown", hover_opts)
+  local md_ns = api.nvim_get_namespaces().weld_markdown
+  local function has_marks(row)
+    return md_ns and #api.nvim_buf_get_extmarks(hbuf, md_ns, { row, 0 }, { row, -1 }, {}) > 0
+  end
+  assert(vim.wait(2000, function() return has_marks(0) and has_marks(1) end, 20), "hover rendered")
+  api.nvim_win_set_cursor(hwin, { 1, 0 })
+  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
+  vim.wait(100)
+  eq({ vim.wo[hwin].conceallevel, vim.wo[hwin].concealcursor }, { 2, "nvic" }, "hover conceal options")
+  eq(has_marks(0), true, "inline code mark stays on cursor line")
+  api.nvim_win_set_cursor(hwin, { 2, 0 })
+  api.nvim_exec_autocmds("CursorMoved", { buffer = hbuf })
+  vim.wait(100)
+  eq(has_marks(1), true, "bullet mark stays on cursor line")
+  api.nvim_win_close(hwin, true)
+
+  -- a picture written inside the text leaves no hole: the Baseline icon is a dot in the color of its state
+  local picture = "(data:image/svg+xml;base64," .. string.rep("PHN2ZyB3", 200) .. ")"
+  local pbuf, pwin = vim.lsp.util.open_floating_preview({
+    "Sets the color", "", "![Baseline icon]" .. picture .. " _Widely available_", "", "![one](https://a.b/c.png) ![two]" .. picture,
+    "```css", "![Baseline icon](data:x)", "```",
+  }, "markdown", { focus_id = "weld_hover_picture" })
+  eq(api.nvim_buf_get_lines(pbuf, 2, 5, false), { "\u{25cf} _Widely available_", "", "![one](https://a.b/c.png) two" }, "no picture")
+  eq(api.nvim_buf_get_lines(pbuf, 6, 7, false), { "![Baseline icon](data:x)" }, "code is left alone")
+  local look_ns = api.nvim_get_namespaces().weld_baseline
+  eq(api.nvim_buf_get_extmarks(pbuf, look_ns, { 2, 0 }, { 2, -1 }, { details = true })[1][4].hl_group, "DiagnosticOk", "dot")
+  assert(api.nvim_win_get_width(pwin) < 60, "as wide as its text, not as the picture")
+  api.nvim_win_close(pwin, true)
+
+
+  -- scrolling an LSP float never leaves empty rows below the last line (even with wrapped lines)
+  local long_sig = "(method) def search(" .. string.rep('param: str = "default", ', 30) .. ") -> dict"
+  local tall_lines = { "```python", long_sig, "```", "---", "Combined search method." }
+  local sbuf, swin = vim.lsp.util.open_floating_preview(tall_lines, "markdown", { focus_id = "weld_hover_scroll", max_height = 6 })
+  vim.wait(100)
+  local function visible_below(win, buf)
+    local view = api.nvim_win_call(win, vim.fn.winsaveview)
+    local sr, lr = view.topline - 1, api.nvim_buf_line_count(buf) - 1
+    while sr < lr and api.nvim_win_text_height(win, { start_row = sr, end_row = sr }).all == 0 do
+      sr = sr + 1
+    end
+    return api.nvim_win_text_height(win, { start_row = sr, start_vcol = view.skipcol }).all
+  end
+  require("weld.noice").scroll(50)
+  vim.wait(100)
+  eq(visible_below(swin, sbuf), api.nvim_win_get_height(swin), "noice.scroll stops with bottom line at bottom")
+  vim.lsp.util.open_floating_preview(tall_lines, "markdown", { focus_id = "weld_hover_scroll" })
+  api.nvim_win_call(swin, function()
+    vim.fn.winrestview({ topline = api.nvim_buf_line_count(sbuf), lnum = api.nvim_buf_line_count(sbuf), skipcol = 0 })
+  end)
+  api.nvim_exec_autocmds("CursorMoved", { buffer = sbuf })
+  eq(visible_below(swin, sbuf), api.nvim_win_get_height(swin), "focused float settles with no empty rows below")
+  api.nvim_win_close(swin, true)
 
   vim.fn.delete(tmp, "rf")
 end, debug.traceback)

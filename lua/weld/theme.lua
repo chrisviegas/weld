@@ -313,7 +313,17 @@ function M.load_aether(name)
   aether.apply(name, colors)
 end
 
+--- The colorscheme's own background, which transparency takes from Normal.
+function M.background()
+  return state.background and state.background[vim.g.colors_name]
+end
+
 local function transparent()
+  local bg = api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+  if not bg and uv.fs_stat(state.path) then -- a theme that is transparent by itself: the terminal's color shows
+    bg = api.nvim_get_color_by_name(M.palette().background)
+  end
+  state.background = { [vim.g.colors_name or ""] = bg }
   for _, name in ipairs(state.transparent and TRANSPARENT_GROUPS or {}) do
     local hl = api.nvim_get_hl(0, { name = name, link = false })
     hl.bg = nil

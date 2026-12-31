@@ -1223,10 +1223,10 @@ local function replacements(marks, count)
   return groups
 end
 
----Put the marks on screen, leaving the cursor line (or the selection) as source.
+---Put the marks on screen, leaving the cursor line (or the selection) as source in editable buffers.
 local function display(state, win, mode)
   local first, last = -1, -1
-  if state.buf == api.nvim_get_current_buf() then
+  if state.buf == api.nvim_get_current_buf() and vim.bo[state.buf].modifiable then
     first = api.nvim_win_get_cursor(win)[1] - 1
     last = first
     if mode == "v" or mode == "V" or mode == "\22" then
@@ -1298,14 +1298,15 @@ local function run(state, force)
     return
   end
   local mode = fn.mode(true)
+  local readonly = not vim.bo[buf].modifiable
   local render = state.enabled
-    and (state.all_modes or mode == "n" or mode == "c" or mode == "t")
+    and (state.all_modes or readonly or mode == "n" or mode == "c" or mode == "t")
     and api.nvim_win_call(win, fn.winsaveview).leftcol == 0
     and not vim.wo[win].diff
   local wins = fn.win_findbuf(buf)
   for _, w in ipairs(wins) do
-    set_wo(w, "conceallevel", render and 3 or vim.go.conceallevel)
-    set_wo(w, "concealcursor", render and "" or vim.go.concealcursor)
+    set_wo(w, "conceallevel", render and (readonly and 2 or 3) or vim.go.conceallevel)
+    set_wo(w, "concealcursor", render and (readonly and "nvic" or "") or vim.go.concealcursor)
   end
   if not render then
     return clear(state)

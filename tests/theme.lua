@@ -34,7 +34,7 @@ local function plugin(path, name)
     vim.g.colors_name = "%s"
     local opts = require("%s").opts
     if opts.light then vim.o.background = "light" end
-    vim.api.nvim_set_hl(0, "Normal", { fg = "#111111", bg = "#222222" })
+    vim.api.nvim_set_hl(0, "Normal", { fg = "#111111", bg = not opts.clear and "#222222" or nil })
     vim.api.nvim_set_hl(0, "String", { fg = opts.string or "#333333" })
     vim.api.nvim_set_hl(0, "FlashLabel", { fg = "#444444" })
   ]]):format(name, name))

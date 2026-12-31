@@ -7,7 +7,7 @@ local ENSURE_INSTALLED = {
   "bash", "c", "diff", "html", "javascript", "jsdoc", "json", "lua", "luadoc", "luap", "markdown", "markdown_inline",
   "printf", "python", "query", "regex", "toml", "tsx", "typescript", "vim", "vimdoc", "xml", "yaml",
   "dockerfile", "git_config", "gitcommit", "git_rebase", "gitignore", "gitattributes", "go", "gomod", "gowork", "gosum",
-  "json5", "ninja", "rst", "sql",
+  "json5", "ninja", "rst", "sql", "css", "scss",
 }
 
 -- Derived from nvim-treesitter (Apache-2.0): plugin/filetypes.lua
@@ -31,11 +31,11 @@ local FILETYPES = {
   xml = { "xsd", "xslt", "svg" }, xresources = { "xdefaults" },
 }
 
-local installed, queries = nil, {}
+local installed, queries, files = nil, {}, {}
 
 -- Forget which parsers and queries exist, e.g. after an installation
 function M.refresh()
-  installed, queries = nil, {}
+  installed, queries, files = nil, {}, {}
   vim.o.rtp = vim.o.rtp -- Neovim skips directories that did not exist when it last read the runtimepath
 end
 
@@ -45,7 +45,7 @@ function M.have(what, query)
   what = what or api.nvim_get_current_buf()
   what = type(what) == "number" and vim.bo[what].filetype or what
   local lang = ts.language.get_lang(what)
-  installed = installed or require("weld.treesitter.install").installed(true)
+  installed = installed or require("weld.treesitter.install").installed()
   if not lang or not installed[lang] then
     return false
   end
@@ -54,9 +54,45 @@ function M.have(what, query)
   end
   local key = lang .. ":" .. query
   if queries[key] == nil then
-    queries[key] = ts.query.get(lang, query) ~= nil
+    local ok, ret = pcall(ts.query.get, lang, query)
+    queries[key] = ok and ret ~= nil
   end
   return queries[key]
+end
+
+local probes = 0
+
+-- Whether our queries fit a parser. It is loaded under another name: Neovim never replaces a parser it has loaded.
+local function fits(file, lang)
+  probes = probes + 1
+  local name = ("weld_probe_%d_%s"):format(probes, lang)
+  if not pcall(ts.language.add, name, { path = file, symbol_name = lang }) then
+    return false
+  end
+  local seen = { locals = true } -- weld does not use these
+  for _, scm in ipairs(api.nvim_get_runtime_file("queries/" .. lang .. "/*.scm", true)) do
+    local query = vim.fn.fnamemodify(scm, ":t:r")
+    if not seen[query] then
+      seen[query] = true
+      local text = vim.iter(ts.query.get_files(lang, query)):map(vim.fn.readfile):flatten():join("\n")
+      if not pcall(ts.query.parse, name, text) then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- The parser to load: the one of our revision, else any that our queries fit (often Neovim's own), else false
+local function parser_file(lang)
+  if files[lang] == nil then
+    files[lang] = require("weld.treesitter.install").current(lang)
+      or vim.iter(api.nvim_get_runtime_file("parser/" .. lang .. ".so", true)):find(function(file)
+        return fits(file, lang)
+      end)
+      or false
+  end
+  return files[lang]
 end
 
 function M.indentexpr()
@@ -92,6 +128,9 @@ local function attach(buf)
   end
   if M.have(ft, "indents") then
     M.set_default("indentexpr", "v:lua.require'weld.treesitter'.indentexpr()")
+    if ft == "html" then
+      M.set_default("indentkeys", "o,O,!^F,0},0=</") -- the runtime's also move the line one is leaving
+    end
   end
   -- FileType may fire again after a server that provides folds attached
   local lsp = #vim.lsp.get_clients({ bufnr = buf, method = "textDocument/foldingRange" }) > 0
@@ -111,6 +150,24 @@ local function attach(buf)
             require("weld.treesitter.move").move(capture, dir == "Next", edge == "End")
           end, { buffer = buf, silent = true, desc = ("%s %s %s"):format(dir, name, edge) })
         end
+      end
+    end
+  end
+end
+
+-- Use parsers that were just installed in the buffers already open, for the languages inside them too
+function M.reload()
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and M.have(buf) then
+      if ts.highlighter.active[buf] then
+        ts.get_parser(buf):invalidate(true)
+        ts.stop(buf)
+        ts.start(buf)
+      else
+        local win = vim.fn.bufwinid(buf)
+        api[win == -1 and "nvim_buf_call" or "nvim_win_call"](win == -1 and buf or win, function()
+          attach(buf)
+        end)
       end
     end
   end
@@ -204,11 +261,25 @@ local function setup_commands()
 end
 
 function M.setup()
-  -- Under another NVIM_APPNAME the parsers' site directory is not on the runtimepath yet
-  local rtp, site = vim.opt.rtp:get(), require("weld.treesitter.install").dir
-  if not vim.tbl_contains(rtp, site) then
-    table.insert(rtp, 2, site)
-    vim.opt.rtp = rtp
+  vim.opt.rtp:prepend(require("weld.treesitter.install").dir)
+  local add, start = ts.language.add, ts.start
+  ts.language.add = function(lang, opts)
+    if opts and opts.path or not require("weld.treesitter.parsers")[lang] then
+      return add(lang, opts)
+    end
+    local file = parser_file(lang)
+    if not file and #api.nvim_get_runtime_file("parser/" .. lang .. ".so", false) > 0 then
+      -- Raised like any other parser that cannot be loaded: injections only skip a language on an error
+      error(("The %s parser does not fit weld's queries, see :TSUpdate"):format(lang), 0)
+    end
+    return add(lang, file and vim.tbl_extend("force", opts or {}, { path = file }) or opts)
+  end
+  -- Only the ftplugins in $VIMRUNTIME call it without a buffer, and they expect a parser that always works
+  ts.start = function(buf, lang)
+    if buf then
+      return start(buf, lang)
+    end
+    pcall(start, nil, lang)
   end
 
   for lang, ft in pairs(FILETYPES) do
@@ -255,7 +326,7 @@ function M.setup()
   setup_bigfile()
   setup_commands()
 
-  for _, option in ipairs({ "indentexpr", "foldmethod", "foldexpr" }) do
+  for _, option in ipairs({ "indentexpr", "indentkeys", "foldmethod", "foldexpr" }) do
     globals[option] = vim.o[option]
   end
   -- Ours must run after the runtime's ftplugin and indent scripts
@@ -268,11 +339,13 @@ function M.setup()
   })
 
   local install = vim.schedule_wrap(function()
-    local missing = vim.tbl_filter(function(lang)
-      return not M.have(lang)
-    end, ensure)
-    if #missing > 0 then
-      require("weld.treesitter.install").install(missing)
+    if vim.env.WELD_NO_PARSER_INSTALL then -- the tests stay offline
+      return
+    end
+    local parsers = require("weld.treesitter.install")
+    local outdated = parsers.outdated(vim.list.unique(vim.list_extend(ensure, vim.tbl_keys(parsers.installed()))))
+    if #outdated > 0 then
+      parsers.install(outdated)
     end
   end)
   if vim.v.vim_did_enter == 1 then

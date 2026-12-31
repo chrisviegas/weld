@@ -108,8 +108,6 @@ return function()
             git.info("Pruned remote " .. name)
           end
         end },
-        { "P", "Prune stale refspecs" },
-        { "b", "Update default branch" },
         { "z", "Unshallow remote", unshallow },
       },
     },

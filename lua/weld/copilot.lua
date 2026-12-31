@@ -25,8 +25,51 @@ local function notify(message, level)
 end
 
 local function completion_open()
-  local completion = package.loaded["weld.completion"]
-  return vim.fn.pumvisible() == 1 or (completion and completion.is_open()) or false
+  -- Only hide during Neovim's native pum (like copilot.lua + blink.cmp); weld.completion sits below the line.
+  return vim.fn.pumvisible() == 1
+end
+
+local statuses = {} ---@type table<integer, "ok" | "pending" | "error">
+
+local function redraw_status()
+  vim.schedule(function()
+    vim.cmd.redrawstatus()
+  end)
+end
+
+--- Update cached status from `didChangeStatus` / `statusNotification` LSP notifications.
+function M.on_status(err, res, ctx)
+  if err or type(res) ~= "table" or not ctx or not ctx.client_id then return end
+  local state
+  if (res.kind and res.kind ~= "Normal") or res.status == "Warning" or res.status == "Error" then
+    state = "error"
+  elseif res.busy or res.status == "InProgress" then
+    state = "pending"
+  else
+    state = "ok"
+  end
+  if statuses[ctx.client_id] ~= state then
+    statuses[ctx.client_id] = state
+    redraw_status()
+  end
+end
+
+--- Status of Copilot for `buf` (default current): "ok", "pending", "error", or nil when off/detached.
+function M.status(buf)
+  buf = buf or 0
+  local clients = vim.lsp.get_clients({ name = "copilot", bufnr = buf })
+  if #clients > 0 then
+    return statuses[clients[1].id] or "ok"
+  end
+  if M.is_enabled()
+    and vim.api.nvim_buf_is_valid(buf)
+    and vim.b[buf].copilot_buffer ~= "detached"
+    and vim.bo[buf].buflisted
+    and vim.bo[buf].buftype == ""
+  then
+    return "pending"
+  end
+  return nil
 end
 
 local function completor()
@@ -269,6 +312,7 @@ end
 
 function M.disable()
   vim.g.copilot_on = false
+  statuses = {}
   vim.lsp.inline_completion.enable(false)
   local clients = vim.lsp.get_clients({ name = "copilot" })
   for _, client in ipairs(clients) do
@@ -315,6 +359,7 @@ function M.attach(opts)
   local config = vim.deepcopy(vim.lsp.config["copilot"])
   config.root_dir = vim.fs.root(0, config.root_markers)
   vim.lsp.start(config, { bufnr = 0 })
+  redraw_status()
 end
 
 function M.detach()
@@ -322,6 +367,7 @@ function M.detach()
     vim.lsp.buf_detach_client(0, c.id)
     vim.b.copilot_buffer = "detached"
   end
+  redraw_status()
 end
 
 -- Commands -----------------------------------------------------------------------------------
@@ -543,6 +589,7 @@ function M.setup()
         vim.keymap.set("i", key[1], function() return key[2]() and "" or key[1] end,
           { buffer = args.buf, expr = true, silent = true, desc = "[copilot] " .. key[3] })
       end
+      redraw_status()
     end,
   })
   vim.api.nvim_create_autocmd("LspDetach", {
@@ -551,6 +598,12 @@ function M.setup()
       local client = vim.lsp.get_client_by_id(args.data.client_id)
       if not client or client.name ~= "copilot" then return end
       for _, key in ipairs(KEYS) do pcall(vim.keymap.del, "i", key[1], { buffer = args.buf }) end
+      local remaining = 0
+      for b in pairs(client.attached_buffers or {}) do
+        if b ~= args.buf then remaining = remaining + 1 end
+      end
+      if remaining == 0 then statuses[client.id] = nil end
+      redraw_status()
     end,
   })
 

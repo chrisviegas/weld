@@ -16,6 +16,7 @@ local Tree = require("weld.git.tree")
 
 local ns = api.nvim_create_namespace("gitsigns_diff_patch")
 local ns_header = api.nvim_create_namespace("gitsigns_patch_header")
+local DOT = #"● " -- in front of the title of a section
 local ns_filler = api.nvim_create_namespace("gitsigns_patch_filler")
 local ns_fold = api.nvim_create_namespace("gitsigns_patch_fold")
 
@@ -494,12 +495,12 @@ local function set_header_lines(buf, lnum, row)
   local lines
   if row.section then
     -- The real anchor provides the bottom padding of the section banner.
-    lines = { { { row.section.title, row.section.line_hl or "Title" } } }
+    lines = { { { row.section.title:sub(1, DOT), "WeldAccent" }, { row.section.title:sub(DOT + 1), "WeldGitTitle" } } }
     if section_topfill(lnum) > 1 then
       table.insert(lines, 1, blank)
     end
   else
-    lines = { { { row.file.title, "Title" } }, blank }
+    lines = { { { row.file.title, "WeldGitTitle" } }, blank }
     if file_topfill(lnum) > 2 then
       table.insert(lines, 1, blank)
     end
@@ -595,16 +596,17 @@ end
 local function highlight_heading(buf, row, label, indent)
   api.nvim_buf_set_extmark(buf, ns_header, row, 0, {
     end_col = indent + (label.status_col or #label.title),
-    hl_group = label.line_hl or "Title",
-    line_hl_group = label.line_hl,
+    hl_group = "WeldGitTitle",
     virt_text = #label.stats > 0 and label.stats or nil,
     virt_text_pos = "right_align",
-    hl_mode = label.line_hl and "combine" or nil,
   })
+  if vim.startswith(label.title, "●") then
+    api.nvim_buf_set_extmark(buf, ns_header, row, indent, { end_col = indent + DOT, hl_group = "WeldAccent", priority = 5000 })
+  end
   if label.status_col then
     api.nvim_buf_set_extmark(buf, ns_header, row, indent + label.status_col, {
       end_col = indent + #label.title,
-      hl_group = "Comment",
+      hl_group = "WeldFaint",
     })
   end
 end
@@ -621,34 +623,21 @@ local function render_heading(buf, heading)
     indent = math.min(indent, math.max(0, heading.width - text_width))
   end
 
-  local separator = ""
-  if (heading.above or heading.below) and not label.line_hl then
-    separator = string.rep("─", heading.width)
-  end
-
+  -- Air above and below, where the buffer has a filler row.
   local lines = {}
   if heading.above then
-    lines[1] = separator
+    lines[1] = ""
   end
 
   local title_row = #lines
   lines[title_row + 1] = string.rep(" ", indent) .. label.title
   if heading.below then
-    lines[#lines + 1] = separator
+    lines[#lines + 1] = ""
   end
 
   vim.bo[buf].modifiable = true
   api.nvim_buf_clear_namespace(buf, ns_header, 0, -1)
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  for row = 0, #lines - 1 do
-    if row ~= title_row then
-      api.nvim_buf_set_extmark(buf, ns_header, row, 0, {
-        end_col = #separator,
-        hl_group = label.line_hl or "WinSeparator",
-        line_hl_group = label.line_hl,
-      })
-    end
-  end
   highlight_heading(buf, title_row, label, indent)
   vim.bo[buf].modifiable = false
 end
@@ -1377,12 +1366,11 @@ function PatchView:capture_source(source)
   return capture
 end
 
-local function header_stats(added, removed, binary, padding_hl)
+local function header_stats(added, removed, binary)
   local stats = Tree.diffstat(added, removed, binary)
   if #stats > 0 then
-    local hl = padding_hl or "Normal"
-    table.insert(stats, 1, { "  ", hl })
-    stats[#stats + 1] = { " ", hl }
+    table.insert(stats, 1, { "  ", "Normal" })
+    stats[#stats + 1] = { " ", "Normal" }
   end
   return stats
 end
@@ -1395,9 +1383,8 @@ local function section_label(kind, entries)
     binary = binary or entry.added == nil
   end
   return {
-    title = kind == "staged" and "  Staged changes" or "  Unstaged changes",
-    stats = header_stats(added, removed, binary, "StatusLine"),
-    line_hl = "StatusLine",
+    title = kind == "staged" and "● Staged changes" or "● Unstaged changes",
+    stats = header_stats(added, removed, binary),
   }
 end
 

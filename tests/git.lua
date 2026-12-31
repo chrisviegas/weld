@@ -1,4 +1,4 @@
--- Regression checks for git signs, staging, neogit and diffview.
+-- Regression checks for git signs, staging, the git page and diffview.
 -- nvim --headless -u nvim-config/init.lua --cmd 'set columns=120 lines=40' "+luafile tests/git.lua" +qa!
 local clip = { { "" }, "v" }
 local function copy(lines, regtype)
@@ -30,6 +30,28 @@ local function eq(expected, actual, what)
   end
 end
 
+check("rows of a panel", function()
+  local look = require("weld.git.look")
+  local function text(row, room)
+    local chunks, from, to = look.layout(row, room)
+    local line = table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
+    eq(room, api.nvim_strwidth(line), line)
+    return line, line:sub((from or 0) + 1, to)
+  end
+  local row = { { "* " }, { "new_name.lua", cut = "tail" }, { "  " }, { "lua/some/old", cut = "head" }, right = { { "+1 M" } } }
+  eq({ "* new_name.lua  lua/some/old    +1 M", "new_name.lua" }, { text(row, 36) })
+  eq({ "* new_name.lua  …e/old  +1 M", "new_name.lua" }, { text(row, 28) }) -- the last one gives way first
+  eq({ "* new_na…  …e/old  +1 M", "new_na…" }, { text(row, 23) })
+  text(row, 9)
+  eq("", look.fit("long", 0))
+end)
+
+check("prose fits the pane", function()
+  local fold = require("weld.git.show").fold
+  eq({ { { "  " }, { "one two three four" } }, { { "  five six" } } }, fold({ { { "  " }, { "one two three four five six" } } }, 24))
+  eq({ { { "x", "Title" } }, {}, { { ("y"):rep(40) } } }, fold({ { { "x", "Title" } }, {}, { { ("y"):rep(40) } } }, 24))
+end)
+
 local dir
 local function sh(...)
   local r = vim.system({ "git", ... }, { cwd = dir }):wait()
@@ -46,9 +68,10 @@ local function repo()
   dir = vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/")) .. "/repo" .. vim.uv.hrtime()
   vim.fn.mkdir(dir, "p")
   sh("init", "-q", "-b", "main")
-  sh("config", "user.name", "T")
-  sh("config", "user.email", "t@example.com")
-  sh("config", "commit.gpgsign", "false")
+  -- One write instead of a process per setting, and no upkeep process after every commit.
+  local f = assert(io.open(dir .. "/.git/config", "a"))
+  f:write("[user]\n\tname = T\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n")
+  f:close()
 end
 local function wait(fn, what)
   assert(vim.wait(5000, fn, 10), "timeout: " .. (what or ""))
@@ -75,10 +98,22 @@ end
 local function index(name)
   return sh("show", ":" .. (name or "f.txt"))
 end
+local function index_stamp()
+  local s = vim.uv.fs_stat(dir .. "/.git/index")
+  return s and { s.ino, s.size, s.mtime.sec, s.mtime.nsec }
+end
 local function act(cmd)
-  local before = index()
+  local before, stamp = index(), index_stamp()
   vim.cmd("silent " .. cmd)
-  wait(function() return index() ~= before end, cmd)
+  wait(function()
+    -- Ask git only after the index file was replaced: a process for every look costs more than the action.
+    local now = index_stamp()
+    if vim.deep_equal(now, stamp) then
+      return false
+    end
+    stamp = now
+    return index() ~= before
+  end, cmd)
   wait(settled, "settle after " .. cmd)
 end
 local function lines(n, edits, no_eol)
@@ -316,7 +351,7 @@ check("blame", function()
   wait(function() return vim.bo.filetype == "gitsigns-blame" end)
   local text = api.nvim_buf_get_lines(0, 0, -1, true)
   eq(3, #text)
-  assert(text[1]:match("^╺ %x+ T +%d+%-%d+%-%d+$"), text[1])
+  assert(text[1]:match("^ %x+ T +%d+%-%d+%-%d+$"), text[1])
   assert(text[2]:find("Not Committed Yet"), text[2])
   vim.cmd.quit()
 end)
@@ -404,7 +439,7 @@ check("conflicts and submodules", function()
   eq({ 0, 1, 0, dir }, { vim.b.gitsigns_status_dict.added, vim.b.gitsigns_status_dict.changed, vim.b.gitsigns_status_dict.removed, vim.b.gitsigns_status_dict.root })
 end)
 
--- Neogit --------------------------------------------------------------------------------------
+-- The git page ---------------------------------------------------------------------------------
 local refreshes, questions, answer = 0, {}, 1
 api.nvim_create_autocmd("User", { pattern = "NeogitStatusRefreshed", callback = function()
   refreshes = refreshes + 1
@@ -426,14 +461,14 @@ local function on(what, nth)
     if l:find(what, 1, true) then
       nth = (nth or 1) - 1
       if nth == 0 then
-        vim.cmd("normal! zv")
-        return api.nvim_win_set_cursor(0, { i, 0 })
+        api.nvim_win_set_cursor(0, { i, 0 })
+        return api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
       end
     end
   end
   error("no line with " .. what .. " in\n" .. text())
 end
---- Press keys and wait until the status buffer was drawn again.
+--- Press keys and wait until the page was read again.
 local function change(keys)
   local before = refreshes
   press(keys)
@@ -447,10 +482,32 @@ local function read(name)
   f:close()
   return s
 end
+local function porcelain()
+  return sh("status", "--porcelain")
+end
 
---- A repository with `files` ({name, head, index, work}; false means no file) in a status buffer.
+--- Open the page on the repository.
+local function page(room)
+  vim.cmd("silent! tabonly! | silent! %bwipeout!")
+  wait(function() return not require("weld.git.home").is_open() end, "the page before")
+  questions, answer = {}, 1
+  local before = refreshes
+  require("weld.neogit").open({ cwd = dir, room = room or "Changes" })
+  wait(function() return refreshes > before and vim.bo.filetype == "WeldGit" end, "page")
+  vim.wait(300)
+end
+--- Go to the diff of the row under the cursor, and to the line with this text.
+local function in_diff(what)
+  if vim.bo.filetype == "WeldGit" then
+    press("<tab>")
+  end
+  eq("WeldGitDiff", vim.bo.filetype)
+  wait(function() return text():find(what, 1, true) end, "diff with " .. what)
+  on(what)
+end
+
+--- The page of a repository with `files` ({name, head, index, work}; false means no file).
 local function status(files)
-  vim.cmd("silent! %bwipeout!")
   repo()
   write("base", "base\n")
   for _, stage in ipairs({ 2, 3, 4 }) do
@@ -468,44 +525,67 @@ local function status(files)
       sh("commit", "-qm", "first")
     end
   end
-  questions, answer = {}, 1
-  local before = refreshes
-  require("weld.neogit").open({ cwd = dir })
-  wait(function() return refreshes > before and vim.bo.filetype == "NeogitStatus" end, "status")
-end
-local function porcelain()
-  return sh("status", "--porcelain")
+  page()
 end
 
 local two = lines(20, { [2] = "TWO", [18] = "X" })
-check("neogit stages and unstages", function()
-  status({ { "f.txt", lines(20), lines(20), two }, { "g.txt", nil, nil, "new\n" } })
+check("the page stages and unstages files, hunks and lines", function()
+  status({ { "f.txt", lines(20), lines(20), two }, { "g.txt", nil, nil, "new\n" }, { "h.txt", nil, nil, "1\n2\n3\n" } })
   on("f.txt")
-  press("<tab>")
-  wait(function() return text():find("+TWO", 1, true) end, "diff")
-  on("+X")
+  in_diff("X")
   change("s")
   eq(lines(20, { [18] = "X" }), index(), "one hunk")
-  on("+TWO")
+  in_diff("TWO")
   press("V")
   change("s")
   eq(lines(20, { [2] = "l2\nTWO", [18] = "X" }), index(), "one line")
-  on("Staged changes")
+  require("weld.git.home").focus()
+  on("Staged")
   change("u")
-  eq(" M f.txt\n?? g.txt\n", porcelain())
+  eq(" M f.txt\n?? g.txt\n?? h.txt\n", porcelain(), "a whole section")
+  on("h.txt")
+  in_diff("2")
+  press("V")
+  change("s")
+  eq("2\n", index("h.txt"), "a line of a new file")
+  eq("1\n2\n3\n", read("h.txt"))
+  require("weld.git.home").focus()
+  on("Staged")
+  change("u")
   on("g.txt")
   change("s")
-  eq(" M f.txt\nA  g.txt\n", porcelain())
+  eq(" M f.txt\nA  g.txt\n?? h.txt\n", porcelain())
   change("S")
-  eq("M  f.txt\nA  g.txt\n", porcelain())
+  eq("M  f.txt\nA  g.txt\nA  h.txt\n", porcelain())
   change("U")
-  eq(" M f.txt\n?? g.txt\n", porcelain())
-  change("<c-s>")
-  eq("M  f.txt\nA  g.txt\n", porcelain())
+  eq(" M f.txt\n?? g.txt\n?? h.txt\n", porcelain())
+  on("f.txt")
+  change("2s")
+  eq("M  f.txt\nA  g.txt\n?? h.txt\n", porcelain(), "a count")
+  change(".")
+  eq("M  f.txt\nA  g.txt\nA  h.txt\n", porcelain(), "again")
+  on("f.txt")
+  press("Vj")
+  change("u")
+  eq(" M f.txt\nA  h.txt\n?? g.txt\n", porcelain(), "a selection")
   eq({}, questions, "nothing to confirm")
 end)
 
-check("neogit discards", function()
+check("the page is read once after an action here, and again after a change from outside", function()
+  status({ { "f.txt", lines(20), lines(20), two }, { "g.txt", "g\n", "g\n", "G\n" } })
+  local before = refreshes
+  on("f.txt")
+  change("s")
+  vim.wait(300)
+  eq(1, refreshes - before, "reads after staging")
+  before = refreshes
+  sh("add", "g.txt")
+  wait(function() return refreshes > before end, "refresh after git add outside")
+  wait(function() return text():find("Staged  2", 1, true) end, "g.txt is staged here too")
+  eq("M  f.txt\nM  g.txt\n", porcelain())
+end)
+
+check("the page discards, and asks first", function()
   status({
     { "a.txt", lines(20), lines(20), two },
     { "both.txt", lines(20), lines(20, { [2] = "INDEX" }), lines(20, { [2] = "INDEX", [18] = "WORK" }) },
@@ -516,16 +596,15 @@ check("neogit discards", function()
   answer = 2
   on("a.txt")
   press("x")
-  wait(function() return #questions == 1 end)
-  eq('Discard "a.txt"?', questions[1])
+  wait(function() return #questions == 1 end, "question")
+  eq("Discard a.txt? This cannot be undone.", questions[1])
   eq(two, read("a.txt"), "refused")
   answer = 1
-  press("<tab>")
-  wait(function() return text():find("+TWO", 1, true) end, "diff")
-  on("+TWO")
+  in_diff("TWO")
   change("x")
-  eq("Discard hunk?", questions[2])
+  eq("Discard this hunk? This cannot be undone.", questions[2])
   eq(lines(20, { [18] = "X" }), read("a.txt"))
+  require("weld.git.home").focus()
   on("a.txt")
   change("x")
   eq(lines(20), read("a.txt"))
@@ -539,14 +618,13 @@ check("neogit discards", function()
   on("new.txt")
   change("x")
   eq(nil, vim.uv.fs_stat(dir .. "/new.txt"))
-  on("d/")
+  on("untracked.txt")
   change("x")
-  eq('Recursively discard "d/"?', questions[#questions])
   eq(nil, vim.uv.fs_stat(dir .. "/d"))
   eq(" M both.txt\n", porcelain())
 end)
 
-check("neogit commits with the message written here", function()
+check("the page commits with the message written here, and undoes it", function()
   status({ { "f.txt", "a\n", "b\n" } })
   press("c")
   wait(function() return vim.bo.filetype == "NeogitPopup" end, "commit popup")
@@ -559,6 +637,37 @@ check("neogit commits with the message written here", function()
   wait(function() return refreshes > before end, "commit")
   eq("written in nvim\n", sh("log", "-1", "--format=%s"))
   eq("", porcelain())
+  wait(function() return vim.bo.filetype == "WeldGit" end, "back in the list")
+  vim.wait(300)
+  change("u")
+  eq({ 'Undo commit "written in nvim"? Its changes stay staged.' }, questions)
+  eq("first\n", sh("log", "-1", "--format=%s"))
+  eq("M  f.txt\n", porcelain())
+  change("<c-r>")
+  eq("written in nvim\n", sh("log", "-1", "--format=%s"))
+  eq("", porcelain())
+end)
+
+check("what undo and redo find in the reflog", function()
+  local find = require("weld.git.undo").find
+  local function entries(...)
+    local out = {}
+    for i, what in ipairs({ ... }) do
+      out[i] = { oid = tostring(i), text = what }
+    end
+    return out
+  end
+  eq("move", find(entries("rebase (finish): returning to refs/heads/x", "rebase (pick): b", "rebase (start): checkout y", "commit: b", "commit: a")).kind)
+  eq("4", find(entries("rebase (finish): returning to refs/heads/x", "rebase (pick): b", "rebase (start): checkout y", "commit: b")).from)
+  eq({ "main", "x" }, (function(a) return { a.from, a.to } end)(find(entries("checkout: moving from main to x", "commit: a"))))
+  -- One undone: undo goes one further back, redo brings it again.
+  local undone = entries("weld undo: moving to 1", "commit: b", "commit: a", "commit (initial): base")
+  eq('commit "a"', find(undone).label)
+  eq('commit "b"', find(undone, true).label)
+  -- After something new there is nothing to redo.
+  eq(nil, find(entries("commit: c", "weld undo: moving to 1", "commit: b", "commit: a"), true))
+  eq('commit "b"', find(entries("weld redo: moving", "weld undo: moving", "commit: b", "commit: a")).label)
+  eq(nil, find(entries("commit (initial): base")))
 end)
 
 --- A repository with a commit for each name (a file of that name), oldest first.
@@ -575,27 +684,141 @@ end
 local function log(ref)
   return (vim.trim(sh("log", "--format=%s", ref or "HEAD")):gsub("\n", " "))
 end
---- Open a popup of the status buffer, press a key of it and answer its questions.
-local function act(on_line, popup, key, ...)
-  vim.cmd("silent! %bwipeout!")
-  local before = refreshes
-  require("weld.neogit").open({ cwd = dir })
-  wait(function() return refreshes > before and vim.bo.filetype == "NeogitStatus" end, "status")
-  if on_line then
-    on(on_line)
-  end
-  local answers, ask = { ... }, require("weld.neogit.ask")
+--- Answer the questions that keys ask.
+local function answering(answers, run)
+  local ask = require("weld.neogit.ask")
   local pick, input = ask.pick, ask.input
   ask.pick = function() return table.remove(answers, 1) end
   ask.input = ask.pick
-  press(popup)
-  wait(function() return vim.bo.filetype == "NeogitPopup" end, "popup " .. popup)
-  change(key)
+  local ok, err = pcall(run)
   ask.pick, ask.input = pick, input
+  assert(ok, err)
   eq({}, answers, "answers not asked for")
 end
+--- Open a menu of the page, press a key of it and answer its questions.
+local function act(on_line, popup, key, ...)
+  page("Commits")
+  if on_line then
+    on(on_line)
+  end
+  answering({ ... }, function()
+    press(popup)
+    wait(function() return vim.bo.filetype == "NeogitPopup" end, "popup " .. popup)
+    change(key)
+  end)
+end
 
-check("neogit moves branches and commits", function()
+check("the message of a commit is folded until asked for", function()
+  commits("a")
+  write("a", "two\n")
+  sh("commit", "-qam", "subject", "-m", "the long story")
+  page("Commits")
+  on("subject")
+  press("<tab>")
+  wait(function() return text():find("Message", 1, true) end, "the folded message")
+  assert(not text():find("the long story", 1, true), "it starts folded")
+  press("za")
+  assert(text():find("the long story", 1, true), "za opens it")
+  on("Message")
+  press("<cr>")
+  assert(not text():find("the long story", 1, true), "<cr> on its row closes it")
+end)
+
+check("the page rewrites commits with one key", function()
+  commits("a", "b", "c", "d")
+  write("a", "not committed\n")
+  page("Commits")
+  on(" c ")
+  change("<a-j>")
+  eq("d b c a base", log(), "moved down")
+  change("<a-k>")
+  eq("d c b a base", log(), "moved up, still on it")
+  on(" c ")
+  change("J")
+  eq("d b a base", log(), "joined with the one below")
+  eq("b\n\nc\n\n", sh("log", "-1", "--format=%B", "HEAD~1"), "both messages")
+  change("u")
+  eq("d c b a base", log(), "undone")
+  on(" d ")
+  press("Vj")
+  change("J")
+  eq("c b a base", log(), "a selection becomes one")
+  on(" b ")
+  change("x")
+  eq('Drop "b"?', questions[#questions])
+  eq("c a base", log())
+  eq(" M a\n", porcelain(), "what is not committed stays")
+  eq("not committed\n", read("a"))
+end)
+
+check("a commit that the remote has is not rewritten without asking", function()
+  commits("a", "b")
+  local origin = dir .. ".git"
+  sh("init", "-q", "--bare", origin)
+  sh("remote", "add", "origin", origin)
+  sh("push", "-q", "-u", "origin", "HEAD:refs/heads/main")
+  page("Commits")
+  answer = 2
+  on(" b ")
+  press("J")
+  wait(function() return #questions == 1 end, "question")
+  eq("It is in origin/main already. Rewrite it anyway?", questions[1])
+  eq("b a base", log())
+end)
+
+check("the other lists of the page", function()
+  commits("a")
+  sh("branch", "old")
+  sh("branch", "other")
+  write("a", "kept\n")
+  sh("stash", "push", "-qm", "for later")
+  sh("worktree", "add", "-q", dir .. "-tree", "old")
+  page("Branches")
+  on("other")
+  answering({ "renamed" }, function() change("R") end)
+  on("renamed")
+  change("<cr>")
+  eq("renamed\n", sh("branch", "--show-current"))
+  change("u")
+  eq("main\n", sh("branch", "--show-current"), "a switch is undone too")
+  on("renamed")
+  change("x")
+  eq("main\nold\n", sh("branch", "--format=%(refname:short)"))
+
+  press("gS")
+  wait(function() return text():find("for later", 1, true) end, "stashes")
+  on("for later")
+  answering({ "much later" }, function() change("R") end)
+  assert(sh("stash", "list"):find("much later", 1, true), "renamed")
+  on("much later")
+  press("<cr>")
+  wait(function() return text():find("+1 -1", 1, true) end, "files of the stash")
+  press("<c-o>")
+  on("much later")
+  change("x")
+  eq("", sh("stash", "list"))
+
+  press("L")
+  wait(function() return text():find("Worktrees", 1, true) end, "worktrees")
+  on("-tree")
+  press("<cr>")
+  wait(function() return require("weld.neogit.git").state.root == dir .. "-tree" and text():find("Changes", 1, true) end, "gone there")
+  press("yy")
+  press("q")
+  wait(function() return not require("weld.git.home").is_open() end, "closed")
+end)
+
+check("the page opens a file where its change is", function()
+  status({ { "f.txt", lines(20), lines(20), lines(20, { [18] = "X" }) } })
+  on("f.txt")
+  vim.wait(200)
+  press("<cr>")
+  wait(function() return api.nvim_buf_get_name(0) == dir .. "/f.txt" end, "file")
+  eq(18, api.nvim_win_get_cursor(0)[1])
+  eq(false, require("weld.git.home").is_open())
+end)
+
+check("the menus move branches and commits", function()
   commits("a1", "a2")
   local origin = dir .. ".git"
   sh("init", "-q", "--bare", origin)
@@ -610,8 +833,7 @@ check("neogit moves branches and commits", function()
   eq("base", log("main"), "spin-off resets the branch it left")
 end)
 
-check("neogit rewrites history without losing changes", function()
-  questions, answer = {}, 1
+check("the menus rewrite history without losing changes", function()
   commits("a", "b", "c")
   write("a", "fixed\n")
   sh("add", "a")
@@ -627,56 +849,46 @@ check("neogit rewrites history without losing changes", function()
   eq("precious\n", sh("show", backup .. ":a"), "what a hard reset removes is kept")
 end)
 
-check("neogit tells about failures as neogit does", function()
+check("the page tells what went wrong", function()
   commits("a")
-  sh("tag", "v1")
   sh("branch", "taken")
-  write("a", "dirty\n")
-  sh("stash", "push", "-q")
   local told, notify = {}, vim.notify
   vim.notify = function(msg, level) told[#told + 1] = { msg, level } end
-  local function tells(expected, fn)
-    told = {}
-    fn()
-    vim.wait(200, function() return #told >= #expected end)
-    eq(expected, told)
-  end
-  local levels = vim.log.levels
-  tells({ { "Branch taken already exists.", levels.WARN } }, function()
-    local before = #require("weld.neogit.git").history
-    vim.cmd("silent! %bwipeout!")
-    require("weld.neogit").open({ cwd = dir })
-    wait(function() return vim.bo.filetype == "NeogitStatus" and vim.bo.readonly end, "read-only status")
-    local ask = require("weld.neogit.ask")
-    local pick, input = ask.pick, ask.input
-    ask.pick, ask.input = function() return "main" end, function() return "taken" end
+  page()
+  answering({ "main", "taken" }, function()
     press("b")
-    wait(function() return vim.bo.filetype == "NeogitPopup" end)
+    wait(function() return vim.bo.filetype == "NeogitPopup" end, "popup")
     press("n")
-    wait(function() return #told > 0 end)
-    ask.pick, ask.input = pick, input
-    assert(#require("weld.neogit.git").history > before, "history")
+    wait(function() return #told > 0 end, "message")
   end)
+  eq({ { "Branch taken already exists.", vim.log.levels.WARN } }, told)
   -- git says why in the history only.
+  told = {}
   sh("remote", "add", "there", dir)
-  tells({}, function() act(nil, "M", "a", "there", dir) end)
+  act(nil, "M", "a", "there", dir)
+  eq({}, told)
   vim.notify = notify
   press("$")
   wait(function() return vim.bo.filetype == "NeogitGitCommandHistory" end, "history")
   assert(text():find("  3 git remote add -f there", 1, true), text())
   press("q")
+end)
 
-  -- A stash is always picked from the list, and a new repository opens in place of this one.
-  local ask = require("weld.neogit.ask")
-  act(nil, "Z", "d", "stash@{0}: WIP")
-  eq("", sh("stash", "list"))
-  local input = ask.input
-  local new = dir .. "-new"
-  vim.fn.mkdir(new)
-  ask.input = function() return new end
-  change("I")
-  eq({ new, "NeogitStatus" }, { require("weld.neogit.git").state.root, vim.bo.filetype }, "init")
-  ask.input = input
+check(":Git runs what it is given, quotes and all", function()
+  commits("a")
+  write("a", "b\n")
+  page()
+  assert(vim.fn.chdir(dir) ~= "") -- should :Git look elsewhere, it is not in the checkout this runs from
+  vim.cmd([[Git commit -am "two words"]])
+  wait(function() return log() == "two words a base" end, "commit")
+  vim.wait(300)
+  -- A folder that is not a repository may become one.
+  vim.cmd("silent! tabonly! | silent! %bwipeout!")
+  dir = dir .. "-new"
+  vim.fn.mkdir(dir)
+  page()
+  eq({ dir, 1 }, { require("weld.neogit.git").state.root, vim.fn.isdirectory(dir .. "/.git") }, "init")
+  vim.cmd("silent! tabonly! | silent! %bwipeout!")
 end)
 
 -- Diffview ------------------------------------------------------------------------------------
@@ -844,7 +1056,7 @@ check("diffview lists the history while git is still reading it", function()
     local known = #v.commits
     assert(known > 20 and known < 60, "commits so far: " .. known)
     eq({ "59\n", "60\n" }, { diff_text(v, "a"), diff_text(v, "b") })
-    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("(" .. known .. ") (Updating...)", 1, true))
+    assert(table.concat(api.nvim_buf_get_lines(v.panel.buf, 0, -1, false), "\n"):find("File history  " .. known .. "  updating…", 1, true))
     -- What the user does meanwhile stays: the open file, the cursor and what the panel shows.
     press("<tab>")
     wait(function() return v.entry == v.commits[2].files[1] end, "second commit")
