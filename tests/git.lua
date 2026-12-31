@@ -827,7 +827,7 @@ check("the page shows its lists, the branch and the keys that matter", function(
   vim.o.columns = 90
   wait(function() return api.nvim_win_get_position(home)[1] > api.nvim_win_get_position(pane)[1] end, "the list under the diff")
   vim.o.columns = columns
-  wait(function() return api.nvim_win_get_position(home)[2] == 0 and api.nvim_win_get_position(pane)[2] > 0 end, "side by side")
+  wait(function() return api.nvim_win_get_position(home)[2] > 0 and api.nvim_win_get_position(pane)[2] == 0 end, "side by side")
 end)
 
 check(":Neogit opens the page or a menu", function()
