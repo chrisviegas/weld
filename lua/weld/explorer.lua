@@ -235,7 +235,7 @@ local function open_popup(title, config, on_close)
     relative = "cursor",
     row = 0,
     col = 0,
-    width = math.max(1, math.min(#title + 4, vim.o.columns - 2)),
+    width = math.max(1, math.min(api.nvim_strwidth(title) + 4, vim.o.columns - 2)),
     height = 1,
     style = "minimal",
     border = { "▕", { " ", "NeoTreeTitleBar" }, "▏", "▏", " ", "▔", " ", "▕" },
@@ -322,9 +322,9 @@ end
 
 local function alert(title, lines)
   lines = vim.list_extend(vim.deepcopy(lines), { "", " Press <Escape> or <Enter> to close" })
-  local width = #title + 2
+  local width = api.nvim_strwidth(title) + 2
   for _, line in ipairs(lines) do
-    width = math.max(width, #line)
+    width = math.max(width, api.nvim_strwidth(line))
   end
   local buf, _, close = open_popup(title, {
     width = math.min(width + 4, vim.o.columns - 2),
@@ -386,6 +386,15 @@ end
 
 local function is_float(win)
   return api.nvim_win_get_config(win).relative ~= ""
+end
+
+--- Changes when windows open or close or the screen does, not when somebody resizes a window.
+local function arrangement_of(tab)
+  local count = 0
+  for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
+    count = count + (is_float(win) and 0 or 1)
+  end
+  return vim.o.columns .. ":" .. count
 end
 
 local function current_file()
@@ -476,8 +485,8 @@ local function filesystem_children(S, dir, parent_filter)
       if entry.is_dir then
         node.loaded = S.dirs[entry.path] ~= nil
         node.has_children = node.loaded and #S.dirs[entry.path] > 0
-        node.expanded = node.has_children and S.expanded[entry.path] == true
-        node.children = node.expanded and filesystem_children(S, entry.path, filter) or nil
+        node.expanded = node.loaded and S.expanded[entry.path] == true
+        node.children = node.expanded and node.has_children and filesystem_children(S, entry.path, filter) or nil
       end
       out[#out + 1] = node
     else
@@ -729,6 +738,10 @@ local function with_stat(node)
   return node
 end
 
+local function width_of(text)
+  return text:find("[\128-\255]") and api.nvim_strwidth(text) or #text
+end
+
 local function stat_columns(S, node, width)
   local out = {}
   local function column(label, size, value)
@@ -741,7 +754,7 @@ local function stat_columns(S, node, width)
       end
     end
     value = #value > size and value:sub(1, size - 1) .. "…" or value
-    out[#out + 1] = { (" "):rep(size - api.nvim_strwidth(value)) .. value .. "  ", node.level == 0 and "NeoTreeFileStatsHeader" or "NeoTreeFileStats" }
+    out[#out + 1] = { (" "):rep(size - width_of(value)) .. value .. "  ", node.level == 0 and "NeoTreeFileStatsHeader" or "NeoTreeFileStats" }
   end
   if width >= 64 and node.path then
     with_stat(node)
@@ -801,7 +814,7 @@ local function icon_component(S, node)
 end
 
 local function name_component(S, node, name_hl)
-  local name, hl = node.name:gsub("\n", " "), "NeoTreeFileName"
+  local name, hl = node.name:gsub("%c", " "), "NeoTreeFileName"
   if node.type == "message" then
     hl = "NeoTreeMessage"
   elseif node.level == 0 then
@@ -826,7 +839,7 @@ end
 local function chunks_width(chunks)
   local width = 0
   for _, chunk in ipairs(chunks) do
-    width = width + api.nvim_strwidth(chunk[1])
+    width = width + width_of(chunk[1])
   end
   return width
 end
@@ -836,11 +849,11 @@ local function clip(chunks, width, from_right)
   local out = {}
   for i = from_right and #chunks or 1, from_right and 1 or #chunks, from_right and -1 or 1 do
     local text, hl = chunks[i][1], chunks[i][2]
-    while api.nvim_strwidth(text) > width do
+    while width_of(text) > width do
       local count = fn.strchars(text)
       text = from_right and fn.strcharpart(text, 1) or fn.strcharpart(text, 0, count - 1)
     end
-    width = width - api.nvim_strwidth(text)
+    width = width - width_of(text)
     table.insert(out, from_right and 1 or #out + 1, { text, hl })
     if width <= 0 then
       break
@@ -959,8 +972,11 @@ api.nvim_set_decoration_provider(NS, {
   on_win = function(_, _, buf, top, bottom)
     local marks = tree_marks[buf]
     for row = top, marks and bottom or top - 1 do
-      for _, mark in ipairs(marks[row + 1] or {}) do
-        api.nvim_buf_set_extmark(buf, NS, row, mark[1], { end_col = mark[2], hl_group = mark[3], ephemeral = true })
+      local spans = marks[row + 1]
+      if spans then
+        for i = 1, #spans, 3 do
+          api.nvim_buf_set_extmark(buf, NS, row, spans[i], { end_col = spans[i + 1], hl_group = spans[i + 2], ephemeral = true })
+        end
       end
     end
     return false
@@ -985,7 +1001,7 @@ local function draw(S)
     last_at[level] = last
     flat[#flat + 1] = node
     lasts[#flat] = { unpack(last_at, 1, level) }
-    if node.expanded then
+    if node.expanded and node.children then
       for i, child in ipairs(node.children) do
         local next_child = node.children[i + 1]
         child.parent_node = node
@@ -1000,16 +1016,22 @@ local function draw(S)
   local function layout()
     local text, marks = {}, {}
     for row, node in ipairs(flat) do
-      local parts, col = {}, 0
+      local parts, spans, col = {}, {}, 0
       for _, chunk in ipairs(render_node(S, node, lasts[row], width)) do
-        parts[#parts + 1] = chunk[1]
-        if chunk[2] and chunk[1] ~= "" then
-          marks[row] = marks[row] or {}
-          table.insert(marks[row], { col, col + #chunk[1], chunk[2] })
+        local length = #chunk[1]
+        if length > 0 then
+          parts[#parts + 1] = chunk[1]
+          if chunk[2] then
+            local at = #spans
+            spans[at + 1], spans[at + 2], spans[at + 3] = col, col + length, chunk[2]
+          end
+          col = col + length
         end
-        col = col + #chunk[1]
       end
       text[row] = table.concat(parts)
+      if #spans > 0 then
+        marks[row] = spans
+      end
       S.nodes[row], S.lines[node.id] = node, row
     end
     return text, marks
@@ -1039,6 +1061,7 @@ local function draw(S)
     view.lnum = S.lines[previous.id]
   end
   view.lnum, view.col = math.min(view.lnum, #text), 0
+  view.topline = math.min(view.topline, math.max(#text - fn.winheight(S.win) + 1, 1)) -- no free rows below what fits
   api.nvim_win_call(S.win, function()
     fn.winrestview(view)
   end)
@@ -1388,8 +1411,11 @@ end
 local function dispose(S)
   stop_watchers(S)
   states[S.key] = nil
-  if S.buf and api.nvim_buf_is_valid(S.buf) then
-    pcall(api.nvim_buf_delete, S.buf, { force = true })
+  if S.buf then
+    tree_marks[S.buf] = nil
+    if api.nvim_buf_is_valid(S.buf) then
+      pcall(api.nvim_buf_delete, S.buf, { force = true })
+    end
   end
 end
 
@@ -1418,8 +1444,11 @@ local function close(S, keep_focus)
   end
   S.win = nil
   stop_watchers(S)
-  if S.buf and api.nvim_buf_is_valid(S.buf) then
-    pcall(api.nvim_buf_delete, S.buf, { force = true })
+  if S.buf then
+    tree_marks[S.buf] = nil
+    if api.nvim_buf_is_valid(S.buf) then
+      pcall(api.nvim_buf_delete, S.buf, { force = true })
+    end
   end
   S.buf = nil
   return visible
@@ -1489,6 +1518,7 @@ local function show(S, enter)
     end
   end
   set_window_options(S.win)
+  S.arrangement = arrangement_of(S.tab)
   if enter then
     api.nvim_set_current_win(S.win)
   end
@@ -1814,7 +1844,7 @@ local function show_filter(S, title, mode)
       reset_search(S, true)
     end
   end, {
-    win = { relative = "win", win = S.win, row = height - 3, col = 0, width = api.nvim_win_get_width(S.win) - 2 },
+    win = { relative = "win", win = S.win, row = math.max(0, height - 4), col = 0, width = api.nvim_win_get_width(S.win) - 2 },
     on_close = function()
       vim.schedule(function()
         if not submitted and not keep and S.search == search then
@@ -2102,7 +2132,7 @@ local function git_commit(push)
       win = {
         relative = "win",
         win = S.win,
-        row = api.nvim_win_get_height(S.win) - 3,
+        row = math.max(0, api.nvim_win_get_height(S.win) - 4),
         col = 0,
         width = api.nvim_win_get_width(S.win) - 2,
       },
@@ -3203,17 +3233,29 @@ local function start()
       refresh(S)
     end
   end)
-  on("TermClose", function()
-    refresh_all("git_status")
-  end, "*lazygit")
   on("WinResized", function()
-    for _, win in ipairs(vim.v.event.windows) do
-      for _, S in ipairs(visible_states()) do
-        if S.win == win and S.drawn_width ~= api.nvim_win_get_width(win) then
-          if not S.auto_width and (S.position == "left" or S.position == "right") and #api.nvim_tabpage_list_wins(S.tab) > 1 then
-            S.width = api.nvim_win_get_width(win)
+    local windows = vim.v.event and vim.v.event.windows or {}
+    for _, S in ipairs(visible_states()) do
+      -- A window that opens or closes beside the tree (or a screen resize) can take its width or give it more.
+      local arrangement = arrangement_of(S.tab)
+      local rearranged = S.arrangement ~= arrangement
+      S.arrangement = arrangement
+      if rearranged or vim.list_contains(windows, S.win) then
+        local width = api.nvim_win_get_width(S.win)
+        local beside = (S.position == "left" or S.position == "right") and width < vim.o.columns
+        if beside and not S.auto_width then
+          if rearranged then
+            api.nvim_win_set_width(S.win, math.min(S.width, math.max(vim.o.columns - 20, 10)))
+          elseif S.drawn_width ~= width then
+            S.width = width
           end
+        end
+        if S.drawn_width ~= api.nvim_win_get_width(S.win) then
           render(S)
+        end
+        local line, top = api.nvim_win_get_cursor(S.win)[1], fn.line("w0", S.win)
+        if line < top or line > top + fn.winheight(S.win) - 1 then
+          focus_line(S, line)
         end
       end
     end
