@@ -144,6 +144,16 @@ local function branch()
   return branches[path]
 end
 
+--- On the git page: the branch with what there is to push and pull, and the room.
+local function git_page()
+  local home = package.loaded["weld.git.home"]
+  local page = home and home.bar and home.bar()
+  if page then
+    local track = (page.ahead > 0 and " \u{2191}" .. page.ahead or "") .. (page.behind > 0 and " \u{2193}" .. page.behind or "")
+    return page.branch .. track, { text = escape(page.room), hl = "Filename" }
+  end
+end
+
 --- Name of the project, only when it is not the current directory.
 local function root_dir()
   local root, cwd = require("weld.root").get(), vim.fs.normalize(vim.uv.cwd() or ".")
@@ -272,7 +282,8 @@ function M.render()
     return hl("a") .. " " .. cwd .. " " .. edge("a", "c", LEFT) .. hl("c")
   end
 
-  local head = branch()
+  local head, room = git_page()
+  head = head or branch()
   local left = head and edge("a", "b", LEFT) .. hl("b") .. " \u{e0a0} " .. escape(head) .. " " .. edge("b", "c", LEFT)
     or edge("a", "c", LEFT)
   local line, last = fn.line("."), fn.line("$")
@@ -281,7 +292,7 @@ function M.render()
   return table.concat({
     hl("a") .. " " .. label .. " ",
     left .. "%<",
-    section("c", { root_dir(), diagnostics(), file_icon(), pretty_path(), symbols() }, 5, THIN_LEFT),
+    section("c", room and { room } or { root_dir(), diagnostics(), file_icon(), pretty_path(), symbols() }, 5, THIN_LEFT),
     hl("c") .. "%=",
     section("x", {
       profiler(),
@@ -305,12 +316,13 @@ function M.setup()
   on("ColorScheme", function()
     theme, defined = nil, {}
   end)
-  on({ "ModeChanged", "LspAttach", "LspDetach", "DiagnosticChanged", "DirChanged", "FileType" }, function()
-    vim.schedule(vim.cmd.redrawstatus)
+  local redraw = vim.schedule_wrap(function()
+    api.nvim__redraw({ statusline = true })
   end)
+  on({ "ModeChanged", "LspAttach", "LspDetach", "DiagnosticChanged", "DirChanged", "FileType" }, redraw)
   on("User", function(ev)
     if ev.match:find("^GitSigns") then
-      vim.schedule(vim.cmd.redrawstatus)
+      redraw()
     end
   end)
   on("BufWipeout", function(ev)
@@ -321,14 +333,10 @@ function M.setup()
     once = true,
     callback = function()
       -- the clock, and branches switched outside
-      vim.uv.new_timer():start(
-        1000,
-        1000,
-        vim.schedule_wrap(function()
-          branches = {}
-          vim.cmd.redrawstatus()
-        end)
-      )
+      vim.uv.new_timer():start(1000, 1000, function()
+        branches = {}
+        redraw()
+      end)
     end,
   })
   vim.g.qf_disable_statusline = true

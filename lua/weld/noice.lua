@@ -204,10 +204,11 @@ local function show_split(name, lines, enter)
   if old then -- another long message while the split is open goes below the first
     lines = vim.list_extend(vim.list_slice(old), lines)
   end
+  local rows = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus >= 2 and 1 or 0) - (vim.o.showtabline == 2 and 1 or 0)
   local view = show(name, lines, {
     split = "below",
     win = -1,
-    height = math.max(1, math.floor(vim.o.lines * 0.2)),
+    height = math.max(1, math.floor(rows * 0.2)),
   }, {
     enter = enter,
     wo = { wrap = true, list = false, spell = false, winhighlight = "Normal:NoiceSplit,FloatBorder:NoiceSplitBorder" },
@@ -322,7 +323,7 @@ local function mini_draw()
     col = vim.o.columns - width,
   }, {
     wo = {
-      winblend = 30,
+      winblend = api.nvim_get_hl(0, { name = "Normal", link = false }).bg and 30 or 0,
       eventignorewin = "all",
       winhighlight = "Normal:NoiceMini,IncSearch:,CurSearch:,Search:",
     },
@@ -514,7 +515,7 @@ local function cmdline_draw()
   end
   local screen = fn.screenpos(view.win, #lines, start + 1)
   if screen.row > 0 then
-    position = { screen.row, screen.col - 2 - hidden }
+    position = { screen.row, screen.col - 2 }
     vim.g.ui_cmdline_pos = position
   end
   cursor = { win = view.win, row = #lines, col = start + math.max(0, cmdline.pos - hidden) }
@@ -626,9 +627,9 @@ end
 local BADGES = {
   [levels.TRACE] = { "Trace", "NoiceFormatLevelTrace" },
   [levels.DEBUG] = { "Debug", "NoiceFormatLevelDebug" },
-  [levels.INFO] = { "\u{f449} Info", "NoiceFormatLevelInfo" },
-  [levels.WARN] = { "\u{ea6c} Warn", "NoiceFormatLevelWarn" },
-  [levels.ERROR] = { "\u{ea87} Error", "NoiceFormatLevelError" },
+  [levels.INFO] = { "\u{f449}  Info", "NoiceFormatLevelInfo" },
+  [levels.WARN] = { "\u{ea6c}  Warn", "NoiceFormatLevelWarn" },
+  [levels.ERROR] = { "\u{ea87}  Error", "NoiceFormatLevelError" },
 }
 
 local function badge(message)
@@ -982,16 +983,15 @@ function M.notify(msg, level, opts)
   level = type(level) == "string" and levels[level:upper()] or level
   level = BADGES[level] and level or levels.INFO
   local title = level == levels.ERROR and "Error" or level == levels.WARN and "Warning" or "Notify"
-  opts = vim.tbl_extend("keep", opts or {}, { title = title })
   remember({
     event = "notify",
     kind = BADGES[level][1]:match("%a+$"):lower(),
     lines = to_lines(tostring(msg == nil and "" or msg)),
     level = level,
-    title = opts.title,
+    title = opts and opts.title,
     time = os.time(),
   })
-  return require("weld.ui").notify(msg, level, opts)
+  return require("weld.ui").notify(msg, level, vim.tbl_extend("keep", opts or {}, { title = title }))
 end
 
 --- Scroll the hover or signature window of the current buffer.

@@ -22,10 +22,10 @@ local function told(command)
 end
 local attached = "#vim.lsp.get_clients({ name = 'copilot', bufnr = 0 }) > 0"
 local shown = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace('nvim.lsp.inline_completion'), 0, -1, {}) > 0"
-local function island_hl()
+local function bar_hl()
   local hl = lua([[
     local rendered = require("weld.statusline").render()
-    return rendered:match("%%#WeldIsland(%a+)#\u{f4b8}") or ""
+    return rendered:match("%%#WeldStatusxnormal(%a+)# \u{f4b8} ") or ""
   ]])
   return hl ~= "" and hl or nil
 end
@@ -60,6 +60,18 @@ local function run()
             local start = { line = params.position.line, character = 0 }
             answer = { items = { { insertText = "one()\n  two()\nthree()", range = { start = start, ["end"] = params.position } } } }
           end
+          if method == "getPanelCompletions" then
+            answer = { solutionCountTarget = 2 }
+            for i, text in ipairs({ "one()", "  two()\n  three()" }) do
+              vim.schedule(function()
+                dispatchers.notification("PanelSolution", {
+                  panelId = params.panelId, solutionId = "s" .. i, score = i, displayText = text, completionText = text,
+                  range = { start = { line = params.position.line, character = 0 }, ["end"] = params.position },
+                })
+                if i == 2 then dispatchers.notification("PanelSolutionsDone", { panelId = params.panelId, status = "OK" }) end
+              end)
+            end
+          end
           vim.schedule(function() callback(nil, answer) end)
           return true, id
         end,
@@ -80,45 +92,45 @@ local function run()
   ]])
 
   -- Off: only a forced attach starts it, and for this buffer alone.
-  eq(island_hl(), nil, "island hides icon while off")
+  eq(bar_hl(), nil, "the bar hides icon while off")
   eq(told("Copilot"), "Status:\nOffline", "status while off")
   eq(told("Copilot attach"), "should_attach config\nto force attach, run ':Copilot! attach'", "attach while off")
   eq(lua("return _G.started"), 0, "not started")
   lua("vim.cmd('Copilot! attach')")
   wait("forced attach", attached)
-  eq(island_hl(), "Special", "island shows icon on force-attached buffer")
+  eq(bar_hl(), "Root", "the bar shows icon on force-attached buffer")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: force attached", "status of a forced buffer")
   lua("vim.cmd.edit('b.txt')")
   vim.wait(200)
   assert(not lua("return " .. attached), "other buffers stay detached")
-  eq(island_hl(), nil, "island hides icon on unattached buffer")
+  eq(bar_hl(), nil, "the bar hides icon on unattached buffer")
   lua("vim.cmd('Copilot enable')")
   wait("attached when on", attached)
-  eq(island_hl(), "Special", "island shows icon when enabled")
+  eq(bar_hl(), "Root", "the bar shows icon when enabled")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: attached", "status while on")
 
-  -- Server status notifications drive the icon's tone in the island.
+  -- Server status notifications drive the icon's tone in the bar.
   lua("_G.dispatchers.notification('statusNotification', { status = 'InProgress', busy = true, kind = 'Normal', message = '' })")
   wait("pending status", "require('weld.copilot').status(0) == 'pending'")
-  eq(island_hl(), "Warn", "island warns while busy")
+  eq(bar_hl(), "Warn", "the bar warns while busy")
   lua("_G.dispatchers.notification('didChangeStatus', { busy = false, kind = 'Warning' })")
   wait("error status", "require('weld.copilot').status(0) == 'error'")
-  eq(island_hl(), "Error", "island flags errors")
+  eq(bar_hl(), "Error", "the bar flags errors")
   lua("_G.dispatchers.notification('didChangeStatus', { busy = false, kind = 'Normal' })")
   wait("ok status", "require('weld.copilot').status(0) == 'ok'")
-  eq(island_hl(), "Special", "island returns to ok")
+  eq(bar_hl(), "Root", "the bar returns to ok")
 
   -- A buffer detached by hand stays so when it is loaded again.
   lua("vim.cmd('Copilot detach')")
   assert(not lua("return " .. attached), "detached")
-  eq(island_hl(), nil, "island hides icon on detached buffer")
+  eq(bar_hl(), nil, "the bar hides icon on detached buffer")
   lua("vim.cmd('silent edit')")
   vim.wait(200)
   assert(not lua("return " .. attached), "still detached")
   eq(told("Copilot status"), "Status:\nOnline\nBuffer status: manually detached", "status of a detached buffer")
   lua("vim.cmd('Copilot toggle')")
   wait("attached again", attached)
-  eq(island_hl(), "Special", "island shows icon after re-attach")
+  eq(bar_hl(), "Root", "the bar shows icon after re-attach")
 
   -- Models, kept for the next start.
   eq(told("Copilot model"), "No model configured (using server default)", "model at first")
@@ -132,7 +144,7 @@ local function run()
   eq(lua("return " .. last .. ".telemetry.telemetryLevel"), "off", "other settings stay")
   lua("_G.sent = {}; vim.cmd('Copilot disable')")
   wait("stopped", "#vim.lsp.get_clients({ name = 'copilot' }) == 0")
-  eq(island_hl(), nil, "island hides icon after disable")
+  eq(bar_hl(), nil, "the bar hides icon after disable")
   lua("vim.cmd('Copilot enable')")
   wait("attached after a restart", attached)
   eq(lua("return " .. last .. ".github.copilot.selectedCompletionModel"), "z", "model after a restart")
@@ -177,6 +189,14 @@ local function run()
   eq(lua("return vim.fn.getcompletion('Copilot ', 'cmdline')"), {
     "attach", "auth", "detach", "disable", "enable", "model", "panel", "status", "suggestion", "toggle", "version", "workspace",
   }, "names")
+  -- The panel: a header, then the solutions; <CR> takes the one at the cursor.
+  input("<Esc>")
+  lua("vim.cmd('silent %delete _'); require('weld.copilot.panel').open()")
+  wait("solutions", "vim.api.nvim_buf_line_count(0) == 11")
+  eq(lua([[return vim.api.nvim_buf_get_lines(0, 8, -1, false)]]), { "two()", "three()", "" }, "second solution, without its indent")
+  input("]]]]<CR>")
+  wait("solution taken", "#vim.api.nvim_list_wins() == 1")
+  eq(lua("return vim.api.nvim_buf_get_lines(0, 0, -1, false)"), { "  two()", "  three()" }, "the second solution")
   eq(lua("return vim.v.errmsg"), "", "no errors")
 end
 

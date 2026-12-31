@@ -139,7 +139,7 @@ function M.open(opts)
   end
 
   local icon, icon_hl = require("weld.icons").file(scratch.file, scratch.ft)
-  local width, height = math.min(100, vim.o.columns - 4), math.min(30, vim.o.lines - 4)
+  local width, height = math.min(100, vim.o.columns - 2), math.min(30, vim.o.lines - 2)
   require("weld.hl").set("Snacks", {
     Footer = "FloatFooter",
     FooterDesc = "DiagnosticInfo",
@@ -154,12 +154,12 @@ function M.open(opts)
     relative = "editor",
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2),
-    col = math.floor((vim.o.columns - width) / 2),
+    row = math.floor((vim.o.lines - height - 2) / 2),
+    col = math.floor((vim.o.columns - width - 2) / 2),
     zindex = 20,
     border = "rounded",
     title = {
-      { " " .. icon .. " ", icon_hl },
+      { " " .. icon .. "  ", icon_hl },
       { scratch.name .. ((scratch.count or 1) > 1 and " " .. scratch.count or "") .. " ", "SnacksTitle" },
     },
     title_pos = "center",

@@ -361,6 +361,42 @@ check("showcmd and recording reach the statusline", function()
   assert(statusline():find("3", 1, true) and statusline():find("12", 1, true), statusline())
 end)
 
+check("the statusline follows the mode, the position, odd names and the git page", function()
+  local function shows(text)
+    return function()
+      local bar = lua("return vim.api.nvim_eval_statusline(vim.o.statusline, { maxwidth = 100 }).str")
+      return bar:find(text, 1, true) ~= nil
+    end
+  end
+  input("i")
+  wait("insert", shows("INSERT"))
+  input("<Esc>G")
+  wait("normal, at the end", function()
+    return shows("NORMAL")() and shows("Bot")()
+  end)
+  input("gg")
+  lua([[vim.cmd.edit("100\\%.txt")]])
+  assert(shows("100%.txt")())
+  lua([[vim.cmd("bwipeout")]])
+  lua([[
+    _G.home = package.loaded["weld.git.home"]
+    package.loaded["weld.git.home"] = { bar = function()
+      return { rooms = { "Changes", "Commits" }, room = "Commits", branch = "topic", ahead = 2, behind = 1 }
+    end }
+  ]])
+  assert(shows("topic \u{2191}2 \u{2193}1")() and shows("Commits")())
+  lua([[package.loaded["weld.git.home"] = _G.home]])
+end)
+
+check("the count of a search says only the count on n", function()
+  input("/a<CR>n")
+  wait("count", function()
+    local marks = lua([[return vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("weld_noice"), 0, -1, { details = true })]])
+    return marks[1] and marks[1][4].virt_text[1][1]:find("^%[%d/%d%]$") ~= nil
+  end)
+  input("<Esc>gg")
+end)
+
 check("LSP progress ends and disappears", function()
   lua([[
     vim.lsp.start({ name = "fake", cmd = function(dispatchers)
@@ -421,6 +457,37 @@ check("notifications are replaced by id and dismissed", function()
   input(" un")
   gone("weld_notif")
   assert(lua("return #require('weld.ui').get_history()") >= 3)
+end)
+
+check("a notification follows to the current tab", function()
+  lua([[vim.notify("moving", vim.log.levels.WARN) ]])
+  local function here()
+    return lua([[
+      return vim.iter(vim.api.nvim_tabpage_list_wins(0)):any(function(win)
+        return vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "weld_notif"
+      end)
+    ]])
+  end
+  wait("shown", here)
+  lua("vim.cmd.tabnew()")
+  wait("shown in the new tab", here)
+  lua([[vim.cmd.tabclose() require("weld.ui").hide()]])
+end)
+
+check("vim.ui.input takes a prompt of several lines", function()
+  lua([[vim.schedule(function() vim.ui.input({ prompt = "New\nname: " }, function() end) end)]])
+  wait("title", function()
+    return lua([[
+      return vim.iter(vim.api.nvim_list_wins()):any(function(win)
+        local title = vim.api.nvim_win_get_config(win).title
+        return title and title[1][1] == " New name "
+      end)
+    ]])
+  end)
+  input("<Esc><Esc>")
+  wait("closed", function()
+    return floats("weld_input") == ""
+  end)
 end)
 
 check("vim.ui.input and vim.ui.select", function()
@@ -485,7 +552,7 @@ vim.fn.jobstop(job)
 start()
 check("start without a file", function()
   wait("editing modules", function()
-    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gn', 'n') ~= ''")
+    return lua("return vim.fn.exists(':Neotree') == 2 and vim.fn.maparg(' gg', 'n') ~= ''")
   end)
   input(":edit b.lua<CR>ilocal a = 1<Esc>")
   wait("syntax colours", function()

@@ -174,7 +174,7 @@ end
 --- Expire old notifications and stack the others from the top, errors first.
 local function process()
   local keep_all = vim.fn.getcmdpos() > 0
-  local time = now()
+  local time, tab = now(), api.nvim_get_current_tabpage()
   local notifs = {}
   for id, notif in pairs(queue) do
     local current = notif.buf and api.nvim_get_current_buf() == notif.buf
@@ -189,6 +189,9 @@ local function process()
       M.hide(id)
     else
       notifs[#notifs + 1] = notif
+      if notif.win and api.nvim_win_is_valid(notif.win) and api.nvim_win_get_tabpage(notif.win) ~= tab then
+        close_notif(notif) -- it follows to the current tab
+      end
     end
   end
   table.sort(notifs, function(a, b)
@@ -368,7 +371,7 @@ end
 function M.input(opts, on_confirm)
   opts = opts or {}
   local parent, mode = api.nvim_get_current_win(), api.nvim_get_mode().mode
-  local prompt = vim.trim(opts.prompt or "Input"):gsub(":$", "")
+  local prompt = vim.trim(opts.prompt or "Input"):gsub(":$", ""):gsub("%s+", " ")
 
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "prompt"
@@ -404,6 +407,7 @@ function M.input(opts, on_confirm)
     statuscolumn = " %#SnacksInputIcon#\u{f044} %* ",
     winhighlight = "Normal:SnacksInputNormal,FloatBorder:SnacksInputBorder,FloatTitle:SnacksInputTitle",
     cursorline = false,
+    sidescrolloff = 0,
     wrap = false,
   }) do
     api.nvim_set_option_value(name, value, { scope = "local", win = win })

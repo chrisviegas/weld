@@ -46,7 +46,7 @@ function M.setup()
   -- User overrides: H/L line start/end, centered scroll, void-register paste
   map({ "n", "v", "o" }, "H", "^", { desc = "Go to start of the line" })
   map({ "n", "v", "o" }, "L", "$", { desc = "Go to end of the line" })
-  map("x", "<leader>p", '"_dp', { desc = "Paste without yanking" })
+  map("x", "<leader>p", '"_dp') -- paste without yanking
   map("n", "<C-d>", "<C-d>zz", { desc = "Half page down (centered)" })
   map("n", "<C-u>", "<C-u>zz", { desc = "Half page up (centered)" })
 
@@ -102,10 +102,10 @@ function M.setup()
   map("n", "<leader>ur", "<Cmd>nohlsearch<Bar>diffupdate<Bar>normal! <C-L><CR>", { desc = "Redraw / Clear hlsearch / Diff Update" })
 
   -- Saner n/N
-  map("n", "n", "'Nn'[v:searchforward].'zv'", { expr = true, desc = "Next Search Result" })
-  map({ "x", "o" }, "n", "'Nn'[v:searchforward]", { expr = true, desc = "Next Search Result" })
-  map("n", "N", "'nN'[v:searchforward].'zv'", { expr = true, desc = "Prev Search Result" })
-  map({ "x", "o" }, "N", "'nN'[v:searchforward]", { expr = true, desc = "Prev Search Result" })
+  map("n", "n", "'Nn'[v:searchforward].'zv'", { expr = true, silent = true, desc = "Next Search Result" })
+  map({ "x", "o" }, "n", "'Nn'[v:searchforward]", { expr = true, silent = true, desc = "Next Search Result" })
+  map("n", "N", "'nN'[v:searchforward].'zv'", { expr = true, silent = true, desc = "Prev Search Result" })
+  map({ "x", "o" }, "N", "'nN'[v:searchforward]", { expr = true, silent = true, desc = "Prev Search Result" })
 
   -- Undo breakpoints
   map("i", ",", ",<c-g>u")
