@@ -614,7 +614,7 @@ function M.info()
     table.insert(lines, "\n***No formatters available for this buffer.***")
   end
   vim.notify(table.concat(lines, "\n"), enabled and vim.log.levels.INFO or vim.log.levels.WARN, {
-    title = "LazyFormat (" .. (enabled and "enabled" or "disabled") .. ")",
+    title = "Format (" .. (enabled and "enabled" or "disabled") .. ")",
   })
 end
 

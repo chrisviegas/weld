@@ -6,14 +6,13 @@ local NS = api.nvim_create_namespace("weld_dashboard")
 local WIDTH = 60
 
 local LOGO = {
-  "██╗      █████╗ ███████╗██╗   ██╗██╗   ██╗██╗███╗   ███╗          Z",
-  "██║     ██╔══██╗╚══███╔╝╚██╗ ██╔╝██║   ██║██║████╗ ████║      Z",
-  "██║     ███████║  ███╔╝  ╚████╔╝ ██║   ██║██║██╔████╔██║   z",
-  "██║     ██╔══██║ ███╔╝    ╚██╔╝  ╚██╗ ██╔╝██║██║╚██╔╝██║ z",
-  "███████╗██║  ██║███████╗   ██║    ╚████╔╝ ██║██║ ╚═╝ ██║",
-  "╚══════╝╚═╝  ╚═╝╚══════╝   ╚═╝     ╚═══╝  ╚═╝╚═╝     ╚═╝",
+  "██╗    ██╗███████╗██╗     ██████╗ ",
+  "██║    ██║██╔════╝██║     ██╔══██╗",
+  "██║ █╗ ██║█████╗  ██║     ██║  ██║",
+  "██║███╗██║██╔══╝  ██║     ██║  ██║",
+  "╚███╔███╔╝███████╗███████╗██████╔╝",
+  " ╚══╝╚══╝ ╚══════╝╚══════╝╚═════╝ ",
 }
-local LOGO_INDENT = 2 -- of its first column from that of the items
 
 local function pick(source, opts)
   return function()
@@ -78,7 +77,7 @@ local function rows()
     ret[#ret + 1] = chunks
   end
   for _, line in ipairs(LOGO) do
-    ret[#ret + 1] = { { (" "):rep(LOGO_INDENT) }, { line, "SnacksDashboardHeader" } }
+    centered({ { line, "SnacksDashboardHeader" } })
   end
   vim.list_extend(ret, { {}, {}, {} })
   for _, item in ipairs(ITEMS) do

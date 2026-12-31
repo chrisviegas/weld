@@ -1535,7 +1535,7 @@ x Open file with system app]]
   ),
 }
 
-local LAZYVIM_SPEC = {
+local GROUPS_SPEC = {
   mode = { "n", "x" },
   { "<leader><tab>", group = "tabs" },
   { "<leader>c", group = "code" },
@@ -1582,7 +1582,7 @@ local HIGHLIGHTS = {
 }
 
 local function load()
-  for _, spec in ipairs({ PLUGIN_SPEC, PRESETS, LAZYVIM_SPEC }) do
+  for _, spec in ipairs({ PLUGIN_SPEC, PRESETS, GROUPS_SPEC }) do
     parse(spec, mappings)
   end
   local ok, textobjects = pcall(function()

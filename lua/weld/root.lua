@@ -111,7 +111,7 @@ function M.info()
   vim.list_extend(lines, { "```lua" })
   vim.list_extend(lines, vim.split("vim.g.root_spec = " .. vim.inspect(current_spec()), "\n"))
   lines[#lines + 1] = "```"
-  vim.notify(table.concat(lines, "\n"), vim.log.levels.INFO, { title = "LazyVim Roots" })
+  vim.notify(table.concat(lines, "\n"), vim.log.levels.INFO, { title = "Roots" })
   return roots[1] and roots[1].paths[1] or M.cwd()
 end
 
