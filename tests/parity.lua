@@ -11,10 +11,6 @@ local skipped = {
   ["n <Space>l"] = "lazy.nvim UI",
   ["n <Space>cm"] = "Mason UI",
   ["n <Space>sp"] = "lazy.nvim plugin specs",
-  ["n <Space>gn"] = "Neogit: the git page is on gg",
-  ["n <Space>gN"] = "Neogit: the git page is on gg",
-  ["n <Space>gG"] = "Lazygit: the git page is on gg",
-  ["n <Space>gL"] = "the commits are a list of the git page, on gl",
 }
 
 local samples = {

@@ -156,6 +156,9 @@ function M.setup()
     end, { desc = desc })
   end
   map("g", "Git")
+  map("G", "Git (cwd)", function()
+    return { cwd = vim.uv.cwd() }
+  end)
   map("s", "Git Changes", { room = "Changes" })
   map("l", "Git Commits", { room = "Commits" })
   map("S", "Git Stash", { room = "Stash" })

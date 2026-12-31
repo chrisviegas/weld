@@ -817,11 +817,8 @@ function events.msg_history_show(entries)
   end))
 end
 
-local function set_status(name, content, keep)
+local function set_status(name, content)
   local text = text_of(to_lines(content))
-  if text == "" and keep then
-    return
-  end
   status[name] = text ~= "" and text or nil
   schedule_update()
 end
@@ -831,7 +828,7 @@ function events.msg_showmode(content)
 end
 
 function events.msg_showcmd(content)
-  set_status("command", content, true)
+  set_status("command", content)
 end
 
 function events.cmdline_show(content, pos, firstc, prompt, _, level)
