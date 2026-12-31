@@ -1312,6 +1312,7 @@ local function run(state, force)
     return clear(state)
   end
   local tick = api.nvim_buf_get_changedtick(buf)
+  local first = not state.rendered
   if force or state.tick ~= tick or not covered(state, win) then
     local ranges = vim.tbl_map(function(w)
       return visible(buf, w, 10)
@@ -1331,12 +1332,16 @@ local function run(state, force)
     local marks = build_marks(buf, win, merged)
     clear(state)
     state.marks, state.ranges, state.tick = marks, merged, tick
-    if not state.rendered then
+    if first then
       state.rendered = true
       fit_lsp_float(state, win)
     end
   end
   display(state, win, mode)
+  -- On screen now, not after the work the opening of a file leaves queued (folds, git, linters).
+  if first and api.nvim_win_get_config(win).relative == "" then
+    api.nvim__redraw({ win = win, flush = true })
+  end
 end
 
 local function update(buf, force)
