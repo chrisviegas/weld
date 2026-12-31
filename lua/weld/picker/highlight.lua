@@ -20,12 +20,17 @@ function M.scratch_buf(source, lang)
   return buf
 end
 
+-- Extmarks by row. `rows` = { first, last } keeps it to some rows of a buffer.
 function M.get_highlights(opts)
   opts = opts or {}
   assert(opts.buf or opts.code, "buf or code is required")
   assert(not (opts.buf and opts.code), "only one of buf or code is allowed")
 
   local ret = {}
+  local top, bottom = 1, math.huge
+  if opts.rows then
+    top, bottom = unpack(opts.rows)
+  end
 
   local ft = opts.ft
     or (opts.buf and vim.bo[opts.buf].filetype)
@@ -43,7 +48,7 @@ function M.get_highlights(opts)
   end
 
   if parser and buf then
-    parser:parse(true)
+    parser:parse(opts.rows and { top - 1, bottom } or true)
     parser:for_each_tree(function(tstree, tree)
       if not tstree then
         return
@@ -54,18 +59,13 @@ function M.get_highlights(opts)
         return
       end
 
-      for capture, node, metadata in query:iter_captures(tstree:root(), buf) do
+      for capture, node, metadata in query:iter_captures(tstree:root(), buf, opts.rows and top - 1, opts.rows and bottom) do
         local name = query.captures[capture]
         if name ~= "spell" then
           local range = { node:range() }
-          local multi = range[1] ~= range[3]
-          local text = multi
-              and vim.split(vim.treesitter.get_node_text(node, buf, metadata[capture]), "\n", { plain = true })
-            or {}
-          for row = range[1] + 1, range[3] + 1 do
+          for row = math.max(range[1] + 1, top), math.min(range[3] + 1, bottom) do
             local first, last = row == range[1] + 1, row == range[3] + 1
-            local end_col = last and range[4] or #(text[row - range[1]] or "")
-            end_col = multi and first and end_col + range[2] or end_col
+            local end_col = last and range[4] or #(api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or "")
             ret[row] = ret[row] or {}
             table.insert(ret[row], {
               col = first and range[2] or 0,
@@ -83,7 +83,13 @@ function M.get_highlights(opts)
   -- Add buffer extmarks
   if opts.buf and opts.extmarks then
     local indent = api.nvim_create_namespace("weld_indent") -- guides, not text
-    local extmarks = api.nvim_buf_get_extmarks(opts.buf, -1, 0, -1, { details = true })
+    local extmarks = api.nvim_buf_get_extmarks(
+      opts.buf,
+      -1,
+      { top - 1, 0 },
+      opts.rows and { bottom - 1, -1 } or -1,
+      { details = true }
+    )
     for _, extmark in pairs(extmarks) do
       local row = extmark[2] + 1
       ret[row] = ret[row] or {}

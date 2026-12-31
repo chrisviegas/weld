@@ -113,7 +113,7 @@ function M:map()
       buffer = self.buf,
       nowait = true,
       expr = spec.expr,
-      desc = (spec.desc or desc):gsub("_", " "),
+      desc = spec.desc or desc,
     })
   end
 end
@@ -144,6 +144,13 @@ function M:toggle_help()
     end
   end
   local ns = api.nvim_create_namespace("weld.picker.help")
+  require("weld.hl").set("Snacks", {
+    Normal = "NormalFloat",
+    NormalNC = "NormalFloat",
+    WinKey = "Keyword",
+    WinKeySep = "NonText",
+    WinKeyDesc = "Function",
+  })
   local win = M.new({
     minimal = true,
     border = "top",
@@ -153,6 +160,7 @@ function M:toggle_help()
     focusable = false,
     zindex = self.opts.zindex + 1,
     bo = { filetype = "weld_picker_help" },
+    wo = { winhighlight = "Normal:SnacksNormal,NormalNC:SnacksNormalNC" },
   })
   self:on("WinClosed", function()
     win:close()
@@ -203,11 +211,11 @@ function M:toggle_help()
     end
     help[row] = help[row] or {}
     vim.list_extend(help[row], {
-      { trunc(key, key_width, "right"), "SnacksPickerKeymapLhs" },
+      { trunc(key, key_width, "right"), "SnacksWinKey" },
       { " " },
-      { "➜", "SnacksPickerTotals" },
+      { "➜", "SnacksWinKeySep" },
       { " " },
-      { trunc(keymap.desc or "", col_width - key_width - 3), "SnacksPickerCmd" },
+      { trunc(keymap.desc or "", col_width - key_width - 3), "SnacksWinKeyDesc" },
     })
   end
   win:show()
@@ -658,7 +666,7 @@ end
 
 function M:win_opts()
   local opts = {}
-  for _, k in ipairs({ "focusable", "noautocmd", "relative", "title", "title_pos", "win", "zindex" }) do
+  for _, k in ipairs({ "focusable", "mouse", "noautocmd", "relative", "title", "title_pos", "win", "zindex" }) do
     opts[k] = self.opts[k]
   end
   opts.relative = opts.relative or "editor"

@@ -279,9 +279,8 @@ function M.man(ctx)
       MANWIDTH = tostring(ctx.preview.win:dim().width),
       MANPATH = vim.env.MANPATH,
     },
-  }, function(lines, buf)
+  }, function(lines)
     ctx.preview:set_lines(lines)
-    vim.bo[buf].syntax = "man"
   end)
 end
 

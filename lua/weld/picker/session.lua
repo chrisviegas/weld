@@ -10,6 +10,7 @@ local native = require("weld.native").load()
 local M = {}
 
 local MATCH_NOW = 20000 -- rank on the main loop up to this many items, on a worker above it
+local PUSH = 4000 -- items per call into Rust, which can hold about 8000 Lua strings at a time
 local BUDGET_NS = 5e6 -- finder time per main loop tick
 
 --- Run: one execution of the finder. The corpus lives in Rust; Lua items are only built when shown.
@@ -64,14 +65,18 @@ function Run:flush()
   if #self.pending == 0 then
     return
   end
-  local texts, files, adds = {}, {}, {}
-  for i, item in ipairs(self.pending) do
-    self.items[#self.items + 1] = item
-    item.idx = #self.items
-    texts[i], files[i], adds[i] = item.text, item.file ~= nil, item.score_add or 0
-  end
+  local pending = self.pending
   self.pending = {}
-  self.corpus:push(texts, files, adds)
+  for from = 1, #pending, PUSH do
+    local texts, files, adds = {}, {}, {}
+    for i = from, math.min(from + PUSH - 1, #pending) do
+      local item, at = pending[i], i - from + 1
+      self.items[#self.items + 1] = item
+      item.idx = #self.items
+      texts[at], files[at], adds[at] = item.text, item.file ~= nil, item.score_add or 0
+    end
+    self.corpus:push(texts, files, adds)
+  end
 end
 
 -- Values for `field:pattern` terms. Native corpora only know `file`, which needs no copy.
@@ -354,6 +359,7 @@ end
 
 function Picker:init_layout(layout)
   self.resolved_layout = vim.deepcopy(layout)
+  layout = vim.deepcopy(layout) -- the windows change their copy
   self.preview:update(self)
   if self.preview.main then
     layout.layout.backdrop = false
@@ -420,6 +426,13 @@ function Picker:attach()
     end)
   end)
 
+  for _, win in pairs(self.layout.box_wins) do -- reached with the mouse
+    if win ~= root or not self.layout.split then
+      win:on("WinEnter", function()
+        self:focus()
+      end, { buf = true, nested = true })
+    end
+  end
   if not self.layout.split then
     return
   end
@@ -865,6 +878,7 @@ function Picker:tick()
   self.ticking = true
   vim.defer_fn(function()
     self.ticking = false
+    self.waiting = self:is_active()
     self:update()
     self:tick()
   end, 80)

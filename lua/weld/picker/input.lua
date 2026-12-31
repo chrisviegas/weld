@@ -145,7 +145,7 @@ function M:update()
     U.wo(self.win.win, { statuscolumn = sc })
   end
   local line = {}
-  if self.picker:is_active() then
+  if self.picker.waiting then
     line[#line + 1] = { U.spinner(), "SnacksPickerSpinner" }
     line[#line + 1] = { " " }
   end

@@ -412,14 +412,12 @@ end
 
 function M.lines(_, ctx)
   local buf = ctx.filter.current_buf
-  local extmarks = require("weld.picker.highlight").get_highlights({ buf = buf, extmarks = true })
   local items = {}
   for l, line in ipairs(api.nvim_buf_get_lines(buf, 0, -1, false)) do
     items[l] = {
       buf = buf,
       text = line,
       pos = { l, (line:find("%S") or 1) - 1 },
-      highlights = extmarks[l],
     }
   end
   return items

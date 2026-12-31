@@ -443,7 +443,7 @@ function M.blend(fg, bg, alpha)
 end
 
 function M.normkey(key)
-  return (fn.keytrans(M.keycode(key)):gsub("<lt>", "<"))
+  return (fn.keytrans(M.keycode(key)):gsub("<lt>", "<"):gsub("<NL>", "<C-J>"))
 end
 
 -- Call right away, then at most once every `ms`; the last call always runs.

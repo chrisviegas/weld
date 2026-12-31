@@ -515,6 +515,31 @@ local function toggle_of(node)
   end
 end
 
+local function desc_icon(desc)
+  desc = desc:lower()
+  for _, rule in ipairs(ICON_RULES) do
+    if desc:find(rule[1]) then
+      return rule[2][1], "WhichKeyIcon" .. rule[2][2]
+    end
+  end
+end
+
+--- The icon of a key map, from what owns it, the filetype of its buffer or its description.
+function M.keymap_icon(keymap, desc)
+  local icon = OWNER_ICONS[norm(keymap.lhs)]
+  if icon then
+    return icon[1], "WhichKeyIcon" .. icon[2]
+  end
+  if keymap.buffer > 0 and api.nvim_buf_is_valid(keymap.buffer) then
+    local icons = require("weld.icons")
+    local glyph, hl = icons.file(nil, vim.bo[keymap.buffer].filetype)
+    if glyph ~= icons.file() then
+      return glyph, hl
+    end
+  end
+  return desc_icon(desc or keymap.desc or "")
+end
+
 local function icon_for(node)
   if node.parent and node.parent.plugin then
     return
@@ -530,23 +555,15 @@ local function icon_for(node)
     end
     return icon[1], "WhichKeyIcon" .. icon[2]
   end
-  local keymap = node.keymap
-  icon = keymap and OWNER_ICONS[norm(keymap.lhs)]
-  if icon then
-    return icon[1], "WhichKeyIcon" .. icon[2]
+  local desc = node:desc() or ""
+  local glyph, hl
+  if node.keymap then
+    glyph, hl = M.keymap_icon(node.keymap, desc)
+  else
+    glyph, hl = desc_icon(desc)
   end
-  if keymap and keymap.buffer > 0 and api.nvim_buf_is_valid(keymap.buffer) then
-    local icons = require("weld.icons")
-    local glyph, hl = icons.file(nil, vim.bo[keymap.buffer].filetype)
-    if glyph ~= icons.file() then
-      return glyph, hl
-    end
-  end
-  local desc = (node:desc() or ""):lower()
-  for _, rule in ipairs(ICON_RULES) do
-    if desc:find(rule[1]) then
-      return rule[2][1], "WhichKeyIcon" .. rule[2][2]
-    end
+  if glyph then
+    return glyph, hl
   end
   if node.parent then
     return icon_for(node.parent)

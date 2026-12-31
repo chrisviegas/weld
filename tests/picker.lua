@@ -105,6 +105,64 @@ local checks = {
     close(s)
   end,
 
+  function() -- a split layout hides the preview, stays open, and goes full screen and back
+    local s = ready(picker.autocmds())
+    local function width()
+      return api.nvim_win_get_width(s.picker.layout.root.win)
+    end
+    s.picker:action("layout_right")
+    assert(s.picker.layout.split and width() < vim.o.columns, "a split at the side")
+    assert(s.picker.layout:is_hidden("preview"), "no preview in a split")
+    eq(s.picker.opts.auto_close, false)
+    s.picker:action("toggle_maximize")
+    eq(s.picker.layout.opts.fullscreen, true)
+    s.picker:action("toggle_maximize")
+    assert(width() < vim.o.columns, "back to the split")
+    close(s)
+  end,
+
+  function() -- a click on a border does not reach the code
+    local s = ready(picker.files())
+    for _, win in pairs(s.picker.layout.box_wins) do
+      eq(api.nvim_win_get_config(win.win).mouse, true)
+      api.nvim_set_current_win(win.win)
+      assert(s.picker:is_focused() and not s.picker.closed, "the focus stays in the picker")
+    end
+    close(s)
+  end,
+
+  function() -- a file with more lines than Rust takes at once
+    local buf = api.nvim_create_buf(true, false)
+    local lines = {}
+    for i = 1, 9000 do
+      lines[i] = "local line" .. i .. " = true"
+    end
+    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].filetype = "lua"
+    vim.cmd.buffer(buf)
+    local s = ready(picker.lines())
+    eq(s.picker.view:count(), 9000)
+    s.picker:action("list_bottom")
+    local _, marks = s.picker.list:format(s.picker.list:current())
+    assert(
+      vim.iter(marks):any(function(mark)
+        return vim.startswith(mark.hl_group or "", "@keyword")
+      end),
+      "the last line has its colors"
+    )
+    close(s)
+    api.nvim_buf_delete(buf, { force = true })
+  end,
+
+  function() -- keymaps show the icon of their owner and the keys as they are typed
+    local s = ready(picker.keymaps())
+    type_in(s, "tabclose")
+    local text = s.picker.list:format(s.picker.list:current())
+    assert(text:find("\u{f04e9}", 1, true), "no icon: " .. text)
+    eq(require("weld.picker.util").normkey("<c-j>"), "<C-J>")
+    close(s)
+  end,
+
   function() -- files: hidden and ignored files only when toggled
     local s = ready(picker.files())
     eq(names(s), "a.lua b.lua docs/c.md new.lua")

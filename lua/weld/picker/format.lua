@@ -304,7 +304,7 @@ function M.ui_select(opts)
   end
 end
 
-function M.lines(item)
+function M.lines(item, picker)
   local ret = {}
   local line_count = api.nvim_buf_line_count(item.buf)
   local idx = U.align(tostring(item.idx), #tostring(line_count), { align = "right" })
@@ -314,7 +314,13 @@ function M.lines(item)
 
   local offset = #idx + 2
 
-  for _, extmark in ipairs(item.highlights or {}) do
+  -- the colors of the rows around come along: finding the place in a long file is what takes time
+  local first = item.idx - (item.idx - 1) % 64
+  picker.line_highlights = picker.line_highlights or {}
+  local colors = picker.line_highlights[first]
+    or H.get_highlights({ buf = item.buf, extmarks = true, rows = { first, first + 63 } })
+  picker.line_highlights[first] = colors
+  for _, extmark in ipairs(colors[item.idx] or {}) do
     extmark = vim.deepcopy(extmark)
     if type(extmark[1]) ~= "string" then
       extmark.col = extmark.col + offset
@@ -414,6 +420,8 @@ function M.keymap(item, picker)
   local k = item.item
   local a = U.align
 
+  local icon, hl = require("weld.whichkey").keymap_icon(k)
+  ret[#ret + 1] = { icon and a(icon, 3) or "   ", hl }
   local lhs = U.normkey(k.lhs)
   ret[#ret + 1] = { k.mode, "SnacksPickerKeymapMode" }
   ret[#ret + 1] = { " " }
