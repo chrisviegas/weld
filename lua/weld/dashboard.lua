@@ -300,6 +300,8 @@ function M.setup()
           local cur = api.nvim_get_current_win()
           if cur ~= win and api.nvim_win_get_config(cur).relative == "" then
             restore()
+          elseif saved.laststatus then -- the bar comes along with a picker and leaves with it
+            vim.o.laststatus = cur == win and 0 or saved.laststatus
           end
         end,
       })
