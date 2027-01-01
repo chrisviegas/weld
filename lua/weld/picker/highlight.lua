@@ -215,13 +215,17 @@ function M.matches(line, positions, offset)
   return line
 end
 
+-- While `M.later` is a table nothing is parsed: the text goes without its colors and the item into the table.
 function M.format(item, text, line, opts)
   opts = opts or {}
   local offset = M.offset(line)
   item._ = item._ or {}
   item._.ts = item._.ts or {}
   local highlights = item._.ts[text]
-  if not highlights then
+  if not highlights and M.later then
+    M.later[item] = true
+    highlights = {}
+  elseif not highlights then
     highlights = M.get_highlights({ code = text, ft = item.ft, lang = opts.lang or item.lang, file = item.file })[1]
       or {}
     item._.ts[text] = highlights

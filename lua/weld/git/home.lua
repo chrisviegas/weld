@@ -1256,6 +1256,9 @@ function M.open(o)
     end
     page = build(o)
     page:attach()
+    if not page then
+      return -- closed while it was being read
+    end
     page.fresh = true
   end
   local self = page

@@ -221,7 +221,11 @@ function M.file(path, ft)
   end
   if not icon and name ~= "" then
     if matched[path] == nil then
-      matched[path] = first and detect("aaa" .. name:sub(first):lower()) or detect(path) or false
+      local ending = first and "aaa" .. name:sub(first):lower() -- the same answer for every file with it
+      if ending and matched[ending] == nil then
+        matched[ending] = detect(ending) or false
+      end
+      matched[path] = ending and matched[ending] or detect(path) or false
     end
     icon = matched[path]
   end

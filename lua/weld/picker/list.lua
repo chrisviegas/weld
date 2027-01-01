@@ -10,6 +10,7 @@ local M = {}
 M.__index = M
 
 local ns = api.nvim_create_namespace("weld.picker.list")
+local COLOR_MS, COLOR_NS = 30, 8e6 -- wait for more results before coloring, and coloring time per main loop tick
 
 local function minmax(value, min, max)
   return math.max(min, math.min(value, max))
@@ -361,6 +362,40 @@ function M:update_cursorline()
   end
 end
 
+-- Parsing the text of every row takes longer than finding them, so the rows come first and their colors right after, a
+-- few at a time to leave room for the keys.
+function M:color_soon(ms)
+  if self.coloring then
+    return
+  end
+  self.coloring = true
+  vim.defer_fn(function()
+    self.coloring = false
+    self:color()
+  end, ms)
+end
+
+function M:color()
+  if not self.win:valid() then
+    return
+  end
+  local start = vim.uv.hrtime()
+  vim.bo[self.win.buf].modifiable = true
+  for row, item in ipairs(self.visible) do
+    if self.plain[item] then
+      if vim.uv.hrtime() - start > COLOR_NS then
+        self:color_soon(5)
+        break
+      end
+      self.plain[item] = nil
+      api.nvim_buf_clear_namespace(self.win.buf, ns, row - 1, row)
+      self:_render(item, row)
+    end
+  end
+  vim.bo[self.win.buf].modifiable = false
+  self.win:redraw()
+end
+
 function M:render()
   if not self.win:valid() then
     return
@@ -392,10 +427,18 @@ function M:render()
     api.nvim_buf_clear_namespace(self.win.buf, ns, 0, -1)
     vim.bo[self.win.buf].modifiable = true
     api.nvim_buf_set_lines(self.win.buf, 0, -1, false, vim.split(("\n"):rep(self.state.height), "\n"))
-    for row, item in ipairs(visible) do
-      self:_render(item, row)
-    end
+    H.later = {}
+    local ok, err = pcall(function()
+      for row, item in ipairs(visible) do
+        self:_render(item, row)
+      end
+    end)
+    self.plain, H.later = H.later, nil
     vim.bo[self.win.buf].modifiable = false
+    assert(ok, err)
+    if next(self.plain) then
+      self:color_soon(COLOR_MS)
+    end
   end
 
   -- Fix cursor and cursorline
@@ -404,7 +447,7 @@ function M:render()
   if api.nvim_win_get_cursor(self.win.win)[1] ~= row then
     api.nvim_win_set_cursor(self.win.win, { row, 0 })
   end
-  if redraw then
+  if redraw and #visible > 0 then -- an empty list can wait for the next turn, which often brings rows
     self.win:redraw()
   end
 

@@ -591,6 +591,18 @@ function M:show()
   if self:valid() then
     return self:update()
   end
+  if not self.opts.drawn then
+    return self:_show()
+  end
+  -- borders and the backdrop: no text in them, so nobody has to hear about the window
+  local ei = vim.o.eventignore
+  vim.o.eventignore = "all"
+  local ok, err = pcall(self._show, self)
+  vim.o.eventignore = ei
+  assert(ok, err)
+end
+
+function M:_show()
   self.augroup = api.nvim_create_augroup("weld_picker_win_" .. self.id, { clear = true })
   if not self:buf_valid() then
     self:scratch()
@@ -657,6 +669,7 @@ function M:open_backdrop()
     col = 0,
     minimal = true,
     focusable = false,
+    drawn = true,
     zindex = self.opts.zindex - 1,
     wo = { winhighlight = "Normal:SnacksBackdrop_000000", winblend = 60 },
     bo = { buftype = "nofile", filetype = "weld_picker_backdrop" },

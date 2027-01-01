@@ -1006,7 +1006,10 @@ check("diffview restores a file", function()
   view("DiffviewOpen", shows("a.txt"))
   on("a.txt")
   press("X")
-  wait(function() return vim.uv.fs_stat(dir .. "/a.txt") and read("a.txt") == "a\n" end, "restored")
+  wait(function() -- git takes the file away and writes it again
+    local ok, text = pcall(read, "a.txt")
+    return ok and text == "a\n"
+  end, "restored")
   vim.cmd("silent! DiffviewClose")
 end)
 

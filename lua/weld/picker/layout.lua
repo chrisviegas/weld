@@ -56,6 +56,7 @@ function M.new(opts)
           position = box.position,
           relative = is_root and "editor" or "win",
           focusable = false,
+          drawn = not self.split,
           mouse = true, -- a click on a border does not reach the code
           resize = false,
           noautocmd = true,
